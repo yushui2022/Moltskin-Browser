@@ -847,6 +847,7 @@
     element("quickGo").addEventListener("click", openQuickTarget);
     element("quickUrl").addEventListener("keydown", ev => {
       if (ev.key === "Enter") {
+        if (ev.isComposing || ev.keyCode === 229) return;
         ev.preventDefault();
         openQuickTarget();
       }
@@ -914,18 +915,12 @@
       } catch { return false; }
     }
     async function fetchJson(url, options = {}) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      try {
-        const response = await fetch(url, {
-          ...options, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
-          redirect: "error", signal: controller.signal
-        });
-        if (!response.ok) throw new Error("查询失败");
-        return await response.json();
-      } finally {
-        clearTimeout(timeout);
-      }
+      const response = await fetch(url, {
+        ...options, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
+        redirect: "error", signal: AbortSignal.timeout(8000)
+      });
+      if (!response.ok) throw new Error("查询失败");
+      return await response.json();
     }
     function showExit(info) {
       const ip = field(info?.ip, 45);

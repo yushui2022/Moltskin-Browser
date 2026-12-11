@@ -420,7 +420,7 @@ function renderTrash() {
   if (emptyWrap) emptyWrap.style.display = showEmpty ? "" : "none";
   if (tbody) {
     if (trashLoadError || showEmpty) {
-      tbody.innerHTML = "";
+      tbody.replaceChildren();
     } else if (!pageRows.length) {
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:28px 16px" class="muted">没有匹配的已删除窗口</td></tr>`;
     } else {

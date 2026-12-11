@@ -224,8 +224,10 @@ function syncAgentComposerInputState() {
   const box = $("agentComposerBox");
   if (!inp || !box) return;
   box.classList.toggle("has-text", Boolean(inp.value.trim()));
-  inp.style.height = "auto";
-  inp.style.height = Math.min(152, Math.max(46, inp.scrollHeight)) + "px";
+  if (!CSS.supports("field-sizing", "content")) {
+    inp.style.height = "auto";
+    inp.style.height = Math.min(152, Math.max(46, inp.scrollHeight)) + "px";
+  }
 }
 
 async function sendAgentPrompt(customText) {
@@ -395,7 +397,7 @@ $("agentInput").addEventListener("input", (e) => {
   }
 });
 $("agentInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     sendAgentPrompt();
   }

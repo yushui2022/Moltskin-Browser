@@ -69,7 +69,7 @@ function filtered() {
     open_count: (p) => p.open_count || 0,
   }[state.sort];
   if (key) {
-    list = [...list].sort((a, b) => {
+    list = list.toSorted((a, b) => {
       const av = key(a), bv = key(b);
       if (av === bv) return 0;
       if (state.sort === "last_opened" && (!av || !bv)) return av ? -1 : 1;
@@ -727,6 +727,7 @@ $("profileTable").addEventListener("change", (e) => {
     for (const p of state.profiles) {
       if (orderMap.has(p.id)) p.sort_order = orderMap.get(p.id);
     }
+    invalidateProfileSeqCache();
     state.sort = "sequence";
     state.order = "asc";
     renderList();

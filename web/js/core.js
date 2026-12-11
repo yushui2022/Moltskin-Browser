@@ -246,8 +246,16 @@ function proxyLabel(p) {
   };
 }
 /* Stable per-profile sequence number (custom sort_order, fallback creation order), shared by table, AI agent and dialogs. */
+let _profileSeqCacheList = null;
+let _profileSeqCacheLen = -1;
+let _profileSeqCacheMap = null;
+function invalidateProfileSeqCache() {
+  _profileSeqCacheList = null;
+  _profileSeqCacheLen = -1;
+  _profileSeqCacheMap = null;
+}
 function orderedProfilesList(list = state.profiles) {
-  return [...(list || [])].sort((a, b) => {
+  return (list || []).toSorted((a, b) => {
     const ao = Number(a.sort_order || 0);
     const bo = Number(b.sort_order || 0);
     return (ao > 0 ? 0 : 1) - (bo > 0 ? 0 : 1)
@@ -257,9 +265,14 @@ function orderedProfilesList(list = state.profiles) {
   });
 }
 function profileSeq(profileId) {
-  const ordered = orderedProfilesList();
-  const idx = ordered.findIndex((x) => x.id === profileId);
-  return idx >= 0 ? idx + 1 : "";
+  const list = state.profiles || [];
+  if (list !== _profileSeqCacheList || list.length !== _profileSeqCacheLen || !_profileSeqCacheMap) {
+    const ordered = orderedProfilesList(list);
+    _profileSeqCacheMap = new Map(ordered.map((x, idx) => [x.id, idx + 1]));
+    _profileSeqCacheList = list;
+    _profileSeqCacheLen = list.length;
+  }
+  return _profileSeqCacheMap.get(profileId) ?? "";
 }
 
 let toastTimer;
@@ -299,7 +312,7 @@ let popAnchor = null;
 function closePop() {
   if (pop.contains(document.activeElement)) popAnchor?.focus({ preventScroll: true });
   pop.classList.remove("show");
-  pop.innerHTML = "";
+  pop.replaceChildren();
   popAnchor = null;
 }
 function openPop(anchor, html, { align = "left" } = {}) {
@@ -400,6 +413,17 @@ document.querySelectorAll(".mask").forEach((mask) => {
   mask.addEventListener("click", (e) => { if (e.target === mask) closeModal(mask.id); });
 });
 
+function bindDialogLightDismissFallback(dialog) {
+  if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+  dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dialog.close(); });
+}
+
 let promptResolve = null;
 function askText({ title, label, value = "", hint = "" }) {
   $("promptTitle").textContent = title;
@@ -409,14 +433,16 @@ function askText({ title, label, value = "", hint = "" }) {
   $("promptHintWrap").style.display = hint ? "" : "none";
   openModal("promptMask", $("promptInput"));
   $("promptInput").select();
-  return new Promise((resolve) => { promptResolve = resolve; });
+  const { promise, resolve } = Promise.withResolvers();
+  promptResolve = resolve;
+  return promise;
 }
 $("promptOk").onclick = () => {
   const v = $("promptInput").value;
   closeModal("promptMask", v);
 };
 $("promptInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) {
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     $("promptOk").click();
   }
@@ -436,7 +462,7 @@ function askChoose({ title, label, options, value = "", values = null, multi = f
     multiBox.hidden = false;
     multiBox.innerHTML = options.map((o) => {
       const checked = selectedSet.has(String(o.value));
-      return `<label class="choose-multi-item${checked ? " checked" : ""}">
+      return `<label class="choose-multi-item">
         <input type="checkbox" value="${esc(o.value)}" ${checked ? "checked" : ""}>
         <span class="choose-multi-text">
           <strong>${esc(o.title || o.label)}</strong>
@@ -444,12 +470,8 @@ function askChoose({ title, label, options, value = "", values = null, multi = f
         </span>
       </label>`;
     }).join("");
-    multiBox.onchange = (e) => {
-      const item = e.target.closest(".choose-multi-item");
-      if (item) item.classList.toggle("checked", e.target.checked);
-    };
   } else {
-    if (multiBox) { multiBox.hidden = true; multiBox.innerHTML = ""; }
+    if (multiBox) { multiBox.hidden = true; multiBox.replaceChildren(); }
     sel.hidden = false;
     sel.innerHTML = options.map((o) =>
       `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? "selected" : ""}>${esc(o.label)}</option>`).join("");
@@ -458,7 +480,9 @@ function askChoose({ title, label, options, value = "", values = null, multi = f
   if (extra) $("chooseExtra").querySelector("label").textContent = extraLabel;
   $("chooseInput").value = "";
   openModal("chooseMask");
-  return new Promise((resolve) => { chooseResolve = resolve; });
+  const { promise, resolve } = Promise.withResolvers();
+  chooseResolve = resolve;
+  return promise;
 }
 $("chooseOk").onclick = () => {
   const extraVal = $("chooseInput").value.trim();
@@ -479,7 +503,9 @@ function askConfirm({ title, text, okText = "确定", danger = false }) {
   ok.textContent = okText;
   ok.className = "btn " + (danger ? "danger" : "primary");
   openModal("confirmMask", $("confirmMask").querySelector(".foot [data-close]"));
-  return new Promise((resolve) => { confirmResolve = resolve; });
+  const { promise, resolve } = Promise.withResolvers();
+  confirmResolve = resolve;
+  return promise;
 }
 $("confirmOk").onclick = () => closeModal("confirmMask", true);
 
@@ -499,13 +525,11 @@ $("mobileNavBtn").onclick = () => {
   mobileNav.showModal();
   $("mobileNavBtn").setAttribute("aria-expanded", "true");
 };
-$("mobileNavClose").onclick = () => mobileNav.close();
+if (!("commandForElement" in HTMLButtonElement.prototype)) {
+  $("mobileNavClose").onclick = () => mobileNav.close();
+}
 mobileNav.addEventListener("close", () => $("mobileNavBtn").setAttribute("aria-expanded", "false"));
-mobileNav.addEventListener("click", (e) => {
-  if (e.target !== mobileNav) return;
-  const r = mobileNav.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) mobileNav.close();
-});
+bindDialogLightDismissFallback(mobileNav);
 phoneLayout.addEventListener("change", () => {
   placeNavigation();
   setView(preferredView());

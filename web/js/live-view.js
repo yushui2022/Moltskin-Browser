@@ -382,7 +382,7 @@ function openLiveViewport(profileId) {
   $("liveViewName").textContent = `#${profileSeq(profileId)} ${p.name}`;
   $("liveUrlInput").value = "";
   $("liveTabsBar").dataset.sig = "";
-  $("liveTabsBar").innerHTML = "";
+  $("liveTabsBar").replaceChildren();
   $("liveMinHostBtn").hidden = true;
   $("liveRestoreHostBtn").hidden = false;
   openModal("liveViewMask", $("liveViewCanvas"));
@@ -463,6 +463,7 @@ function openLiveViewport(profileId) {
   $("liveGoBtn").onclick = () => _liveControl("navigate", { url: $("liveUrlInput").value });
   $("liveUrlInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
+      if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       _liveControl("navigate", { url: $("liveUrlInput").value });
       focusInput();
@@ -761,7 +762,7 @@ function openLiveViewport(profileId) {
     setNavBadge("navVault", vaultItems.length);
     if (countEl) countEl.textContent = `共 ${filtered.length} 条`;
     if (!filtered.length) {
-      rowsEl.innerHTML = "";
+      rowsEl.replaceChildren();
       if (tableWrap) tableWrap.style.display = "none";
       if (emptyEl) emptyEl.style.display = "";
       return;

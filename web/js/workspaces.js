@@ -153,7 +153,7 @@
   $("sideMemStrip")?.addEventListener("click", () => go("memory-pool"));
 
   function profileOptionsHtml(includeEmptyLabel = "") {
-    const sorted = [...(state.profiles || [])].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+    const sorted = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
     const head = includeEmptyLabel ? `<option value="">${esc(includeEmptyLabel)}</option>` : "";
     return head + sorted.map((p) => {
       const plat = p.social_platform ? ` · ${p.social_platform.split(",")[0]}` : "";
@@ -657,7 +657,7 @@
           </div>`;
       } else {
         execBanner.hidden = true;
-        execBanner.innerHTML = "";
+        execBanner.replaceChildren();
       }
     }
     openModal("calendarTaskMask");
@@ -869,7 +869,7 @@
           </div>`;
       } else {
         alertBox.hidden = true;
-        alertBox.innerHTML = "";
+        alertBox.replaceChildren();
       }
     }
 
@@ -2020,7 +2020,7 @@
     $("warmupEnrollForm").reset();
     if (presetKey && $("wmTemplate")) $("wmTemplate").value = presetKey;
     syncWarmupModalPreview();
-    const sorted = [...(state.profiles || [])].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+    const sorted = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
     const eligible = sorted.filter((p) => !p.store_guard_enabled);
     $("wmProfileGrid").innerHTML = sorted.length
       ? sorted.map((p) => {

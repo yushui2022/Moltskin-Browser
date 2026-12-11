@@ -862,7 +862,7 @@ tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { opacity: 1;
   background: var(--panel); border: 1px solid var(--border-soft); cursor: pointer; font-size: 12.5px;
 }
 .gmem-row:hover { border-color: var(--border); }
-.gmem-row.checked { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+.gmem-row:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
 
 .qtag-box {
   display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; padding: 8px 10px;

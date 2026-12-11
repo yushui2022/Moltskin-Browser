@@ -838,6 +838,7 @@ if ($("extStoreInstallBtn")) {
 if ($("extStoreInput")) {
   $("extStoreInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
+      if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       installExtensionFromStore();
     }
@@ -1014,7 +1015,7 @@ function openExtAssignModal(ext) {
   assigningExtId = ext.id;
   $("extAssignTitle").textContent = `分配扩展 · ${ext.name}`;
   const selected = new Set(ext.profile_ids || []);
-  const ordered = [...state.profiles].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+  const ordered = state.profiles.toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
   const groups = state.groups || [];
 
   $("extAssignGroupBar").innerHTML = `
@@ -1390,7 +1391,7 @@ function renderSchedules() {
         ? "单次定时"
         : (s.weekdays.length === 7
           ? "每天"
-          : (JSON.stringify([...s.weekdays].sort()) === "[1,2,3,4,5]" ? "周一至周五" : "周" + s.weekdays.map((d) => WEEK_NAMES[d]).join("、")));
+          : (JSON.stringify(s.weekdays.toSorted()) === "[1,2,3,4,5]" ? "周一至周五" : "周" + s.weekdays.map((d) => WEEK_NAMES[d]).join("、")));
 
     let triggerMain = s.time_of_day || "09:00";
     if (s.mode === "interval") triggerMain = `每 ${s.interval_minutes} 分钟`;
@@ -1520,7 +1521,7 @@ function renderScheduleTarget(type, selected = []) {
   if (!wrap || !grid) return;
   if (type === "all") {
     wrap.style.display = "none";
-    grid.innerHTML = "";
+    grid.replaceChildren();
     return;
   }
   wrap.style.display = "";
@@ -1535,7 +1536,7 @@ function renderScheduleTarget(type, selected = []) {
       : '<div class="muted" style="font-size:12px">暂无分组</div>';
   } else {
     $("scTargetLabel").textContent = "勾选目标浏览器窗口（可多选）";
-    const sorted = [...(state.profiles || [])].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+    const sorted = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
     grid.innerHTML = sorted.length
       ? sorted.map((p) => `<label class="pool-check-item">
           <input type="checkbox" name="scTargetCheck" value="${esc(p.id)}"${selSet.has(p.id) ? " checked" : ""}>

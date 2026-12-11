@@ -226,7 +226,7 @@ if (historyNewBtn) {
 }
 
 threadHistory.addEventListener("keydown", event => {
-  if (event.isComposing) return;
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.target.matches(".thread-rename-input") && event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -393,7 +393,7 @@ async function loadSavedAgentThread(threadId) {
     syncAgentModeUI();
     renderPinnedWindowChips();
     const timeline = $("agentTimeline");
-    timeline.innerHTML = "";
+    timeline.replaceChildren();
     $("agentWelcome").hidden = Boolean(data.ui_events?.length);
     let curBot = null;
     for (const ev of data.ui_events || []) {
@@ -756,7 +756,7 @@ $("agentResetBtn").onclick = async () => {
   if ($("agentMonitorTabs")) $("agentMonitorTabs").dataset.sig = "";
   if ($("agentMonitorGrid")) $("agentMonitorGrid").dataset.sig = "";
   syncAgentModeUI();
-  $("agentTimeline").innerHTML = "";
+  $("agentTimeline").replaceChildren();
   $("agentWelcome").hidden = false;
   syncAgentModeUI();
   $("agentLiveMonitor").hidden = true;

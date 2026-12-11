@@ -979,6 +979,7 @@
 .agent-pin-chip button:hover { background: #f1f5f9; color: #0f172a; }
 .agent-composer textarea {
   border: 0; outline: none; background: transparent; resize: none; width: 100%;
+  field-sizing: content; height: auto;
   min-height: 46px; max-height: 152px; font-size: 13.5px; line-height: 1.56;
   padding: 7px 12px 6px; color: #0f172a;
 }

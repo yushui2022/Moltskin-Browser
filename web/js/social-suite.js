@@ -245,7 +245,7 @@ function renderPlatformCredTabs() {
   const selPlats = getSelectedSocialPlatformList();
   if (selPlats.length <= 1) {
     wrap.hidden = true;
-    tabsEl.innerHTML = "";
+    tabsEl.replaceChildren();
     return;
   }
   wrap.hidden = false;

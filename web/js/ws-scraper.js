@@ -805,10 +805,18 @@
   $("scraperWindowSelect")?.addEventListener("change", syncScraperUrlPlaceholder);
   $("scraperRunNowBtn")?.addEventListener("click", runComposerScrape);
   $("scraperTargetUrl")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); runComposerScrape(); }
+    if (e.key === "Enter") {
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      runComposerScrape();
+    }
   });
   $("scraperTaskPrompt")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); runComposerScrape(); }
+    if (e.key === "Enter") {
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      runComposerScrape();
+    }
   });
   $("scraperOpenNewTplBtn")?.addEventListener("click", openNewScraperTplDrawer);
   $("scraperSaveTplCancelBtn")?.addEventListener("click", () => {
@@ -913,7 +921,11 @@
   }
   $("sjAddCustomFieldBtn")?.addEventListener("click", appendCustomSjField);
   $("sjAddCustomFieldInput")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); appendCustomSjField(); }
+    if (e.key === "Enter") {
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      appendCustomSjField();
+    }
   });
 
   $("scraperNewJobBtn")?.addEventListener("click", () => openScraperJobModal("kol_contact"));
@@ -1470,7 +1482,7 @@
     const base = (key) => scliEndpoints.filter((e) => scliMatches(e, { ...f, [key]: "all" }));
     const platPool = base("plat");
     const catPool = base("cat");
-    const sites = [...(scliDirectory?.sites || [])].sort((a, b) => SCLI_PLAT_ORDER.indexOf(a.platform) - SCLI_PLAT_ORDER.indexOf(b.platform));
+    const sites = (scliDirectory?.sites || []).toSorted((a, b) => SCLI_PLAT_ORDER.indexOf(a.platform) - SCLI_PLAT_ORDER.indexOf(b.platform));
 
     const platRow = $("scliPlatformGrid");
     if (platRow) {
@@ -1567,7 +1579,7 @@
     if (!row) return;
     const items = scliHistory.slice(0, 8);
     row.hidden = !items.length;
-    if (!items.length) { row.innerHTML = ""; return; }
+    if (!items.length) { row.replaceChildren(); return; }
     row.innerHTML = `<span class="smk-recent-label">最近调用</span>` + items.map((h, idx) => {
       const ep = scliEndpoint(h.p, h.a);
       return `<button type="button" class="smk-recent-chip" data-scli-hist="${idx}" title="${esc(ep?.title || h.a)}${h.q ? ` · ${esc(h.q)}` : ""}">
@@ -1976,7 +1988,7 @@
     try {
       scliDirectory = await api("/scraper-ops/site-cli/directory");
       scliEndpoints = [];
-      const sites = [...(scliDirectory.sites || [])].sort((a, b) => SCLI_PLAT_ORDER.indexOf(a.platform) - SCLI_PLAT_ORDER.indexOf(b.platform));
+      const sites = (scliDirectory.sites || []).toSorted((a, b) => SCLI_PLAT_ORDER.indexOf(a.platform) - SCLI_PLAT_ORDER.indexOf(b.platform));
       for (const s of sites) {
         for (const m of s.actions_meta || []) scliEndpoints.push({ ...m, platform: s.platform, siteLabel: s.label });
       }
@@ -2057,8 +2069,8 @@
 
   // 抽屉
   const scliDrawer = $("scliDrawer");
+  bindDialogLightDismissFallback(scliDrawer);
   scliDrawer?.addEventListener("click", (e) => {
-    if (e.target === scliDrawer) { scliDrawer.close(); return; }
     if (e.target.closest("#scliDrawerClose")) { scliDrawer.close(); return; }
     const tab = e.target.closest("[data-scli-tab]");
     if (tab) { scliSetTab(tab.dataset.scliTab); scliSavePrefs(); return; }

@@ -1943,7 +1943,7 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
   cursor: pointer; transition: border-color .15s, background .15s;
 }
 .choose-multi-item:hover { border-color: var(--accent-border); background: var(--panel-2); }
-.choose-multi-item.checked { border-color: var(--accent); background: var(--accent-soft); }
+.choose-multi-item:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .choose-multi-item input[type="checkbox"] { margin: 2px 0 0; width: 15px; height: 15px; accent-color: var(--accent); flex: none; cursor: pointer; }
 .choose-multi-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .choose-multi-text strong { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.35; }
@@ -1957,7 +1957,7 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
   cursor: pointer; transition: border-color .15s, background .15s;
 }
 .module-check-item:hover { border-color: var(--accent-border); background: var(--panel-2); }
-.module-check-item.checked { border-color: var(--accent); background: var(--accent-soft); }
+.module-check-item:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .module-check-item input[type="checkbox"] { margin: 2px 0 0; width: 14px; height: 14px; accent-color: var(--accent); flex: none; cursor: pointer; }
 .module-check-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .module-check-text strong { font-size: 12.5px; font-weight: 600; color: var(--text); line-height: 1.3; }

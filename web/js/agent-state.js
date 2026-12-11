@@ -401,7 +401,7 @@ function renderPinnedWindowChips() {
 
 function openPinWindowPopover(anchor) {
   if (!state.profiles.length) return toast("当前还没有创建浏览器窗口", true);
-  const ordered = [...state.profiles].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+  const ordered = state.profiles.toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
   const itemsHtml = `<div class="pop-title">引用窗口至当前对话</div><div class="scroll-list">` +
     ordered.map((p) => {
       const checked = agentState.pinnedIds.includes(p.id) ? "checked" : "";

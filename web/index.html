@@ -27,11 +27,11 @@
 <div class="shell">
 <!-- @include partials/sidebar.html -->
 
-  <dialog class="mobile-nav-drawer" id="mobileNavDrawer" aria-label="主导航">
+  <dialog class="mobile-nav-drawer" id="mobileNavDrawer" closedby="any" aria-label="主导航">
     <div class="mobile-nav-head camo-header">
       <span class="camo-print" aria-hidden="true"></span>
       <div class="brand"><img src="/logo.svg" width="29" height="27" alt=""><span class="brand-name" translate="no">Moltskin</span></div>
-      <button class="icon-btn" id="mobileNavClose" type="button" aria-label="关闭导航" autofocus><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" id="mobileNavClose" type="button" commandfor="mobileNavDrawer" command="close" aria-label="关闭导航" autofocus><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
   </dialog>
   <main class="main" id="mainContent" tabindex="-1">

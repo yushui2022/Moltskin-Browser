@@ -785,15 +785,11 @@ function renderModuleCheckboxes(containerId, selectedKeys = []) {
   const set = new Set(Array.isArray(selectedKeys) ? selectedKeys : []);
   box.innerHTML = MODULES.map((m) => {
     const checked = set.has(m.key);
-    return `<label class="module-check-item${checked ? " checked" : ""}">
+    return `<label class="module-check-item">
       <input type="checkbox" value="${m.key}" ${checked ? "checked" : ""}>
       <span class="module-check-text"><strong>${esc(m.label)}</strong><small>${esc(m.hint)}</small></span>
     </label>`;
   }).join("");
-  box.onchange = (e) => {
-    const item = e.target.closest(".module-check-item");
-    if (item) item.classList.toggle("checked", e.target.checked);
-  };
 }
 
 function readModuleCheckboxes(containerId) {

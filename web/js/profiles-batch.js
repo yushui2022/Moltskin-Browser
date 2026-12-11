@@ -238,7 +238,7 @@ function openDetail(id, initialFocus = null) {
     <div class="kv"><div class="k">JS 老生代堆上限</div><div class="v">${p.chromium_js_heap_mb ? esc(p.chromium_js_heap_mb) + " MiB" : "由 Chromium 分配"}</div></div>
     <div class="kv"><div class="k">静音播放</div><div class="v">${p.chromium_mute_audio ? "开启" : "关闭"}</div></div>`;
 
-  $("selfTestResult").innerHTML = "";
+  $("selfTestResult").replaceChildren();
   $("selfTestBtn").disabled = running;
   $("selfTestBtn").textContent = running ? "请先关闭环境" : "运行自检";
   openModal("detailMask", initialFocus);

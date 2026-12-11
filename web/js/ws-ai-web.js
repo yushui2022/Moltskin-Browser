@@ -135,7 +135,7 @@
       const d = await api(`/ai-web?${qs.toString()}`);
       const catalog = d.catalog || [];
       const rawWindows = d.windows || [];
-      const windows = [...rawWindows].sort((a, b) => {
+      const windows = rawWindows.toSorted((a, b) => {
         const sa = Number(profileSeq(a.profile_id)) || 999999;
         const sb = Number(profileSeq(b.profile_id)) || 999999;
         return sa - sb;
@@ -959,7 +959,7 @@
           </div>`;
       } else {
         hero.hidden = true;
-        hero.innerHTML = "";
+        hero.replaceChildren();
       }
     }
 

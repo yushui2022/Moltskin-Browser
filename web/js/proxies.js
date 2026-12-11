@@ -41,7 +41,7 @@ function renderGroups() {
 
   const renderMemberStack = (members, groupId = "__none__") => {
     if (!members.length) return `<span class="dim" style="font-size:12px">暂无窗口</span>`;
-    const sorted = [...members].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+    const sorted = members.toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
     const runInGrp = sorted.filter((m) => m.status === "running").length;
     const shown = sorted.slice(0, 3);
     const chips = shown.map((m) => {
@@ -732,7 +732,7 @@ function openQuickTagsModal(profileId) {
 
 $("quickTagsAddBtn")?.addEventListener("click", addQuickTagsFromInput);
 $("quickTagsInput")?.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) {
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     addQuickTagsFromInput();
   }
@@ -872,7 +872,7 @@ $("quickGroupCreateBtn")?.addEventListener("click", async (e) => {
 });
 
 $("quickGroupNewInput")?.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) {
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     $("quickGroupSaveBtn")?.click();
   }
@@ -912,11 +912,17 @@ $("quickGroupSaveBtn")?.addEventListener("click", async (e) => {
 
 let groupMembersState = { groupId: "", groupName: "", selectedIds: new Set(), search: "" };
 
+function updateGroupMembersSummary() {
+  if ($("groupMembersSummary")) {
+    $("groupMembersSummary").textContent = `已勾选 ${groupMembersState.selectedIds.size} / ${(state.profiles || []).length} 个窗口归入「${groupMembersState.groupName}」`;
+  }
+}
+
 function renderGroupMembersModalUI() {
   const box = $("groupMembersList");
   if (!box) return;
   const q = (groupMembersState.search || "").trim().toLowerCase();
-  const sorted = [...(state.profiles || [])].sort((a, b) => profileSeq(a.id) - profileSeq(b.id));
+  const sorted = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
   const visible = q
     ? sorted.filter((p) => [p.name, p.account_username, p.remark, p.group?.name].some((v) => String(v || "").toLowerCase().includes(q)))
     : sorted;
@@ -931,7 +937,7 @@ function renderGroupMembersModalUI() {
         : otherGrp
           ? `<span class="tag" style="margin:0">原属：${esc(otherGrp)}</span>`
           : `<span class="dim" style="font-size:11.5px">未分组</span>`;
-      return `<label class="gmem-row ${checked ? "checked" : ""}">
+      return `<label class="gmem-row">
         <input type="checkbox" data-gmem-id="${esc(p.id)}" ${checked ? "checked" : ""}>
         <span class="mono dim" style="font-size:11.5px">#${profileSeq(p.id)}</span>
         <span style="font-weight:550;flex:1;min-width:0" class="ellipsis">${esc(p.name)}${p.account_username ? ` <span class="muted" style="font-weight:400">(${esc(p.account_username)})</span>` : ""}</span>
@@ -939,9 +945,7 @@ function renderGroupMembersModalUI() {
       </label>`;
     }).join("");
   }
-  if ($("groupMembersSummary")) {
-    $("groupMembersSummary").textContent = `已勾选 ${groupMembersState.selectedIds.size} / ${(state.profiles || []).length} 个窗口归入「${groupMembersState.groupName}」`;
-  }
+  updateGroupMembersSummary();
 }
 
 function openGroupMembersModal(groupId) {
@@ -975,7 +979,7 @@ $("groupMembersList")?.addEventListener("change", (e) => {
   if (!cb) return;
   if (cb.checked) groupMembersState.selectedIds.add(cb.dataset.gmemId);
   else groupMembersState.selectedIds.delete(cb.dataset.gmemId);
-  renderGroupMembersModalUI();
+  updateGroupMembersSummary();
 });
 
 $("gmemSelectUngrouped")?.addEventListener("click", () => {

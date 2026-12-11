@@ -493,9 +493,9 @@ function renderStructuredCard(card) {
       if (!hasShot) return;
       const dlg = document.createElement("dialog");
       dlg.className = "agent-shot-lightbox";
-      dlg.innerHTML = `<div class="agent-shot-lightbox-bar"><span>${esc(card.page_title || card.endpoint || "页面截图")}</span><button type="button" class="btn small">关闭</button></div><img src="${esc(card.screenshot)}" alt="采集页面现场截图">`;
-      dlg.querySelector("button").onclick = () => dlg.close();
-      dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+      dlg.setAttribute("closedby", "any");
+      dlg.innerHTML = `<div class="agent-shot-lightbox-bar"><span>${esc(card.page_title || card.endpoint || "页面截图")}</span><form method="dialog"><button class="btn small">关闭</button></form></div><img src="${esc(card.screenshot)}" alt="采集页面现场截图">`;
+      bindDialogLightDismissFallback(dlg);
       dlg.addEventListener("close", () => dlg.remove());
       document.body.appendChild(dlg);
       dlg.showModal();

@@ -808,6 +808,7 @@ html { -webkit-tap-highlight-color: rgb(37 99 235 / 12%); }
 @media (pointer: fine) { html { overscroll-behavior: none; } }
 button, a, label, summary, select, input[type="checkbox"], input[type="radio"], [role="button"] { touch-action: manipulation; }
 dialog, .modal, .pop, .agent-scroll, .agent-panel, .agent-monitor-grid, #mobileNavDrawer, .scroll-list { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 h1, h2, h3, .empty-title, .agent-card-title strong, .agent-welcome h3 { text-wrap: balance; }
 p, .empty p, .agent-bot-text, .panel-empty span { text-wrap: pretty; }
 .select { color: var(--text); background-color: var(--panel); }
