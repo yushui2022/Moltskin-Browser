@@ -13,7 +13,9 @@ from chromium import rebase_upstream as ru
 
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", *args],
+        # Materialise a byte-exact LF checkout, matching the environment the rebase tool enforces
+        # (and that docs/windows-156-kernel-and-app-rebuild-handoff.md asks Windows users to use).
+        ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", *args],
         cwd=str(repo),
         capture_output=True,
         text=True,
