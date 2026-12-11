@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.6 — 2026-12-11
+
+### Kernel Stealth Upgrades (`0005`/`0007`/`0010`), Security Hardening, AdsPower `.txt` Migration & Modularization
+
+- **Chromium `159.0.8154.59` Kernel Stealth Overhaul (now `35/35` native capability probes)**:
+  - **Kernel-Level CDP `Runtime.enable` Stealth (`0010-cdp-and-automation-stealth.patch`, `moltskin-runtime-enable-stealth`)**: Added Blink/V8 Inspector side-effect-free `Error` mirroring (`ThreadDebuggerCommonImpl::valueSubtype` / `descriptionForValueSubtype` + `MoltskinSuppressPrepareStackTrace`) so stock Playwright / Puppeteer / `browser-use` clients sending `Runtime.enable` trigger zero `Error.prepareStackTrace`, `stack`, or prototype `name` getter leaks during console replay, live `console.*(new Error())`, and exception/promise reporting — passing `rebrowser-bot-detector` **16/16 green** (0 red, 0 yellow) while preserving normal page `err.stack` reads and Playwright `expose_function` / `console` / `evaluate`.
+  - **WebRTC Candidate & `getStats()` De-Signature (`0007-webrtc-geolocation-and-network.patch`, `moltskin-webrtc-native-stats`)**: Removed hardcoded `"Imh%u"`/`"Ims%u"` stat ID prefixes, `network-cost 999`, `"unknown"` network type, and static priorities; replaced with native Chromium `"I"` + 8-char deterministic Base62 IDs, realistic desktop `network_type` (`"ethernet"` / `"wifi"`) with SDP `network-cost` (`10` / `50`), and seed-derived RFC 5245 priorities synchronized across `onicecandidate`, multi-`m=` SDP, and `getStats()`.
+  - **Per-GPU/OS WebGL Hardware Parameter Tables (`0005-webgl-and-webgpu-fingerprint.patch`, `moltskin-webgl-gpu-families`)**: Replaced the single static Windows ANGLE table with 5 modeled hardware families (`windows-intel`, `windows-nvidia`, `windows-amd`, `macos-apple`, `linux-mesa`), per-family limits & extension allowlists, and a Windows-only guard (`IsMoltskinWindowsWebglProfile()`) on D3D11 HLSL `WEBGL_debug_shaders`.
+- **Security & Key Rotation Hardening (`security.py` + `secret_store.py` + `social_ops.py` + `workbench.html`)**:
+  - Fixed plural route scope mapping for `POST /api/v1/profiles/{profile_id}/pages/evaluate` (requiring `evaluate` scope), escalated `GET /api/v1/profiles/{profile_id}/cdp` from `read-only` to `evaluate`, and enforced global Per-Profile ACL (`profile_ids` allowlist) across JSON-body endpoints (`/api/v1/compat/bitbrowser/*`, `/api/v1/profiles/batch`, `/api/v1/sessions/*`, `/api/v1/profiles/trash/*`).
+  - Made `rotate_master_key()` crash-safe with atomic `.pending` staging, SQLite `.pre-rotate.bak` backup, and rollback on failure; switched macOS Keychain secret writes to stdin (no `-w` ps exposure); guarded `ingest_local_media_file()` path/scope checks and hardened `web/workbench.html` CSP.
+- **AdsPower `.txt` Batch Migration & Large-Cookie Fix (Issue #5)**:
+  - Added native AdsPower `.txt` (`key=value` + asterisk block separator) parser across both file upload and clipboard paste, mapping `fakey`, `tab`, `tags`, `resolution`, `ua` (with OS inference), `acc_id`/`id`, and 5-column proxies.
+  - Raised CSV `field_size_limit` to 4 MB per cell and file upload cap to 20 MB (fixing 500 `csv.Error` on 700-cookie / ~200 KB cells), converted all `csv.Error`s to friendly 422 errors, gracefully skipped mixed CHIPS partitioned cookies with warnings, and added prominent `proxyid`-only direct-IP warnings in preview UI across all 20 interface languages.
+- **Architecture Modularization, PyPI Namespacing & Real Native CI**:
+  - Unified sync/async CDP operations into a Sans-I/O `cdp_ops/` engine; split monolithic `agent_tools.py`, `main.py`, `social_ops.py`, `ecommerce_ops.py`, `scraper_ops.py`, `web/js/agent.js`, and `web/js/profiles.js` into focused domain modules.
+  - Namespaced PyPI package internals under `moltskin._chromium` and `moltskin._platforms`, removed checked-in `.dylib` binary and local paths, and upgraded GitHub Actions CI to run real Chromium 159 native tests & 20-surface fingerprint benchmarks on macOS ARM64 (2 shards) and Windows x64 alongside Ubuntu lint/offline/JS checks.
+
 ## 1.0.5 — 2026-12-10
 
 ### External AI Agent Control Overhaul, E2EE Team Sync, Batch Excel Import & Recycle Bin
