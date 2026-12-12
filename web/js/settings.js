@@ -2201,60 +2201,99 @@ $("jobMask").querySelectorAll("[data-close]").forEach((el) =>
   el.addEventListener("click", () => { if (jobTimer) { clearInterval(jobTimer); jobTimer = null; } }));
 
 
-async function loadDashboardProfiles() {
+// Explicit refreshes supersede older reads. Idle polls never compete with a full refresh.
+let dashboardRevision = 0;
+let dashboardLoading = false;
+let dashboardPoll = null;
+let dashboardLastFull = 0;
+const dashboardReconcileMs = 90000;
+
+async function loadDashboardProfiles(statusOnly = false) {
   const pageSize = Math.max(200, state.profiles.length);
-  const result = await api(`/profiles?page_size=${pageSize}`);
-  if (result.total > pageSize) return api(`/profiles?page_size=${result.total}`);
+  const read = size => api("/profiles?page_size=" + size + (statusOnly ? "&status_only=true" : ""));
+  const result = await read(pageSize);
+  if (!statusOnly && result.total > pageSize) return read(result.total);
   return result;
 }
 
-async function refresh({ silent = false } = {}) {
-  try {
-    const [profiles, stats, proxies, groups, tags, extensions, schedules] = await Promise.all([
-      loadDashboardProfiles(),
-      api("/stats"),
-      api("/proxies"),
-      api("/groups"),
-      api("/tags"),
-      api("/extensions"),
-      api("/schedules"),
-    ]);
-    const sig = JSON.stringify({ p: profiles.items, r: stats.profiles_running, t: stats.profiles_total });
-    const changed = sig !== state.sig;
-    state.sig = sig;
-    state.profiles = profiles.items;
-    const edited = state.editingId && state.profiles.find((p) => p.id === state.editingId);
-    if (edited) updateEditLock(edited.id, edited.status);
-    state.stats = stats;
-    state.proxies = proxies;
-    state.groups = groups;
-    state.tags = tags;
-    state.extensions = extensions;
-    state.schedules = schedules;
-    state.loading = false;
-
-    if (!state.engine) {
-      state.engine = await api("/engine");
-      renderEngine(state.engine);
+function pollDashboard() {
+  if (dashboardPoll) return dashboardPoll;
+  if (dashboardLoading) return Promise.resolve();
+  const revision = dashboardRevision;
+  dashboardPoll = (async () => {
+    if (dashboardLastFull && Date.now() - dashboardLastFull < dashboardReconcileMs) {
+      try {
+        const result = await loadDashboardProfiles(true);
+        if (revision !== dashboardRevision) return;
+        const known = new Map(state.profiles.map(p => [p.id, p]));
+        if (result.total === known.size && result.items.length === known.size && result.items.every(p => {
+          const old = known.get(p.id);
+          return old && old.status === p.status && old.updated_at === p.updated_at;
+        })) return;
+      } catch (_) {
+        if (revision !== dashboardRevision) return;
+        // Confirm a transient status failure with the normal full read.
+      }
     }
-    $("errorBanner").style.display = "none";
-    fillSelects();
-    renderList();
-    setNavBadge("navExtensions", extensions.length);
-    setNavBadge("navSchedules", schedules.filter((s) => s.enabled).length);
-    if (state.page === "proxies") renderProxies();
-    if (state.page === "extensions") renderExtensions();
-    if (state.page === "schedules") renderSchedules();
-    if (state.page === "ai-web-hub" && typeof window.loadAiWebHub === "function") window.loadAiWebHub();
-    if (state.page === "sales-hub" && typeof window.loadSalesHub === "function") window.loadSalesHub();
-    if (["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration"].includes(state.page) && typeof window.loadEcommerceHub === "function") window.loadEcommerceHub();
-    renderAgentWelcomeState(false);
-    if (agentState.open && !agentState.monitorHiddenByUser) syncRunningWindowsToMonitor();
-  } catch (err) {
+    await refresh({ silent: true, background: true });
+  })().finally(() => { dashboardPoll = null; });
+  return dashboardPoll;
+}
+
+async function refresh({ silent = false, background = false } = {}) {
+  const revision = ++dashboardRevision;
+  dashboardLoading = true;
+  try {
+    const sections = ["stats", "proxies", "groups", "tags", "extensions", "schedules"];
+    if (!state.engine) sections.push("engine");
+    const [profiles, ...results] = await Promise.allSettled([
+      loadDashboardProfiles(), ...sections.map(key => api("/" + key)),
+    ]);
+    if (revision !== dashboardRevision) return;
+    const initial = state.loading;
     state.loading = false;
-    $("errorBanner").style.display = "flex";
-    renderList();
-    if (!silent) toast(err.message, true);
+    if (profiles.status === "rejected") {
+      dashboardLastFull = 0;
+      $("errorBanner").style.display = "flex";
+      if (initial) renderList();
+      if (!silent) toast(profiles.reason.message, true);
+      return;
+    }
+    dashboardLastFull = Date.now();
+    $("errorBanner").style.display = "none";
+    state.profiles = profiles.value.items;
+    const failed = [];
+    sections.forEach((key, index) => {
+      const result = results[index];
+      if (result.status === "fulfilled") state[key] = result.value;
+      else failed.push({ key, message: result.reason?.message || key });
+    });
+    const visibleFailure = failed.find(item => item.key === state.page);
+    if (visibleFailure || (!silent && failed.length)) toast((visibleFailure || failed[0]).message, true);
+    if (sections.includes("engine") && state.engine) renderEngine(state.engine);
+    const edited = state.editingId && state.profiles.find(p => p.id === state.editingId);
+    if (edited) updateEditLock(edited.id, edited.status);
+    const sig = JSON.stringify([state.profiles, state.stats, state.proxies, state.groups, state.tags, state.extensions, state.schedules]);
+    const redraw = !background || initial || sig !== state.sig;
+    state.sig = sig;
+    if (redraw) {
+      fillSelects();
+      renderList();
+      setNavBadge("navProxies", state.proxies.length);
+      setNavBadge("navExtensions", state.extensions.length);
+      setNavBadge("navSchedules", state.schedules.filter(s => s.enabled).length);
+      if (state.page === "proxies") renderProxies();
+      if (state.page === "extensions") renderExtensions();
+      if (state.page === "schedules") renderSchedules();
+      renderAgentWelcomeState(false);
+      if (agentState.open && !agentState.monitorHiddenByUser) syncRunningWindowsToMonitor();
+    }
+    // Business data can change independently of profile status (e.g. a reminder becomes due).
+    if (state.page === "ai-web-hub") window.loadAiWebHub?.();
+    if (state.page === "sales-hub") window.loadSalesHub?.();
+    if (["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration"].includes(state.page)) window.loadEcommerceHub?.();
+  } finally {
+    if (revision === dashboardRevision) dashboardLoading = false;
   }
 }
 
@@ -2262,8 +2301,7 @@ $("retryBtn").onclick = () => refresh();
 $("refreshBtn").onclick = async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
-  await refresh();
-  btn.disabled = false;
+  try { await refresh(); } finally { btn.disabled = false; }
 };
 
 /* ---------------- 键盘 ---------------- */

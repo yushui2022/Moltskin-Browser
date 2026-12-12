@@ -81,7 +81,7 @@ def open_lead_chat(lead_id: str, *, override_profile_id: str = "") -> dict[str, 
         try:
             pages = cdp.list_pages(profile_dir)
             existing = next(
-                (p for p in pages if p.get("url") and target_url.rstrip("/") in str(p["url"]).rstrip("/")),
+                (p for p in pages if p.get("url") and target_url.rstrip("/") == str(p["url"]).rstrip("/")),
                 None,
             )
             existing_tid = str(existing.get("target_id") or existing.get("id") or "") if existing else ""
@@ -511,80 +511,37 @@ def translate_reply_text(text: str, *, target_language: str = "en") -> dict[str,
     }
 
 
-_CHAT_UI_NOISE = frozenset({
-    "home", "messages", "notifications", "search", "explore", "profile", "more", "send", "reply",
-    "like", "share", "comment", "settings", "inbox", "unread", "archived", "active now", "typing",
-    "首页", "消息", "通知", "搜索", "发现", "私信", "发送", "回复", "设置", "点赞", "转发", "评论",
-})
-
-
-def sync_window_messages(lead_id: str, *, override_profile_id: str = "") -> dict[str, Any]:
-    """Read visible messages from the bound running fingerprint window into the aggregated chat stream."""
+def sync_window_messages(
+    lead_id: str, *, override_profile_id: str = "", target_id: str = "",
+) -> dict[str, Any]:
+    """Preview the selected tab. Visible text has no trusted author or message direction."""
     lead = store.get_lead(lead_id)
-    pid = (override_profile_id or lead.get("profile_id") or "").strip()
-    if not pid:
-        raise ValueError("该客户尚未绑定指纹窗口，请先绑定对应社媒窗口")
-
+    pid = lead["profile_id"]
+    if not pid or (override_profile_id and override_profile_id != pid):
+        raise ValueError("请先选择客户绑定的指纹窗口")
+    if not target_id:
+        raise ValueError("请先在实时窗口中选择客户会话标签页")
     with db.session() as conn:
         row = conn.execute("SELECT id, name, status, user_data_dir FROM profiles WHERE id = ?", (pid,)).fetchone()
     if row is None:
         raise KeyError("绑定的指纹窗口不存在")
     if row["status"] != "running":
-        raise ValueError(f"窗口「{row['name']}」未运行，请先点「切到原窗」打开会话页后再同步聊天")
-
-    profile_dir = Path(config.stored_profile_directory(str(row["id"]), str(row["user_data_dir"])))
-    snap = cdp.snapshot(profile_dir, max_elements=60, include_text=True)
-    raw_text = str(snap.get("text") or "")
-    page_url = str(snap.get("url") or "")
-
-    existing_contents = {str(a.get("content") or "").strip().lower() for a in (lead.get("activities") or [])}
-    candidate_lines: list[str] = []
-    for ln in raw_text.splitlines():
-        s = re.sub(r"\s+", " ", ln).strip()
-        if len(s) < 8 or len(s) > 400:
-            continue
-        if s.lower() in _CHAT_UI_NOISE:
-            continue
-        if re.match(r"^(https?://|\d{1,2}:\d{2}\s*(AM|PM)?|\d+\s*(m|h|d|s|分钟|小时))$", s, re.I):
-            continue
-        candidate_lines.append(s)
-
-    # Keep the most recent distinct chat-like lines not already stored
-    fresh_lines: list[str] = []
-    seen_local: set[str] = set()
-    for line in candidate_lines[-12:]:
-        low = line.lower()
-        if low in existing_contents or low in seen_local:
-            continue
-        seen_local.add(low)
-        fresh_lines.append(line)
-
-    synced = 0
-    for msg in fresh_lines[-4:]:
-        store.add_activity(
-            lead_id,
-            kind="dm",
-            direction="inbound",
-            content=msg,
-            profile_id=pid,
-            meta={"source": "window_sync", "url": page_url},
-        )
-        synced += 1
-
-    # Save current conversation URL if lead didn't have a specific thread URL yet
-    if page_url and (not lead.get("conversation_url") or lead.get("conversation_url") == lead.get("profile_url")):
-        try:
-            store.update_lead(lead_id, {"conversation_url": page_url})
-        except Exception:  # noqa: BLE001
-            pass
-
-    updated_lead = store.get_lead(lead_id)
+        raise ValueError("请先启动客户绑定的指纹窗口")
+    directory = Path(config.stored_profile_directory(pid, str(row["user_data_dir"])))
+    snap = cdp.snapshot(directory, target_id=target_id, max_elements=1, include_text=True)
+    url = _safe_http_url(str(snap.get("url") or ""))
+    if not url or snap.get("target_id") != target_id:
+        raise ValueError("会话标签页已变化，请重新选择")
+    thread = lead["conversation_url"]
+    if thread and thread != lead["profile_url"] and thread.rstrip("/") != url.rstrip("/"):
+        raise ValueError("当前页面与客户的会话链接不一致，请核对标签页")
+    text = str(snap.get("text") or "").strip()
+    if not text:
+        raise ValueError("当前页面没有可预览的文字")
     return {
-        "lead": updated_lead,
-        "synced_count": synced,
-        "page_url": page_url,
-        "profile_name": str(row["name"]),
-        "hint": f"已从窗口「{row['name']}」同步 {synced} 条新消息" if synced else f"窗口「{row['name']}」暂无未记录的新消息",
+        "lead": lead, "profile_name": row["name"], "profile_id": pid, "target_id": target_id,
+        "url": url, "preview": text, "synced_count": 0,
+        "hint": "仅预览页面文字，未写入跟进记录",
     }
 
 
@@ -603,7 +560,9 @@ def complete_icebreak(
     fill_info: dict[str, Any] | None = None
     if fill_window:
         fill_info = fill_reply_to_window(lead_id, clean, override_profile_id=override_profile_id)
-    next_fu = (datetime.now(timezone.utc) + timedelta(hours=max(1, int(followup_hours or 48)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The store handles the default 48h interval without overwriting a manual reminder.
+    interval = max(1, int(followup_hours or 48))
+    next_fu = None if interval == 48 else (datetime.now(timezone.utc) + timedelta(hours=interval)).strftime("%Y-%m-%dT%H:%M:%SZ")
     updated = store.add_activity(
         lead_id,
         kind="dm",
@@ -617,5 +576,5 @@ def complete_icebreak(
     return {
         "lead": updated,
         "fill": fill_info,
-        "next_followup_at": next_fu,
+        "next_followup_at": updated["next_followup_at"],
     }

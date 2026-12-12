@@ -207,6 +207,7 @@ clang -O2 -fobjc-arc -mmacosx-version-min=14.0 -dynamiclib -framework Cocoa \
   -o "$APP_CODE_DIR/chromium/libmoltskin_panel_dock.dylib"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/platforms" "$APP_CODE_DIR/"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/web" "$APP_CODE_DIR/"
+python3 "$ROOT/scripts/verify_panel_assets.py" "$APP_CODE_DIR/web"
 cp "$ROOT/run.py" "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_CODE_DIR/"
 
 ditto "$CHROMIUM" "$RES_DIR/Moltskin Browser.app"

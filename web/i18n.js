@@ -219,95 +219,103 @@
     return false;
   }
 
-  function applyToTree(root) {
-    if (!root) return;
-    const lang = currentLang;
-
-    // 1. Text nodes
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-        let p = node.parentElement;
-        let insideCode = false;
-        while (p && p !== root.parentElement) {
-          if (p.tagName === "TEXTAREA" || isSkippedNode(p, false)) return NodeFilter.FILTER_REJECT;
-          if (p.tagName === "CODE") insideCode = true;
-          p = p.parentElement;
-        }
-        if (insideCode) {
-          const entry = origText.get(node);
-          const checkStr = entry ? entry.base : node.nodeValue;
-          if (!ZH_CHAR_RE.test(checkStr)) return NodeFilter.FILTER_REJECT;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    let node;
-    while ((node = walker.nextNode())) {
-      const cur = node.nodeValue;
-      let entry = origText.get(node);
-      if (!entry || (cur !== entry.last && cur !== entry.base)) {
-        entry = { base: cur, last: cur };
-        origText.set(node, entry);
-      }
-      const base = entry.base;
-      const trimmedBase = base.trim();
-      let next;
-      if (lang === "zh-CN") {
-        next = base;
-      } else if (trimmedBase === "页") {
-        const unit = pageUnitForLang(lang);
+  function applyText(node) {
+    const cur = node.nodeValue;
+    let entry = origText.get(node);
+    // Some languages render the pagination unit as an empty text node.
+    if (!cur.trim() && !(entry && cur === entry.last)) return;
+    if (!entry || (cur !== entry.last && cur !== entry.base)) {
+      entry = { base: cur, last: cur };
+    }
+    for (let p = node.parentElement; p; p = p.parentElement) {
+      if (p.tagName === "TEXTAREA" || isSkippedNode(p)) return;
+      if (p.tagName === "CODE" && !ZH_CHAR_RE.test(entry.base)) return;
+    }
+    const base = entry.base;
+    let next = base;
+    if (currentLang !== "zh-CN") {
+      if (base.trim() === "页") {
+        const unit = pageUnitForLang(currentLang);
         next = unit ? base.replace("页", unit) : "";
       } else {
-        next = translateText(base, lang);
-      }
-      entry.last = next;
-      if (cur !== next) {
-        node.nodeValue = next;
+        next = translateText(base, currentLang);
       }
     }
+    entry.last = next;
+    origText.set(node, entry);
+    if (cur !== next) node.nodeValue = next;
+  }
 
-    // 2. Attributes (placeholder, title, aria-label)
-    const els = root.querySelectorAll ? root.querySelectorAll("[placeholder],[title],[aria-label]") : [];
-    for (let i = 0; i < els.length; i++) {
-      const el = els[i];
-      if (isSkippedNode(el, true)) continue;
-      let saved = origAttrs.get(el);
-      if (!saved) {
-        saved = {};
-        origAttrs.set(el, saved);
+  function applyAttributes(el) {
+    if (isSkippedNode(el, true)) return;
+    let saved = origAttrs.get(el);
+    if (!saved) {
+      saved = {};
+      origAttrs.set(el, saved);
+    }
+    for (let j = 0; j < ATTRS.length; j++) {
+      const attr = ATTRS[j];
+      if (!el.hasAttribute(attr)) continue;
+      const curVal = el.getAttribute(attr);
+      let entry = saved[attr];
+      if (!entry || (curVal !== entry.last && curVal !== entry.base)) {
+        entry = { base: curVal, last: curVal };
+        saved[attr] = entry;
       }
-      for (let j = 0; j < ATTRS.length; j++) {
-        const attr = ATTRS[j];
-        if (!el.hasAttribute(attr)) continue;
-        const curVal = el.getAttribute(attr);
-        let entry = saved[attr];
-        if (!entry || (curVal !== entry.last && curVal !== entry.base)) {
-          entry = { base: curVal, last: curVal };
-          saved[attr] = entry;
-        }
-        const nextVal = lang === "zh-CN" ? entry.base : translateText(entry.base, lang);
-        entry.last = nextVal;
-        if (curVal !== nextVal) {
-          el.setAttribute(attr, nextVal);
-        }
+      const nextVal = currentLang === "zh-CN" ? entry.base : translateText(entry.base, currentLang);
+      entry.last = nextVal;
+      if (curVal !== nextVal) {
+        el.setAttribute(attr, nextVal);
       }
     }
+  }
+
+  const attrSelector = "[placeholder],[title],[aria-label]";
+  function applyToTree(root) {
+    if (root.nodeType === 3) return applyText(root);
+    if (root.nodeType !== 1) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) applyText(node);
+    if (root.matches(attrSelector)) applyAttributes(root);
+    for (const el of root.querySelectorAll(attrSelector)) applyAttributes(el);
   }
 
   let isApplying = false;
-  let applyScheduled = false;
-  function scheduleApply() {
-    if (applyScheduled) return;
-    applyScheduled = true;
-    queueMicrotask(() => {
-      applyScheduled = false;
-      applyAll();
-    });
+  let observer;
+  function applyMutations(records) {
+    if (isApplying || currentLang === "zh-CN") return;
+    const roots = new Set();
+    const attrs = new Set();
+    for (const record of records) {
+      if (record.type === "attributes") attrs.add(record.target);
+      else if (record.type === "characterData") roots.add(record.target);
+      else for (const node of record.addedNodes) roots.add(node);
+    }
+    // A single DOM update often inserts a container and then fills its children.
+    function covered(node) {
+      for (let p = node.parentElement; p; p = p.parentElement) {
+        if (roots.has(p)) return true;
+      }
+      return false;
+    }
+    for (const root of roots) {
+      if (!root.isConnected || covered(root)) continue;
+      applyToTree(root);
+      if (root.nodeType === 1) {
+        if (root.matches(".ui-lang-select")) root.value = currentLang;
+        syncSelectors(root);
+      }
+    }
+    for (const el of attrs) {
+      if (el.isConnected && !roots.has(el) && !covered(el)) applyAttributes(el);
+    }
+    // Discard only the synchronous translations generated by this pass.
+    observer.takeRecords();
   }
 
-  function syncSelectors() {
-    const selects = document.querySelectorAll(".ui-lang-select");
+  function syncSelectors(root = document) {
+    const selects = root.querySelectorAll(".ui-lang-select");
     for (let i = 0; i < selects.length; i++) {
       if (selects[i].value !== currentLang) {
         selects[i].value = currentLang;
@@ -330,6 +338,7 @@
         applyToTree(document.body);
       }
       syncSelectors();
+      observer?.takeRecords();
     } finally {
       isApplying = false;
     }
@@ -370,11 +379,8 @@
     });
 
     if (typeof MutationObserver !== "undefined" && document.body) {
-      const obs = new MutationObserver(() => {
-        if (isApplying || currentLang === "zh-CN") return;
-        scheduleApply();
-      });
-      obs.observe(document.body, {
+      observer = new MutationObserver(applyMutations);
+      observer.observe(document.body, {
         childList: true,
         subtree: true,
         characterData: true,

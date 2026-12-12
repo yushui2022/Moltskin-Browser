@@ -311,3 +311,57 @@ def test_cdp_cursor_broadcast_over_live_ws(tmp_path, monkeypatch):
     finally:
         ws.close()
         mgr.stop("pf_cur_1")
+
+
+@pytest.mark.parametrize("passive_first", [False, True])
+def test_shared_relay_only_closes_after_last_viewer(tmp_path, monkeypatch, passive_first):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import threading
+
+    class Relay(live_view.LiveViewportRelay):
+        def __init__(self, *args, **kwargs):
+            self._clients_lock = threading.Lock()
+            self._ws_clients = set()
+            self._frame_cond = threading.Condition()
+            self._latest_frame = self._latest_jpeg = self._last_cursor = None
+            self._viewport_w, self._viewport_h = 800, 600
+            self._target_id = "local"
+            self._closed = False
+            self.control = Mock()
+
+        @property
+        def is_alive(self):
+            return not self._closed
+
+        def snapshot_state(self):
+            return {"target_id": self.target_id}
+
+        def close(self):
+            self._closed = True
+
+    manager = live_view.LiveViewportManager()
+    monkeypatch.setattr(live_view, "LiveViewportRelay", Relay)
+    monkeypatch.setattr(manager, "_ensure_ws_server", lambda: SimpleNamespace(port=1))
+    viewers = [Mock(), Mock()]
+    tokens = []
+    for viewer, passive in zip(viewers, (passive_first, not passive_first)):
+        session = manager.create_ws_session("profile", tmp_path, passive=passive, stage_width=1100, stage_height=720)
+        tokens.append(session["ws_url"].rsplit("/", 1)[1])
+        relay = manager.resolve_ws_token(tokens[-1])
+        assert relay is manager.resolve_ws_token(tokens[0])
+        relay.add_ws_client(viewer)
+        viewer.send_json.assert_called_once_with({"type": "meta", "target_id": "local"})
+    assert tokens[0] != tokens[1]
+    if passive_first:
+        relay.control.assert_called_once_with("fit_viewport", {"width": 1100, "height": 720})
+    else:
+        relay.control.assert_not_called()
+    relay.remove_ws_client(viewers[0])
+    assert not manager.stop_if_idle("profile")
+    assert manager.get("profile") is relay
+    viewers[1].close.assert_not_called()
+    relay.remove_ws_client(viewers[1])
+    assert manager.stop_if_idle("profile")
+    assert not relay.is_alive
+    assert all(manager.resolve_ws_token(token) is None for token in tokens)

@@ -31,10 +31,6 @@ ACTIVITY_TYPES = ("note", "dm", "email", "call", "quote", "stage_change", "ai_dr
 
 _HANDLE_CLEAN_RE = re.compile(r"^@+|[\s/]+$")
 _NON_DIGIT_RE = re.compile(r"[^\d]")
-_FREE_EMAIL_DOMAINS = frozenset({
-    "gmail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com",
-    "me.com", "qq.com", "163.com", "126.com", "proton.me", "protonmail.com",
-})
 
 
 def _ensure_tables(conn) -> None:
@@ -202,6 +198,36 @@ def normalize_tags(raw: Any) -> list[str]:
     return out
 
 
+def _contact_keys(keys: list[str]) -> list[str]:
+    """Ignore legacy email-domain matches without rewriting existing customer data."""
+    if not isinstance(keys, list):
+        return []
+    domains = {f"domain:{key.rsplit('@', 1)[1]}" for key in keys
+               if isinstance(key, str) and key.startswith("email:") and "@" in key}
+    return [key for key in keys if isinstance(key, str) and key not in domains]
+
+
+def _phone_keys(*numbers: str) -> list[str]:
+    keys = []
+    for raw in numbers:
+        digits = _NON_DIGIT_RE.sub("", str(raw or ""))
+        if digits.startswith("00"):
+            digits = digits[2:]
+        if len(digits) >= 7:
+            keys.append(f"tel:{digits}")
+    return keys
+
+
+def _stored_keys(row) -> list[str]:
+    # Older rows stored only the last ten digits. Recover full keys from their original fields.
+    try:
+        keys = _contact_keys(json.loads(row["dedupe_keys_json"] or "[]"))
+    except (ValueError, TypeError):
+        keys = []
+    numbers = [row[k] for k in ("phone", "whatsapp") if k in row.keys()]
+    return list(dict.fromkeys([k for k in keys if not k.startswith("tel:")] + _phone_keys(*numbers)))
+
+
 def compute_dedupe_keys(
     *,
     email: str = "",
@@ -223,14 +249,9 @@ def compute_dedupe_keys(
     em = (email or "").strip().lower()
     if em and "@" in em:
         _add(f"email:{em}")
-        dom = em.split("@", 1)[1].strip()
-        if dom and "." in dom and dom not in _FREE_EMAIL_DOMAINS:
-            _add(f"domain:{dom}")
 
-    for raw_num in (whatsapp, phone):
-        digits = _NON_DIGIT_RE.sub("", str(raw_num or ""))
-        if len(digits) >= 7:
-            _add(f"tel:{digits[-10:]}")
+    for key in _phone_keys(whatsapp, phone):
+        _add(key)
 
     handle = _HANDLE_CLEAN_RE.sub("", (social_handle or "").strip().lower())
     if handle and len(handle) >= 2:
@@ -247,7 +268,7 @@ def compute_dedupe_keys(
         elif host and host not in ("linkedin.com", "x.com", "twitter.com", "instagram.com", "tiktok.com", "youtube.com"):
             _add(f"domain:{host}")
 
-    return keys
+    return _contact_keys(keys)
 
 
 def _load_profile_map(conn) -> dict[str, dict[str, Any]]:
@@ -303,18 +324,19 @@ def _compute_rhythm(
     in_dt = _parse_iso(last_inbound_at)
     out_dt = _parse_iso(last_outbound_at)
 
-    if stage in ("new", "to_contact") and out_dt is None:
-        hrs = int(_hours_since(last_inbound_at) or 0)
-        return "pending_icebreak", False, False, True, hrs
-
     if in_dt is not None and (out_dt is None or in_dt > out_dt):
         hrs = int(_hours_since(last_inbound_at) or 0)
         return "needs_reply", True, False, False, hrs
 
     out_hrs = _hours_since(last_outbound_at)
-    if (out_hrs is not None and out_hrs >= 48.0) or _is_overdue(next_followup_at, stage):
-        hrs = int(out_hrs if out_hrs is not None else (_hours_since(next_followup_at) or 48))
+    due = _parse_iso(next_followup_at)
+    if (due and due <= datetime.now(timezone.utc)) or (not due and out_hrs is not None and out_hrs >= 48.0):
+        hrs = int(out_hrs if out_hrs is not None else (_hours_since(next_followup_at) or 0))
         return "followup_48h", False, True, False, hrs
+
+    if stage in ("new", "to_contact") and out_dt is None:
+        hrs = int(_hours_since(last_inbound_at) or 0)
+        return "pending_icebreak", False, False, True, hrs
 
     hrs = int(out_hrs or 0)
     return "active", False, False, False, hrs
@@ -329,12 +351,7 @@ def _serialize_lead(row, profile_map: dict[str, dict[str, Any]], conflicts_map: 
             tags = []
     except Exception:  # noqa: BLE001
         tags = []
-    try:
-        dedupe_keys = json.loads(row["dedupe_keys_json"] or "[]")
-        if not isinstance(dedupe_keys, list):
-            dedupe_keys = []
-    except Exception:  # noqa: BLE001
-        dedupe_keys = []
+    dedupe_keys = _stored_keys(row)
     try:
         raw_sig = row["signal_reasons_json"] if "signal_reasons_json" in row.keys() else "[]"
         signal_reasons = json.loads(raw_sig or "[]")
@@ -401,17 +418,26 @@ def _serialize_lead(row, profile_map: dict[str, dict[str, Any]], conflicts_map: 
     }
 
 
+def _contact_match(row, key: str, profile_map) -> dict[str, Any]:
+    pid = str(row["profile_id"] or "")
+    return {
+        "lead_id": str(row["id"]),
+        "name": str(row["name"] or ""),
+        "channel": str(row["channel"] or ""),
+        "stage": str(row["stage"] or ""),
+        "profile_id": pid,
+        "profile_name": (profile_map.get(pid) or {}).get("name", ""),
+        "matched_key": key,
+        "last_contacted_at": str(row["last_contacted_at"] or ""),
+    }
+
+
 def _build_conflicts_map(rows, profile_map: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     key_to_rows: dict[str, list[Any]] = {}
     parsed_keys: dict[str, list[str]] = {}
     for r in rows:
         lid = str(r["id"])
-        try:
-            keys = json.loads(r["dedupe_keys_json"] or "[]")
-        except Exception:  # noqa: BLE001
-            keys = []
-        if not isinstance(keys, list):
-            keys = []
+        keys = _stored_keys(r)
         parsed_keys[lid] = keys
         for k in keys:
             key_to_rows.setdefault(str(k), []).append(r)
@@ -427,53 +453,50 @@ def _build_conflicts_map(rows, profile_map: dict[str, dict[str, Any]]) -> dict[s
                 if oid == lid or oid in seen_other:
                     continue
                 seen_other.add(oid)
-                opid = str(other["profile_id"] or "")
-                hits.append({
-                    "lead_id": oid,
-                    "name": str(other["name"] or ""),
-                    "channel": str(other["channel"] or ""),
-                    "stage": str(other["stage"] or ""),
-                    "profile_id": opid,
-                    "profile_name": (profile_map.get(opid) or {}).get("name", ""),
-                    "matched_key": k,
-                    "last_contacted_at": str(other["last_contacted_at"] or ""),
-                })
+                hits.append(_contact_match(other, k, profile_map))
         if hits:
             out[lid] = hits
     return out
 
 
+def _matching_contacts(conn, keys: list[str], pmap, exclude_id: str) -> list[dict[str, Any]]:
+    """Only materialize possible matches. Verify legacy phone suffixes against the original fields."""
+    if not keys:
+        return []
+    phones = [key[4:] for key in keys if key.startswith("tel:")]
+    lookups = set(keys)
+    lookups.update("tel:" + number[-10:] for number in phones if len(number) > 10)
+    candidates = conn.execute(
+        """
+        SELECT id, name, channel, stage, profile_id, last_contacted_at, dedupe_keys_json, phone, whatsapp
+        FROM sales_leads
+        WHERE id != ? AND (
+            EXISTS (
+                SELECT 1 FROM json_each(CASE WHEN json_valid(dedupe_keys_json) THEN dedupe_keys_json ELSE '[]' END)
+                WHERE value IN (SELECT value FROM json_each(?))
+            )
+            OR (? AND (phone != '' OR whatsapp != '')
+                AND (NOT json_valid(dedupe_keys_json) OR instr(dedupe_keys_json, '"tel:') = 0))
+        )
+        ORDER BY updated_at DESC, created_at DESC
+        """,
+        (exclude_id, json.dumps(sorted(lookups)), bool(phones)),
+    )
+    matches = []
+    for other in candidates:
+        other_keys = set(_stored_keys(other))
+        key = next((k for k in keys if k in other_keys), None)
+        if key is not None:
+            matches.append(_contact_match(other, key, pmap))
+    return matches
+
+
 def find_conflicts_for_keys(dedupe_keys: list[str], *, exclude_lead_id: str = "") -> list[dict[str, Any]]:
     if not dedupe_keys:
         return []
-    key_set = set(dedupe_keys)
     with db.session() as conn:
         _ensure_tables(conn)
-        pmap = _load_profile_map(conn)
-        rows = conn.execute("SELECT * FROM sales_leads ORDER BY updated_at DESC").fetchall()
-    hits: list[dict[str, Any]] = []
-    for r in rows:
-        oid = str(r["id"])
-        if exclude_lead_id and oid == exclude_lead_id:
-            continue
-        try:
-            rkeys = set(json.loads(r["dedupe_keys_json"] or "[]"))
-        except Exception:  # noqa: BLE001
-            rkeys = set()
-        overlap = sorted(key_set & rkeys)
-        if overlap:
-            opid = str(r["profile_id"] or "")
-            hits.append({
-                "lead_id": oid,
-                "name": str(r["name"] or ""),
-                "channel": str(r["channel"] or ""),
-                "stage": str(r["stage"] or ""),
-                "profile_id": opid,
-                "profile_name": (pmap.get(opid) or {}).get("name", ""),
-                "matched_key": overlap[0],
-                "last_contacted_at": str(r["last_contacted_at"] or ""),
-            })
-    return hits
+        return _matching_contacts(conn, sorted(_contact_keys(dedupe_keys)), _load_profile_map(conn), exclude_lead_id)
 
 
 def list_leads(
@@ -615,13 +638,15 @@ def get_lead(lead_id: str) -> dict[str, Any]:
         if row is None:
             raise KeyError("未找到该线索")
         pmap = _load_profile_map(conn)
-        all_rows = conn.execute("SELECT * FROM sales_leads").fetchall()
+        keys = _stored_keys(row)
+        conflicts = _matching_contacts(conn, keys, pmap, lead_id)
+        # List and detail both group by first matching key, then by most recent lead.
+        conflicts.sort(key=lambda hit: keys.index(hit["matched_key"]))
         act_rows = conn.execute(
             "SELECT * FROM sales_activities WHERE lead_id = ? ORDER BY created_at DESC LIMIT 80",
             (lead_id,),
         ).fetchall()
-    conflicts_map = _build_conflicts_map(all_rows, pmap)
-    item = _serialize_lead(row, pmap, conflicts_map)
+    item = _serialize_lead(row, pmap, {lead_id: conflicts})
     item["activities"] = [
         {
             "id": str(a["id"]),
@@ -640,6 +665,13 @@ def get_lead(lead_id: str) -> dict[str, Any]:
 
 
 def create_lead(payload: dict[str, Any]) -> dict[str, Any]:
+    with db.session() as conn:
+        _ensure_tables(conn)
+        lead_id = _insert_lead(conn, payload)
+    return get_lead(lead_id)
+
+
+def _insert_lead(conn, payload: dict[str, Any]) -> str:
     name = str(payload.get("name") or "").strip()[:120]
     social_handle = str(payload.get("social_handle") or "").strip()[:100]
     email = str(payload.get("email") or "").strip()[:200]
@@ -680,70 +712,87 @@ def create_lead(payload: dict[str, Any]) -> dict[str, Any]:
     snippet = str(payload.get("last_message_snippet") or "").strip()
     last_inbound = str(payload.get("last_inbound_at") or "").strip()
     last_outbound = str(payload.get("last_outbound_at") or "").strip()
-    if not last_inbound and snippet and stage not in ("new", "to_contact"):
+    if not last_inbound and not last_outbound and snippet and stage not in ("new", "to_contact"):
         last_inbound = now
 
-    with db.session() as conn:
-        _ensure_tables(conn)
-        if pid:
-            exists = conn.execute("SELECT 1 FROM profiles WHERE id = ?", (pid,)).fetchone()
-            if exists is None:
-                pid = ""
+    try:
+        contact_count = max(0, int(payload.get("contact_count") or 0))
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("联系次数无效") from exc
+    if contact_count > 2**63 - 1:
+        raise ValueError("联系次数无效")
+    if pid:
+        exists = conn.execute("SELECT 1 FROM profiles WHERE id = ?", (pid,)).fetchone()
+        if exists is None:
+            pid = ""
+    conn.execute(
+        """
+        INSERT INTO sales_leads (
+            id, name, company, role_title, channel, social_handle, profile_url, conversation_url,
+            email, whatsapp, phone, country, followers_count, intent_tier, stage, estimated_value,
+            currency, tags_json, signal_reasons_json, owner, profile_id, source_type, source_ref,
+            last_message_snippet, next_followup_at, last_contacted_at, last_inbound_at, last_outbound_at,
+            contact_count, notes, dedupe_keys_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            lead_id,
+            name,
+            str(payload.get("company") or "").strip()[:120],
+            str(payload.get("role_title") or "").strip()[:120],
+            channel,
+            social_handle,
+            profile_url,
+            conversation_url,
+            email,
+            whatsapp,
+            phone,
+            str(payload.get("country") or "").strip()[:60],
+            followers,
+            tier,
+            stage,
+            est_val,
+            str(payload.get("currency") or "USD").strip().upper()[:8] or "USD",
+            json.dumps(tags, ensure_ascii=False),
+            json.dumps(signal_reasons, ensure_ascii=False),
+            str(payload.get("owner") or "").strip()[:60],
+            pid,
+            str(payload.get("source_type") or "manual").strip()[:32],
+            str(payload.get("source_ref") or "").strip()[:200],
+            snippet[:1000],
+            str(payload.get("next_followup_at") or "").strip()[:40],
+            str(payload.get("last_contacted_at") or "").strip()[:40],
+            last_inbound,
+            last_outbound,
+            contact_count,
+            str(payload.get("notes") or "").strip()[:2000],
+            json.dumps(dedupe_keys, ensure_ascii=False),
+            now,
+            now,
+        ),
+    )
+    if snippet:
+        # A profile bio or a source post is context, not a message from the customer.
+        incoming, outgoing = _parse_iso(last_inbound), _parse_iso(last_outbound)
+        direction = "internal"
+        if outgoing:
+            direction = "outbound"
+        if incoming and (not outgoing or incoming > outgoing):
+            direction = "inbound"
+        kind = "note" if direction == "internal" else ("email" if channel == "email" else "dm")
         conn.execute(
             """
-            INSERT INTO sales_leads (
-                id, name, company, role_title, channel, social_handle, profile_url, conversation_url,
-                email, whatsapp, phone, country, followers_count, intent_tier, stage, estimated_value,
-                currency, tags_json, signal_reasons_json, owner, profile_id, source_type, source_ref,
-                last_message_snippet, next_followup_at, last_contacted_at, last_inbound_at, last_outbound_at,
-                contact_count, notes, dedupe_keys_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+            INSERT INTO sales_activities(id, lead_id, kind, direction, content, profile_id, meta_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, '{}', ?)
             """,
-            (
-                lead_id,
-                name,
-                str(payload.get("company") or "").strip()[:120],
-                str(payload.get("role_title") or "").strip()[:120],
-                channel,
-                social_handle,
-                profile_url,
-                conversation_url,
-                email,
-                whatsapp,
-                phone,
-                str(payload.get("country") or "").strip()[:60],
-                followers,
-                tier,
-                stage,
-                est_val,
-                str(payload.get("currency") or "USD").strip().upper()[:8] or "USD",
-                json.dumps(tags, ensure_ascii=False),
-                json.dumps(signal_reasons, ensure_ascii=False),
-                str(payload.get("owner") or "").strip()[:60],
-                pid,
-                str(payload.get("source_type") or "manual").strip()[:32],
-                str(payload.get("source_ref") or "").strip()[:200],
-                snippet[:1000],
-                str(payload.get("next_followup_at") or "").strip()[:40],
-                "",
-                last_inbound,
-                last_outbound,
-                str(payload.get("notes") or "").strip()[:2000],
-                json.dumps(dedupe_keys, ensure_ascii=False),
-                now,
-                now,
-            ),
+            (f"sa_{uuid.uuid4().hex[:12]}", lead_id, kind, direction,
+             snippet[:1000], pid, now),
         )
-        if snippet:
-            conn.execute(
-                """
-                INSERT INTO sales_activities(id, lead_id, kind, direction, content, profile_id, meta_json, created_at)
-                VALUES (?, ?, 'dm', 'inbound', ?, ?, '{}', ?)
-                """,
-                (f"sa_{uuid.uuid4().hex[:12]}", lead_id, snippet[:1000], pid, now),
-            )
-    db.log("sales.lead.create", pid or None, {"lead_id": lead_id, "channel": channel, "tier": tier})
-    return get_lead(lead_id)
+    conn.execute(
+        "INSERT INTO logs(actor, action, target_id, detail, created_at) VALUES ('local', 'sales.lead.create', ?, ?, ?)",
+        (pid or None, json.dumps({"lead_id": lead_id, "channel": channel, "tier": tier}), now),
+    )
+    return lead_id
 
 
 def update_lead(lead_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -871,6 +920,7 @@ def add_activity(
     next_followup_at: str | None = None,
     new_stage: str | None = None,
     meta: dict[str, Any] | None = None,
+    window_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_kind = kind if kind in ACTIVITY_TYPES else "note"
     clean_dir = direction if direction in ("inbound", "outbound", "internal") else "outbound"
@@ -882,10 +932,24 @@ def add_activity(
 
     with db.session() as conn:
         _ensure_tables(conn)
+        if window_source is not None:
+            conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM sales_leads WHERE id = ?", (lead_id,)).fetchone()
         if row is None:
             raise KeyError("未找到该线索")
         pid = (profile_id or str(row["profile_id"] or "")).strip()
+        if window_source is not None:
+            tab = str(window_source.get("target_id") or "").strip()
+            url = str(window_source.get("url") or "").strip()
+            thread = str(row["conversation_url"] or "")
+            if (not tab or not url.startswith(("http://", "https://"))
+                    or not profile_id or profile_id != row["profile_id"]
+                    or thread != window_source.get("conversation_url")
+                    or (thread and thread != row["profile_url"] and thread.rstrip("/") != url.rstrip("/"))):
+                raise ValueError("窗口或客户会话已变化，请重新预览")
+            if clean_kind != "note" or clean_dir != "internal" or new_stage or next_followup_at is not None:
+                raise ValueError("窗口摘要只能保存为内部备注")
+            meta = {"source": "window_preview", "target_id": tab, "url": url}
         conn.execute(
             """
             INSERT INTO sales_activities(id, lead_id, kind, direction, content, profile_id, meta_json, created_at)
@@ -901,12 +965,15 @@ def add_activity(
         last_contact = now if contact_bump else str(row["last_contacted_at"] or "")
         last_in = str(row["last_inbound_at"] or "") if "last_inbound_at" in row.keys() else ""
         last_out = str(row["last_outbound_at"] or "") if "last_outbound_at" in row.keys() else ""
-        if clean_dir == "inbound" and clean_kind in ("dm", "email", "call"):
+        if clean_dir == "inbound" and clean_kind in ("dm", "email", "call", "quote"):
             last_in = now
         elif clean_dir == "outbound" and clean_kind in ("dm", "email", "call", "quote"):
             last_out = now
-            # Auto-schedule 48h follow-up rhythm if no reminder was set yet
-            if next_followup_at is None and not next_fu:
+            # Renew the default reminder on reply. Keep manually scheduled dates.
+            due = _parse_iso(next_fu)
+            prev = _parse_iso(str(row["last_outbound_at"] or ""))
+            auto_due = prev and due and abs((due - prev).total_seconds() - 48 * 3600) < 2
+            if next_followup_at is None and (not due or auto_due):
                 next_fu = (datetime.now(timezone.utc) + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
         snippet = clean_content[:300] if clean_kind in ("dm", "email", "quote") else str(row["last_message_snippet"] or "")
         conn.execute(
@@ -921,29 +988,27 @@ def add_activity(
     return get_lead(lead_id)
 
 
+LEAD_CSV_FIELDS = (
+    "id", "name", "company", "role_title", "channel", "social_handle", "intent_tier", "stage",
+    "estimated_value", "currency", "followers_count", "email", "whatsapp", "phone", "country",
+    "profile_name", "profile_url", "conversation_url", "tags", "owner", "next_followup_at",
+    "last_contacted_at", "contact_count", "notes", "last_inbound_at", "last_outbound_at",
+)
+
+
 def export_leads_csv() -> str:
-    data = list_leads()
     buf = io.StringIO()
     buf.write("\ufeff")
-    writer = csv.writer(buf)
-    writer.writerow([
-        "id", "name", "company", "role_title", "channel", "social_handle", "intent_tier", "stage",
-        "estimated_value", "currency", "followers_count", "email", "whatsapp", "phone", "country",
-        "profile_name", "profile_url", "conversation_url", "tags", "owner", "next_followup_at",
-        "last_contacted_at", "contact_count", "notes",
-    ])
-    for it in data["items"]:
-        writer.writerow([
-            it["id"], it["name"], it["company"], it["role_title"], it["channel"], it["social_handle"],
-            it["intent_tier"], it["stage"], it["estimated_value"], it["currency"], it["followers_count"],
-            it["email"], it["whatsapp"], it["phone"], it["country"], it["profile_name"],
-            it["profile_url"], it["conversation_url"], ",".join(it["tags"]), it["owner"],
-            it["next_followup_at"], it["last_contacted_at"], it["contact_count"], it["notes"],
-        ])
+    writer = csv.DictWriter(buf, fieldnames=LEAD_CSV_FIELDS, extrasaction="ignore")
+    writer.writeheader()
+    for item in list_leads()["items"]:
+        writer.writerow({**item, "tags": ",".join(item["tags"])})
     return buf.getvalue()
 
 
-def _serialize_radar_candidate(row, profile_map: dict[str, dict[str, Any]], lead_rows: list[Any]) -> dict[str, Any]:
+def _serialize_radar_candidate(
+    row, profile_map: dict[str, dict[str, Any]], leads_by_key: dict[str, list[Any]],
+) -> dict[str, Any]:
     pid = str(row["profile_id"] or "")
     pinfo = profile_map.get(pid) or {}
     try:
@@ -954,30 +1019,24 @@ def _serialize_radar_candidate(row, profile_map: dict[str, dict[str, Any]], lead
         reasons = json.loads(row["signal_reasons_json"] or "[]")
     except Exception:  # noqa: BLE001
         reasons = []
-    try:
-        dkeys = json.loads(row["dedupe_keys_json"] or "[]")
-    except Exception:  # noqa: BLE001
-        dkeys = []
+    dkeys = _stored_keys(row)
 
-    key_set = set(dkeys)
     conflicts: list[dict[str, Any]] = []
-    if key_set:
-        for lr in lead_rows:
-            try:
-                lkeys = set(json.loads(lr["dedupe_keys_json"] or "[]"))
-            except Exception:  # noqa: BLE001
-                lkeys = set()
-            overlap = sorted(key_set & lkeys)
-            if overlap:
-                lpid = str(lr["profile_id"] or "")
-                conflicts.append({
-                    "lead_id": str(lr["id"]),
-                    "name": str(lr["name"] or ""),
-                    "stage": str(lr["stage"] or ""),
-                    "profile_id": lpid,
-                    "profile_name": (profile_map.get(lpid) or {}).get("name", ""),
-                    "matched_key": overlap[0],
-                })
+    matched = set()
+    for key in sorted(dkeys):
+        for lead in leads_by_key.get(key, ()):
+            if lead["id"] in matched:
+                continue
+            matched.add(lead["id"])
+            pid_match = str(lead["profile_id"] or "")
+            conflicts.append({
+                "lead_id": lead["id"],
+                "name": lead["name"],
+                "stage": lead["stage"],
+                "profile_id": pid_match,
+                "profile_name": (profile_map.get(pid_match) or {}).get("name", ""),
+                "matched_key": key,
+            })
     return {
         "id": str(row["id"]),
         "name": str(row["name"] or ""),
@@ -1016,17 +1075,13 @@ def save_radar_candidates(items: list[dict[str, Any]]) -> dict[str, Any]:
     with db.session() as conn:
         _ensure_tables(conn)
         existing_pending = conn.execute(
-            "SELECT dedupe_keys_json, name, channel FROM sales_radar_candidates WHERE status = 'pending'"
+            "SELECT dedupe_keys_json, name, channel, whatsapp FROM sales_radar_candidates WHERE status = 'pending'"
         ).fetchall()
         seen_keys: set[str] = set()
         seen_names: set[tuple[str, str]] = set()
         for r in existing_pending:
             seen_names.add((str(r["channel"] or "").lower(), str(r["name"] or "").strip().lower()))
-            try:
-                for k in json.loads(r["dedupe_keys_json"] or "[]"):
-                    seen_keys.add(str(k))
-            except Exception:  # noqa: BLE001
-                pass
+            seen_keys.update(_stored_keys(r))
 
         for raw in items:
             name = str(raw.get("name") or "").strip()[:120]
@@ -1091,25 +1146,40 @@ def save_radar_candidates(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def list_radar_candidates(*, status: str = "pending", channel: str = "", tier: str = "") -> list[dict[str, Any]]:
+    rows, _ = radar_page(status=status, channel=channel, tier=tier)
+    return rows
+
+
+def radar_page(*, status: str = "pending", channel: str = "", tier: str = "") -> tuple[list[dict[str, Any]], int]:
+    """Fetch the first page and exact filtered count from the same SQLite snapshot."""
     st = (status or "pending").strip().lower()
     ch = (channel or "").strip().lower()
     ti = (tier or "").strip().upper()
     with db.session() as conn:
         _ensure_tables(conn)
         pmap = _load_profile_map(conn)
+        where, params = ["status = ?"], [st]
+        if ch:
+            where.append("channel = ?")
+            params.append(ch)
+        if ti:
+            where.append("intent_tier = ?")
+            params.append(ti)
         rows = conn.execute(
-            "SELECT * FROM sales_radar_candidates WHERE status = ? ORDER BY created_at DESC LIMIT 120",
-            (st,),
+            "SELECT *, COUNT(*) OVER () AS match_count FROM sales_radar_candidates WHERE " + " AND ".join(where)
+            + " ORDER BY CASE intent_tier WHEN 'S' THEN 0 WHEN 'A' THEN 1 WHEN 'B' THEN 2 ELSE 3 END,"
+            " followers_count DESC, created_at DESC, id LIMIT 120", params,
         ).fetchall()
-        lead_rows = conn.execute("SELECT id, name, stage, profile_id, dedupe_keys_json FROM sales_leads").fetchall()
-    out = [_serialize_radar_candidate(r, pmap, lead_rows) for r in rows]
-    if ch:
-        out = [x for x in out if x["channel"] == ch]
-    if ti:
-        out = [x for x in out if x["intent_tier"] == ti]
-    tier_rank = {"S": 0, "A": 1, "B": 2, "C": 3}
-    out.sort(key=lambda x: (tier_rank.get(x["intent_tier"], 9), -x["followers_count"]))
-    return out
+        if not rows:
+            return [], 0
+        lead_rows = conn.execute(
+            "SELECT id, name, stage, profile_id, phone, whatsapp, dedupe_keys_json FROM sales_leads"
+        ).fetchall()
+    leads_by_key: dict[str, list[Any]] = {}
+    for lead in lead_rows:
+        for key in _stored_keys(lead):
+            leads_by_key.setdefault(key, []).append(lead)
+    return [_serialize_radar_candidate(r, pmap, leads_by_key) for r in rows], int(rows[0]["match_count"])
 
 
 def accept_radar_candidate(cand_id: str, *, profile_id: str = "", stage: str = "to_contact") -> dict[str, Any]:

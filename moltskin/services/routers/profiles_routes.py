@@ -62,9 +62,11 @@ router = APIRouter(tags=["profiles"])
 def list_profiles(request: Request, q: str = "", status: str = "", group_id: str = "",
                   tag: str = "", opened: str = "", field: str = "all",
                   op: str = "contains", sort: str = "last_opened", order: str = "desc",
-                  page: int = 1, page_size: int = 50, identity_only: bool = False):
+                  page: int = 1, page_size: int = 50, identity_only: bool = False, status_only: bool = False):
     """环境列表：支持关键词 + 字段/运算符、分组、标签、打开状态、排序与分页。"""
-    launcher.reap_stale()
+    # Idle panel polls only read status. The lifecycle watcher and full reads handle reaping.
+    if not status_only:
+        launcher.reap_stale()
     where, params = [], []
 
     auth_ctx = getattr(request.state, "auth", None)
@@ -146,7 +148,10 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
         "LEFT JOIN profile_modules pm ON pm.profile_id = p.id "
         "LEFT JOIN proxies px ON px.id = p.proxy_id" + clause
     )
-    listing = "SELECT p.id, p.name" + filtered_profiles if identity_only else profile_query() + clause
+    if status_only:
+        listing = "SELECT p.id, p.status, p.updated_at" + filtered_profiles
+    else:
+        listing = "SELECT p.id, p.name" + filtered_profiles if identity_only else profile_query() + clause
     with db.session() as conn:
         total = conn.execute("SELECT COUNT(*) AS n" + filtered_profiles, params).fetchone()["n"]
         rows = conn.execute(
@@ -156,7 +161,7 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
 
     return {
         "data": {
-            "items": [dict(row) for row in rows] if identity_only else [serialize_profile(row) for row in rows],
+            "items": [dict(row) for row in rows] if identity_only or status_only else [serialize_profile(row) for row in rows],
             "page": page,
             "page_size": page_size,
             "total": total,

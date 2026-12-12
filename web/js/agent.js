@@ -420,7 +420,7 @@ document.querySelectorAll("[data-agent-prompt]").forEach((chip) => {
     toggleSideAgent(true, { boot: true });
   }
   Promise.all([
-    refresh({ silent: true }).then(refreshProxies).catch(() => {}),
+    refresh({ silent: true }).catch(() => {}),
     loadAgentConfig().catch(() => {}),
     location.hostname !== "panel.test" ? probeSystemNetworkSilently().catch(() => {}) : Promise.resolve(),
   ]).then(() => {
@@ -432,7 +432,7 @@ document.querySelectorAll("[data-agent-prompt]").forEach((chip) => {
     if (edited && $("profileMask").classList.contains("show") && $("fEngine").value === "chromium") {
       api(`/profiles/${edited}/status`).then((p) => updateEditLock(edited, p.status)).catch(() => {});
     } else if (canAutoRefresh()) {
-      refresh({ silent: true }).catch(() => {});
+      pollDashboard().catch(() => {});
     }
   }, 4000);
   if (location.hostname !== "panel.test") {

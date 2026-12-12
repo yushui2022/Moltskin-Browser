@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
@@ -33,7 +33,19 @@ def sales_overview(
     profile_id: str = "",
     overdue_only: bool = False,
     rhythm: str = "",
+    view: Literal["full", "inbox", "radar", "import"] = "full",
 ):
+    if view == "import":
+        return {"data": {"scraper_jobs": sales_ops.list_scraper_jobs_for_sales()}}
+    if view == "radar":
+        candidates, total = sales_ops.radar_page()
+        return {
+            "data": {
+                "radar_presets": sales_ops.RADAR_PRESETS,
+                "radar_candidates": candidates,
+                "summary": {"radar_pending": total},
+            }
+        }
     data = sales_ops.list_leads(
         q=q,
         channel=channel,
@@ -43,6 +55,8 @@ def sales_overview(
         overdue_only=overdue_only,
         rhythm=rhythm,
     )
+    if view == "inbox":
+        return {"data": data}
     data["scraper_jobs"] = sales_ops.list_scraper_jobs_for_sales()
     data["reply_scenarios"] = sales_ops.REPLY_SCENARIOS
     data["reply_languages"] = sales_ops.REPLY_LANGUAGES
@@ -93,6 +107,9 @@ def delete_sales_lead(lead_id: str):
 @router.post("/api/v1/sales-ops/leads/{lead_id}/activities", status_code=201)
 def add_sales_activity(lead_id: str, request: Request, payload: dict[str, Any]):
     _enforce_profile_acl(request, str(payload.get("profile_id") or ""))
+    source = payload.get("window_source")
+    if source is not None and not isinstance(source, dict):
+        raise HTTPException(422, detail={"code": "INVALID_ACTIVITY", "message": "缺少窗口来源"})
     try:
         item = sales_ops.add_activity(
             lead_id,
@@ -102,6 +119,7 @@ def add_sales_activity(lead_id: str, request: Request, payload: dict[str, Any]):
             profile_id=str(payload.get("profile_id") or ""),
             next_followup_at=payload.get("next_followup_at") if "next_followup_at" in payload else None,
             new_stage=str(payload.get("stage") or "") or None,
+            window_source=source,
         )
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -365,7 +383,9 @@ def sync_sales_lead_messages(lead_id: str, request: Request, payload: dict[str, 
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     _enforce_profile_acl(request, override_pid or str(lead.get("profile_id") or ""))
     try:
-        res = sales_ops.sync_window_messages(lead_id, override_profile_id=override_pid)
+        res = sales_ops.sync_window_messages(
+            lead_id, override_profile_id=override_pid, target_id=str(body.get("target_id") or "").strip(),
+        )
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     except ValueError as exc:
@@ -440,7 +460,9 @@ def exec_sales_terminal(request: Request, payload: dict[str, Any]):
             raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     _enforce_profile_acl(request, pid)
     try:
-        res = sales_ops.exec_window_terminal(cmd, profile_id=pid, lead_id=lead_id)
+        res = sales_ops.exec_window_terminal(
+            cmd, profile_id=pid, lead_id=lead_id, target_id=str(payload.get("target_id") or "").strip(),
+        )
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     except ValueError as exc:

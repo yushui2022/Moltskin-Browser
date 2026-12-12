@@ -39,15 +39,6 @@ def test_sales_ops_crud_cross_window_conflicts_scraper_csv_and_acl(data_dir: Pat
     hdr_admin = {"Authorization": f"Bearer {master}"}
 
     with TestClient(app) as client:
-        # 0. Verify every /js/*.js bundle referenced in index HTML (including ws-sales.js) is served with 200
-        import re as _re
-        index_html = client.get("/").text
-        assert "/js/ws-sales.js" in index_html
-        for script_path in _re.findall(r'src="(/js/[^"?]+\.js)', index_html):
-            sr = client.get(script_path)
-            assert sr.status_code == 200, f"Missing JS asset: {script_path}"
-            assert "javascript" in sr.headers.get("content-type", "")
-
         # Create two distinct fingerprint windows
         p1 = client.post("/api/v1/profiles", json={"name": "LinkedIn-US-01"}, headers=hdr_admin).json()["data"]["id"]
         p2 = client.post("/api/v1/profiles", json={"name": "WhatsApp-EU-02"}, headers=hdr_admin).json()["data"]["id"]
@@ -278,7 +269,10 @@ def test_sales_ops_window_scan_open_chat_and_fill_reply_signatures(data_dir: Pat
 
         def fake_list_pages(profile_dir):
             calls["list_pages"].append(str(profile_dir))
-            return [{"target_id": "t_chat_99", "url": "https://www.linkedin.com/messaging/thread/abc123/"}]
+            return [
+                {"target_id": "different", "url": "https://www.linkedin.com/messaging/thread/abc1234/"},
+                {"target_id": "t_chat_99", "url": "https://www.linkedin.com/messaging/thread/abc123/"},
+            ]
 
         def fake_activate_page(profile_dir, target_id=""):
             calls["activate_page"].append(target_id)
@@ -461,24 +455,45 @@ def test_social_radar_chat_sync_three_options_and_outreach_rhythm(data_dir: Path
         assert after_ice["last_outbound_at"]
         assert after_ice["next_followup_at"]
 
-        # 5) Sync messages from running window -> extracts inbound message & marks needs_reply=True
-        monkeypatch.setattr(
-            cdp,
-            "snapshot",
-            lambda profile_dir, **kwargs: {
-                "target_id": "t_dm",
-                "url": "https://x.com/messages/thread-maya",
-                "title": "Messages / X",
-                "text": "Home\nMessages\nYes! Please send your MOQ 500 tiered pricing and sample video.\nSend",
-                "elements": [],
-            },
-        )
-        r_sync = client.post(f"/api/v1/sales-ops/leads/{lead['id']}/sync-messages", json={}, headers=hdr)
-        assert r_sync.status_code == 200
-        sync_data = r_sync.json()["data"]
-        assert sync_data["synced_count"] == 1
-        assert sync_data["lead"]["needs_reply"] is True
-        assert sync_data["lead"]["rhythm_bucket"] == "needs_reply"
+        # A page snapshot cannot tell a customer's message from our reply or a menu.
+        url = "https://x.com/messages/thread-maya"
+        before = sales_ops.update_lead(lead["id"], {"conversation_url": url})
+        endpoint = f"/api/v1/sales-ops/leads/{lead['id']}/sync-messages"
+        snap = {"target_id": "t_dm", "url": url, "text": "Home\nOrder history\nYou: I'll send a quote."}
+        calls = []
+
+        def snapshot(profile_dir, **kwargs):
+            calls.append(kwargs["target_id"])
+            return snap
+
+        monkeypatch.setattr(cdp, "snapshot", snapshot)
+        assert client.post(endpoint, json={}, headers=hdr).status_code == 422
+        body = {"profile_id": p1, "target_id": "t_dm"}
+        assert client.post(endpoint, json={**body, "profile_id": p2}, headers=hdr).status_code == 422
+        assert not calls
+        preview = client.post(endpoint, json=body, headers=hdr).json()["data"]
+        assert calls == ["t_dm"]
+        assert preview["synced_count"] == 0 and preview["preview"] == snap["text"]
+        assert preview["lead"]["needs_reply"] is False
+        term = client.post("/api/v1/sales-ops/terminal/exec", json={
+            **body, "lead_id": lead["id"], "command": "sync",
+        }, headers=hdr)
+        assert term.status_code == 200 and "Order history" in term.json()["data"]["output"]
+        snap["url"] = url + "-other"
+        assert client.post(endpoint, json=body, headers=hdr).status_code == 422
+        snap.update(url=url, target_id="other")
+        assert client.post(endpoint, json=body, headers=hdr).status_code == 422
+        after = sales_ops.get_lead(lead["id"])
+        for field in ("activities", "contact_count", "last_inbound_at", "conversation_url", "updated_at"):
+            assert after[field] == before[field]
+
+        note_api = f"/api/v1/sales-ops/leads/{lead['id']}/activities"
+        note = {"kind": "note", "direction": "internal", "content": "Reviewed", "profile_id": p1,
+                "window_source": {"target_id": "t_dm", "url": url, "conversation_url": url}}
+        assert client.post(note_api, json={**note, "direction": "inbound"}, headers=hdr).status_code == 422
+        sales_ops.update_lead(lead["id"], {"conversation_url": url + "-changed"})
+        assert client.post(note_api, json=note, headers=hdr).status_code == 422
+        assert sales_ops.get_lead(lead["id"])["activities"] == before["activities"]
 
         # 6) Per-Profile ACL enforced on radar/run, sync-messages & complete-icebreak
         tok_p2_only = client.post(
@@ -634,3 +649,166 @@ def test_sales_window_first_inbox_capture_and_auto_save(data_dir: Path, monkeypa
         r_term_cap = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "capture", "profile_id": p1}, headers=hdr)
         assert r_term_cap.status_code == 200
         assert r_term_cap.json()["data"]["created_lead_id"] == d1["lead"]["id"]
+
+
+def test_inquiry_context_and_reminder_priority(data_dir: Path):
+    from datetime import datetime, timedelta, timezone
+
+    db.init_db()
+    past = datetime.now(timezone.utc) - timedelta(days=4)
+    lead = sales_ops.create_lead({
+        "name": "Prospect", "stage": "to_contact", "last_message_snippet": "Public bio",
+    })
+    assert lead["pending_icebreak"] and not lead["needs_reply"]
+    assert lead["activities"][0]["direction"] == "internal"
+    inquiry = sales_ops.create_lead({
+        "name": "Buyer", "channel": "email", "stage": "new",
+        "last_inbound_at": past.isoformat(), "last_message_snippet": "Shipping time?",
+    })
+    assert inquiry["needs_reply"] and not inquiry["pending_icebreak"]
+    assert inquiry["activities"][0]["kind"] == "email"
+    assert sales_ops.list_leads()["items"][0]["id"] == inquiry["id"]
+    sales_ops.create_lead({
+        "name": "Archived", "stage": "won", "last_inbound_at": past.isoformat(),
+    })
+    due = sales_ops.create_lead({
+        "name": "Follow up", "stage": "chatting", "last_outbound_at": past.isoformat(),
+        "next_followup_at": (past + timedelta(hours=48)).isoformat(),
+    })
+    assert due["followup_48h"]
+    updated = sales_ops.add_activity(due["id"], kind="dm", direction="outbound", content="Latest offer")
+    assert not updated["followup_48h"] and not updated["overdue"]
+    custom = (past + timedelta(days=9)).isoformat()
+    sales_ops.update_lead(due["id"], {"next_followup_at": custom})
+    updated = sales_ops.add_activity(due["id"], kind="email", direction="outbound", content="New offer")
+    assert updated["next_followup_at"] == custom
+    assert sales_ops.list_leads()["summary"]["needs_reply"] == 1
+
+
+def test_same_company_contacts_do_not_collide_with_legacy_email_domains(data_dir: Path):
+    db.init_db()
+    sales_ops.create_lead({"name": "A", "email": "a@example.test"})
+    sales_ops.create_lead({"name": "B", "email": "b@example.test"})
+    with db.session() as conn:
+        for row in conn.execute("SELECT id, dedupe_keys_json FROM sales_leads").fetchall():
+            old_keys = [*json.loads(row["dedupe_keys_json"]), "domain:example.test"]
+            conn.execute("UPDATE sales_leads SET dedupe_keys_json = ? WHERE id = ?", (json.dumps(old_keys), row["id"]))
+    assert sales_ops.list_leads()["summary"]["conflict_leads"] == 0
+    match = sales_ops.create_lead({"name": "A (second profile)", "email": "A@EXAMPLE.TEST"})
+    assert [c["name"] for c in match["conflicts"]] == ["A"]
+
+
+def test_sales_csv_roundtrip_and_country_codes(data_dir):
+    db.init_db()
+    original = sales_ops.create_lead({
+        "name": "客户, 😊", "currency": "EUR", "estimated_value": 66.5,
+        "followers_count": 812, "phone": "+1 (202) 555-0111", "tags": ["测试"],
+        "next_followup_at": "2030-01-01T01:20:00Z", "notes": "first\nsecond",
+    })
+    original = sales_ops.add_activity(original["id"], kind="dm", direction="outbound", content="Test")
+    exported = sales_ops.export_leads_csv()
+    sales_ops.delete_lead(original["id"])
+    assert sales_ops.import_leads_csv(exported.encode())["created"] == 1
+    copy = sales_ops.list_leads()["items"][0]
+    for key in ("name", "currency", "estimated_value", "followers_count", "phone", "tags", "next_followup_at",
+                "contact_count", "last_contacted_at", "last_outbound_at", "rhythm_bucket", "notes"):
+        assert original[key] == copy[key], key
+    with db.session() as conn:
+        conn.execute("UPDATE sales_leads SET dedupe_keys_json=?", (json.dumps(["tel:2025550111"]),))
+    res = sales_ops.import_leads_csv(
+        "name,phone\nOther,+44 2025550111\nAgain,0044 2025550111\nOriginal,+1 2025550111\n"
+    )
+    assert (res["created"], res["skipped_duplicate"], res["similar_phone"]) == (1, 2, 1)
+    assert all(not item["conflict_count"] for item in sales_ops.list_leads()["items"])
+    sales_ops.save_radar_candidates([{
+        "name": "Same person", "whatsapp": "+12025550111", "channel": "whatsapp",
+    }, {
+        "name": "Same suffix", "whatsapp": "+332025550111", "channel": "whatsapp",
+    }])
+    hits = {row["name"]: row["conflict_count"] for row in sales_ops.list_radar_candidates()}
+    assert hits == {"Same person": 1, "Same suffix": 0}
+    res = sales_ops.import_leads_csv("name,estimated_value,currency\nEuro,€51,\nMismatch,€2,USD\n")
+    assert res["created"] == 1 and res["invalid"] == 1
+    assert next(item for item in sales_ops.list_leads()["items"] if item["name"] == "Euro")["currency"] == "EUR"
+
+
+def test_sales_csv_reports_limit_and_bad_rows(data_dir):
+    db.init_db()
+    report = sales_ops.import_leads_csv(
+        "name,contact_count\nBad,NaN\nTest,3\n" + ",\n" * 2998 + "Beyond,1\n"
+    )
+    assert report["total"] == 3001 and report["remaining"] == 1
+    assert report["invalid"] == 1 and report["invalid_lines"] == [2]
+    assert report["skipped_empty"] == 2998 and report["created"] == 1
+
+
+def test_sales_candidate_filters_before_limiting(data_dir):
+    db.init_db()
+    sales_ops.save_radar_candidates([{"name": "Early", "channel": "instagram", "intent_tier": "S"}])
+    sales_ops.save_radar_candidates([{"name": f"Later {n}", "channel": "x", "intent_tier": "A"} for n in range(120)])
+    assert [item["name"] for item in sales_ops.list_radar_candidates(tier="S")] == ["Early"]
+    assert sales_ops.list_radar_candidates()[0]["name"] == "Early"
+
+
+def test_lead_conflicts_match_list_without_building_full_map(data_dir, monkeypatch):
+    from moltskin.services.core.sales_ops import store
+
+    db.init_db()
+    phone = "+1 202 555 0111"
+    email = "test@example.test"
+    main = sales_ops.create_lead({"name": "Main", "phone": phone, "email": email})
+    sales_ops.create_lead({"name": "Email", "email": email})
+    same = sales_ops.create_lead({"name": "Both", "phone": phone, "email": email})
+    legacy = sales_ops.create_lead({"name": "Legacy", "phone": phone})
+    other = sales_ops.create_lead({"name": "Other prefix", "phone": "+44 2025550111"})
+    with db.session() as conn:
+        conn.execute("UPDATE sales_leads SET dedupe_keys_json=? WHERE id IN (?, ?)",
+                     (json.dumps(["tel:2025550111"]), legacy["id"], other["id"]))
+    expected = next(it for it in sales_ops.list_leads()["items"] if it["id"] == main["id"])
+    assert [hit["name"] for hit in expected["conflicts"]] == ["Both", "Email", "Legacy"]
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("detail lookup built a global conflict map")
+
+    monkeypatch.setattr(store, "_build_conflicts_map", unexpected)
+    fresh = sales_ops.get_lead(main["id"])
+    assert fresh["conflicts"] == expected["conflicts"]
+    hits = sales_ops.find_conflicts_for_keys(main["dedupe_keys"], exclude_lead_id=main["id"])
+    assert [hit["name"] for hit in hits] == ["Legacy", "Both", "Email"]
+    assert hits[1]["matched_key"] == f"email:{email}"
+    assert hits[1]["lead_id"] == same["id"]
+    with db.session() as conn:
+        conn.execute("UPDATE sales_leads SET dedupe_keys_json='invalid' WHERE id=?", (legacy["id"],))
+    assert sales_ops.get_lead(main["id"])["conflicts"] == expected["conflicts"]
+
+
+def test_sales_overview_views_load_only_requested_sections(data_dir, monkeypatch):
+    db.init_db()
+    headers = {"Authorization": f"Bearer {security.get_token()}"}
+    endpoint = "/api/v1/sales-ops/overview"
+    sales_ops.save_radar_candidates([{"name": f"Pending {n}", "channel": "x"} for n in range(121)])
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("unrequested section loaded")
+
+    with TestClient(app, headers=headers) as client:
+        full = client.get(endpoint).json()["data"]
+        assert full == client.get(endpoint + "?view=full").json()["data"]
+        assert client.get(endpoint + "?view=unknown").status_code == 422
+        with monkeypatch.context() as patch:
+            patch.setattr(sales_ops, "list_scraper_jobs_for_sales", unexpected)
+            patch.setattr(sales_ops, "list_radar_candidates", unexpected)
+            patch.setattr(sales_ops, "radar_page", unexpected)
+            inbox = client.get(endpoint + "?view=inbox").json()["data"]
+            assert inbox["summary"] == full["summary"]
+            assert not {"radar_candidates", "scraper_jobs", "radar_presets"} & inbox.keys()
+        monkeypatch.setattr(sales_ops, "list_leads", unexpected)
+        with monkeypatch.context() as patch:
+            patch.setattr(sales_ops, "list_scraper_jobs_for_sales", unexpected)
+            radar = client.get(endpoint + "?view=radar").json()["data"]
+            assert radar["summary"] == {"radar_pending": 121}
+            assert len(radar["radar_candidates"]) == 120
+            assert radar["radar_candidates"] == full["radar_candidates"]
+        monkeypatch.setattr(sales_ops, "radar_page", unexpected)
+        monkeypatch.setattr(sales_ops, "list_radar_candidates", unexpected)
+        assert client.get(endpoint + "?view=import").json()["data"] == {"scraper_jobs": full["scraper_jobs"]}

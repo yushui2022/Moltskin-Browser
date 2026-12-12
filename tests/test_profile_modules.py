@@ -400,3 +400,10 @@ def test_profile_badge_crud_derivation_and_chromium_switches(api, tmp_path, monk
     assert 'id="fBadgeText"' in html and 'id="fBadgeColor"' in html
 
 
+
+
+def test_profile_status_only_is_lightweight_and_scoped_to_listing_filters(api):
+    profile = api.post("/api/v1/profiles", json={"name": "Poll-example"}).json()["data"]
+    result = api.get("/api/v1/profiles?status_only=true&q=Poll-example").json()["data"]
+    assert result["total"] == 1
+    assert result["items"] == [{k: profile[k] for k in ("id", "status", "updated_at")}]

@@ -145,6 +145,15 @@ class _InputDialogs:
 
 _SNAPSHOT_JS = """
 (() => {
+  // Offsets are UTF-16 positions in each source string. Never split a surrogate pair.
+  const safeEnd = (text, index) => {
+    const unit = text.charCodeAt(index);
+    const prev = text.charCodeAt(index - 1);
+    return unit >= 0xdc00 && unit <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff ? index - 1 : index;
+  };
+  // Some pages already contain truncated UTF-16 in their DOM. Keep offsets stable.
+  const cleanText = value => value.toWellFormed?.() ?? value;
+  const clipText = (value, cap) => cleanText(value.slice(0, safeEnd(value, cap)));
   const visibleRect = (el, win) => {
     const style = (win || window).getComputedStyle(el);
     if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
@@ -300,13 +309,13 @@ _SNAPSHOT_JS = """
       if (!r) continue;
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
-      const label = getAccessibleLabel(el, rootNode).replace(/\\s+/g, ' ').trim().slice(0, 120);
+      const label = clipText(getAccessibleLabel(el, rootNode).replace(/\\s+/g, ' ').trim(), 120);
       const localSel = cssPathInRoot(el, rootNode);
       const fullSel = prefix ? `${prefix} >>> ${localSel}` : localSel;
       const item = {
-        selector: fullSel,
+        selector: cleanText(fullSel),
         tag,
-        role: el.getAttribute('role') || '',
+        role: cleanText(el.getAttribute('role') || ''),
         label,
         rect: {
           x: Math.round(r.x + offsetX),
@@ -319,24 +328,24 @@ _SNAPSHOT_JS = """
       if ('disabled' in el && el.disabled) item.disabled = true;
       if (inShadow) item.in_shadow = true;
       if (inIframe) item.in_iframe = true;
-      if (tag === 'a') item.href = el.getAttribute('href') || '';
+      if (tag === 'a') item.href = cleanText(el.getAttribute('href') || '');
       if (tag === 'select') {
         const rawValue = String(el.value || '');
-        item.value = rawValue.slice(0, 120);
+        item.value = clipText(rawValue, 120);
         const opts = Array.from(el.options || []).slice(0, 8).map((o) => {
           const ot = (o.textContent || '').replace(/\\s+/g, ' ').trim();
           return o.value && ot && o.value !== ot ? `${o.value}:${ot}` : (o.value || ot);
         });
-        if (opts.length) item.options = opts;
+        if (opts.length) item.options = opts.map(cleanText);
       } else if (tag === 'input' || tag === 'textarea') {
         const rawValue = String(el.value || '');
         const valueCap = tag === 'textarea' ? 1200 : 240;
-        item.value = type === 'password' ? '***' : (rawValue.length > valueCap ? rawValue.slice(0, valueCap) + '…' : rawValue);
+        item.value = type === 'password' ? '***' : (rawValue.length > valueCap ? clipText(rawValue, valueCap) + '…' : cleanText(rawValue));
         if (type !== 'password' && rawValue.length > valueCap) item.value_length = rawValue.length;
         if (type === 'checkbox' || type === 'radio') item.checked = Boolean(el.checked);
       } else if (el.isContentEditable) {
         const rawEditable = String(el.innerText || '').trim();
-        item.value = rawEditable.length > 1200 ? rawEditable.slice(0, 1200) + '…' : rawEditable;
+        item.value = rawEditable.length > 1200 ? clipText(rawEditable, 1200) + '…' : cleanText(rawEditable);
         if (rawEditable.length > 1200) item.value_length = rawEditable.length;
       }
       elements.push(item);
@@ -373,7 +382,7 @@ _SNAPSHOT_JS = """
           const nextPrefix = prefix ? `${prefix} >>> ${frameSel}` : frameSel;
           if (__INCLUDE_TEXT__ && childDoc.body && childDoc.body.innerText) {
             const ft = childDoc.body.innerText.replace(/\\n{3,}/g, '\\n\\n').trim();
-            if (ft) extraTexts.push(ft.slice(0, 600));
+            if (ft) extraTexts.push(clipText(ft, 600));
           }
           collectRoot(childDoc, childWin, nextPrefix, offsetX + fr.left + bl, offsetY + fr.top + bt, depth + 1, inShadow, true);
         } catch (_) {
@@ -389,12 +398,7 @@ _SNAPSHOT_JS = """
   if (__INCLUDE_TEXT__ && extraTexts.length) {
     bodyText = (bodyText ? bodyText + '\\n\\n' : '') + extraTexts.join('\\n\\n');
   }
-  // Offsets are UTF-16 positions in the normalized document text. Never split a surrogate pair.
-  const boundary = (index) => {
-    const unit = bodyText.charCodeAt(index);
-    const prev = bodyText.charCodeAt(index - 1);
-    return unit >= 0xdc00 && unit <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff ? index - 1 : index;
-  };
+  const boundary = (index) => safeEnd(bodyText, index);
   const start = boundary(Math.min(__TEXT_OFFSET__, bodyText.length));
   const end = boundary(Math.min(start + 4000, bodyText.length));
   const labels = __REQUESTED_FIELDS__;
@@ -419,7 +423,7 @@ _SNAPSHOT_JS = """
       if (pos !== -1) {
         const from = boundary(Math.max(0, sourceIndex(pos) - 32));
         const to = boundary(Math.min(bodyText.length, sourceIndex(pos + needle.length) + 128));
-        excerpt = bodyText.slice(from, to);
+        excerpt = cleanText(bodyText.slice(from, to));
       }
       matches.push({label, excerpt});
     }
@@ -433,7 +437,7 @@ _SNAPSHOT_JS = """
   const innerH = window.innerHeight || 800;
   return {
     url: location.href,
-    title: document.title || '',
+    title: cleanText(document.title || ''),
     ready_state: document.readyState,
     viewport: {
       width: window.innerWidth,
@@ -444,7 +448,7 @@ _SNAPSHOT_JS = """
       more_above: scrollY > 40,
       more_below: (scrollY + innerH) < (scrollHeight - 40),
     },
-    text: bodyText.slice(start, end),
+    text: cleanText(bodyText.slice(start, end)),
     text_offset: start,
     next_text_offset: end < bodyText.length ? end : null,
     ...(labels.length ? {field_matches: matches} : {}),

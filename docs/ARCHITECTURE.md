@@ -5,8 +5,9 @@ Moltskin is organized into **three explicit layers** so external contributors ca
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  Layer 3 — Optional Vertical Workspaces (Pluggable Domain Modules)      │
-│  social_ops.py · ecommerce_ops.py · scraper_ops.py · ai_web_ops.py      │
-│  web/partials/pages/{social,ecommerce,scraper-*,ai-web}.html            │
+│  social_ops/ · ecommerce_ops/ · scraper_ops/ · sales_ops/               │
+│  ai_web_ops.py                                                          │
+│  web/partials/pages/{social,ecommerce,scraper-*,ai-web,sales}.html      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  Layer 2 — Automation, CLI & AI Agent Runtime                           │
 │  mcp_server.py · browser_cli.py · site_cli.py · data_export.py          │
@@ -18,9 +19,9 @@ Moltskin is organized into **three explicit layers** so external contributors ca
 │  platforms/ (macOS · Windows · Linux native adapters)                   │
 │  moltskin/services/core/:                                               │
 │    db.py · launcher.py · kernel_manager.py · window_manager.py          │
-│    cdp_common.py ← cdp.py (sync) & cdp_async.py (asyncio)               │
+│    cdp_common.py + cdp_ops/ ← cdp.py (sync) & cdp_async.py (asyncio)    │
 │    proxy_checker.py · vault.py · memory_governor.py · web_templates.py  │
-│  web/index.html (74-line shell) + web/partials/ + web/i18n.js (13 KB)   │
+│  web/index.html + web/partials/ + web/js/ + web/styles/ + web/i18n.js   │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -32,10 +33,8 @@ If you only want to contribute to **Chromium C++ fingerprint patches, proxy rout
 
 - **`chromium/`**: 10 orthogonal C++ subsystem patches (`0001`–`0010`), upstream version pin (`upstream.json`), multi-kernel catalog (`kernels_catalog.json`), and OS packagers (`build_windows.py`, `windows_bundle.py`, `build_linux.py`, `macos_bundle.py`).
 - **`platforms/`**: OS-specific process management, screen/GPU detection, and Chromium binary discovery (`darwin.py`, `windows.py`, `linux.py`).
-- **`moltskin/services/core/cdp_common.py`**: Shared loopback CDP protocol constants, isolated-world DOM snapshot JS, selector locators, and key/button tables.
-  - **`cdp_async.py`**: Non-blocking `asyncio` CDP transport used by FastAPI `async def` routes (`routers/page_control.py`) for 20–60+ concurrent windows.
-  - **`cdp.py`**: Synchronous CDP transport used by CLI, background workers, and pytest suites. *Roadmap*: gradually migrate remaining sync callers to `cdp_async` behind a thin `asyncio.run()` adapter so a single transport implementation is maintained.
-- **`moltskin/services/core/web_templates.py`**: Zero-build HTML partial assembler (`<!-- @include partials/... -->`) so `web/index.html` stays a ~74-line readable shell without introducing Node/Webpack/Vite build complexity.
+- `moltskin/services/core/cdp_common.py` holds shared protocol constants and helpers. `moltskin/services/core/cdp_ops/` defines the operations shared by the synchronous `cdp.py` and asynchronous `cdp_async.py` transports.
+- `moltskin/services/core/web_templates.py` expands local `@include` directives and adds version stamps to scripts and styles referenced by `web/index.html`.
 
 ## 2. Layer 2: Automation, CLI & AI Agent Runtime
 
@@ -44,28 +43,48 @@ If you only want to contribute to **Chromium C++ fingerprint patches, proxy rout
   - `agent_providers.py`: LLM provider catalog, encrypted API key vault, model discovery, voice transcription.
   - `agent_memory.py`: Per-window memory & persisted conversation thread CRUD.
   - `agent_tools_schema.py`: Declarative function-calling tool schemas & read-only tool allowlist.
-  - `agent_tools.py`: Tool execution dispatch, confirmation gates, draft overrides, and scrape window helpers.
+  - `moltskin/services/core/agent_tools/` handles tool dispatch, confirmation, draft overrides and collection helpers.
   - `agent_usage.py`: SQLite token usage metering and daily summaries.
-  - `agent.py`: Streaming orchestrator & scoped context assembly (~92 KB, down from 242 KB).
+  - `agent.py`: Streaming orchestrator & scoped context assembly.
 
 ## 3. Layer 3: Optional Vertical Workspaces
 
-Vertical workflows (`social_ops.py`, `ecommerce_ops.py`, `scraper_ops.py`, `ai_web_ops.py`) are isolated behind dedicated FastAPI routers (`moltskin/services/routers/`) and dedicated HTML partials (`web/partials/pages/`). They depend strictly downward on Layer 1 & Layer 2 and never modify Chromium kernel flags or core profile isolation invariants.
+The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and `sales_ops/` and the module `ai_web_ops.py` use dedicated FastAPI routers in `moltskin/services/routers/` and page templates in `web/partials/pages/`.
+
+### Sales and inquiries
+
+`moltskin/services/routers/sales_ops.py` serves the API documented in [Sales & Inquiries](API.md#sales--inquiries-experimental). The implementation lives in `moltskin/services/core/sales_ops/`.
+
+| Module | Responsibility |
+| --- | --- |
+| `store.py` | Creates the sales tables on first use through `_ensure_tables` using sessions from `db.py`. Owns leads, activity history, duplicate checks and candidate lists. |
+| `intake.py` | Parses inquiries and imports CSV files or collection jobs. |
+| `radar.py` | Provides search presets and extracts candidates. |
+| `assist.py` | Previews conversations, prepares replies and records confirmed actions. |
+| `terminal.py` | Dispatches sales window commands. |
+
+The inbox uses the overview row for customer fields, conflict warnings and time-sensitive follow-up status. The selected lead's activity list can be reused while `updated_at` is unchanged. Each activity write must update its parent lead in the same transaction.
 
 ## 4. Frontend Modular Structure (Zero-Build)
 
 | File / Directory | Role |
 | :--- | :--- |
-| `web/index.html` | ~74-line entry shell composing domain partials via `@include` |
+| `web/index.html` | Entry shell composing domain partials via `@include` |
 | `web/partials/svg-sprites.html` | Inline SVG icon symbol sheet |
 | `web/partials/sidebar.html` | Left workspace switcher & unified bottom navigation |
 | `web/partials/pages/*.html` | Per-domain page markup (`core`, `settings`, `social`, `ecommerce`, `scraper-*`, `ai-web`, `memory-pool`) |
 | `web/partials/modals-*.html` | Core and workspace modal dialogs |
-| `web/i18n.js` | ~13 KB core 20-language + RTL/LTR engine (loads `/i18n/<lang>.json` on demand) |
+| `web/i18n.js` | Loads `/i18n/<lang>.json` on demand. A language change updates the page. Later DOM changes update affected nodes only. |
 | `web/js/i18n-patterns.js` | Dynamic regex translation rules |
 | `web/js/appearance-usage.js` | Theme/accent/font controller & SVG usage charts |
-| `web/js/workspaces.js` | Workspace switcher, smart memory pool & social calendar/radar/warmup (~66 KB, down from 252 KB) |
+| `web/js/workspaces.js` | Workspace switcher, smart memory pool & social calendar/radar/warmup |
+| `web/partials/pages/sales.html` | Sales desk, radar and first contact queue |
+| `web/js/sales-state.js` | Inbox filters and in-memory drafts scoped to a lead and window |
+| `web/js/ws-sales.js` | Sales page events, data loading and the embedded live view |
+| `web/styles/sales.css` | Sales workspace layout |
 | `web/js/ws-scraper.js` | Scraper Hub & 14-Platform CLI Acquisition Marketplace |
 | `web/js/ws-ecommerce.js` | Cross-Border E-Commerce Workbench |
 | `web/js/ws-ai-web.js` | AI Web Studio & role window pages (`采集窗口` / `社媒账号窗口`) |
 | `web/js/*.js` | Core domain controllers (`core`, `profiles`, `proxies`, `settings`, `social-suite`, `agent`, `live-view`) |
+
+The desktop release scripts run `scripts/verify_panel_assets.py` against the staged `web` directory before packaging. `tests/test_panel_assets.py` checks the assembled page, static route allowlists, load order and responses. The dashboard still runs directly from the source files.

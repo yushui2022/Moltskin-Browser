@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -387,75 +388,126 @@ def import_leads_csv(raw: bytes | str, *, profile_id: str = "") -> dict[str, Any
     if not text.strip():
         raise ValueError("CSV 内容为空")
 
-    reader = csv.DictReader(io.StringIO(text))
+    try:
+        return _import_csv_rows(csv.DictReader(io.StringIO(text, newline=""), strict=True), profile_id)
+    except csv.Error as exc:
+        raise ValueError(f"CSV 格式无效：{exc}") from exc
+
+
+def _import_csv_rows(reader: csv.DictReader, profile_id: str) -> dict[str, Any]:
     if not reader.fieldnames:
         raise ValueError("未检测到 CSV 表头")
 
-    created = 0
-    skipped_dup = 0
-    skipped_empty = 0
-    for idx, row in enumerate(reader, start=1):
-        if idx > 3000:
-            break
-        name = _pick_field(row, "name", "姓名", "客户名称", "nickname", "contact")
-        email = _pick_field(row, "email", "邮箱", "mail")
-        whatsapp = _pick_field(row, "whatsapp", "wa")
-        phone = _pick_field(row, "phone", "电话", "mobile")
-        handle = _pick_field(row, "social_handle", "handle", "账号", "username")
-        purl = _pick_field(row, "profile_url", "url", "主页", "link")
-        curl = _pick_field(row, "conversation_url", "chat_url", "会话链接") or purl
-        if not any((name, email, whatsapp, phone, handle)):
-            skipped_empty += 1
-            continue
-
-        ch = store.normalize_channel(_pick_field(row, "channel", "platform", "渠道") or _infer_channel_from_url(purl))
-        dkeys = store.compute_dedupe_keys(
-            email=email, whatsapp=whatsapp, phone=phone, social_handle=handle, channel=ch, profile_url=purl
-        )
-        if dkeys and store.find_conflicts_for_keys(dkeys):
-            skipped_dup += 1
-            continue
-
-        company = _pick_field(row, "company", "公司")
-        role_title = _pick_field(row, "role_title", "role", "职位", "title")
-        notes = _pick_field(row, "notes", "remark", "备注")
-        raw_val = _pick_field(row, "estimated_value", "budget", "预估金额", "客单")
-        est_val = 0.0
-        if raw_val:
+    exported = set(store.LEAD_CSV_FIELDS).difference(("last_inbound_at", "last_outbound_at")).issubset(reader.fieldnames)
+    created = skipped_dup = skipped_empty = invalid = similar_phone = total = 0
+    errors = []
+    with db.session() as conn:
+        store._ensure_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT dedupe_keys_json, phone, whatsapp FROM sales_leads")
+        known = {k for r in existing for k in store._stored_keys(r)}
+        suffixes = {k[-10:] for k in known if k.startswith("tel:")}
+        for total, row in enumerate(reader, start=1):
+            if total > 3000:
+                continue
             try:
-                est_val = float(re.sub(r"[^\d.]", "", raw_val) or 0)
-            except ValueError:
-                est_val = 0.0
-        raw_tier = _pick_field(row, "intent_tier", "tier", "意向度", "评级")
-        auto_tier, auto_tags = score_high_value_tier(
-            role_title=role_title, estimated_value=est_val, text=f"{company} {notes}",
-            has_direct_contact=bool(email or whatsapp or phone),
-        )
-        extra_tags = store.normalize_tags(_pick_field(row, "tags", "标签"))
-        store.create_lead({
-            "name": name or handle or email,
-            "company": company,
-            "role_title": role_title,
-            "channel": ch,
-            "social_handle": handle,
-            "profile_url": purl,
-            "conversation_url": curl,
-            "email": email,
-            "whatsapp": whatsapp,
-            "phone": phone,
-            "country": _pick_field(row, "country", "国家"),
-            "intent_tier": store.normalize_tier(raw_tier) if raw_tier else auto_tier,
-            "stage": store.normalize_stage(_pick_field(row, "stage", "阶段") or "new"),
-            "estimated_value": est_val,
-            "tags": [*extra_tags, *auto_tags],
-            "owner": _pick_field(row, "owner", "负责人"),
-            "profile_id": profile_id,
-            "source_type": "csv",
-            "notes": notes,
-        })
-        created += 1
+                name = _pick_field(row, "name", "姓名", "客户名称", "nickname", "contact")
+                email = _pick_field(row, "email", "邮箱", "mail")
+                whatsapp = _pick_field(row, "whatsapp", "wa")
+                phone = _pick_field(row, "phone", "电话", "mobile")
+                handle = _pick_field(row, "social_handle", "handle", "账号", "username")
+                purl = _pick_field(row, "profile_url", "url", "主页", "link")
+                curl = _pick_field(row, "conversation_url", "chat_url", "会话链接") or purl
+                if None in row:
+                    raise ValueError("列数与表头不一致")
+                if not any((name, email, whatsapp, phone, handle)):
+                    skipped_empty += 1
+                    continue
 
-    return {"created": created, "skipped_duplicate": skipped_dup, "skipped_empty": skipped_empty}
+                ch = store.normalize_channel(_pick_field(row, "channel", "platform", "渠道") or _infer_channel_from_url(purl))
+                dkeys = store.compute_dedupe_keys(
+                    email=email, whatsapp=whatsapp, phone=phone, social_handle=handle, channel=ch, profile_url=purl
+                )
+                if known.intersection(dkeys):
+                    skipped_dup += 1
+                    continue
+
+                company = _pick_field(row, "company", "公司")
+                role_title = _pick_field(row, "role_title", "role", "职位", "title")
+                notes = _pick_field(row, "notes", "remark", "备注")
+                raw_val = _pick_field(row, "estimated_value", "budget", "预估金额", "客单")
+                currency = _pick_field(row, "currency", "币种", "货币").upper()
+                amount = raw_val
+                prefix = re.match(r"^([A-Za-z]{3}|[$€£¥])\s*", raw_val)
+                if prefix:
+                    symbol = prefix[1].upper()
+                    code = {"$": currency or "USD", "€": "EUR", "£": "GBP", "¥": currency or "CNY"}.get(symbol, symbol)
+                    if currency and code != currency:
+                        raise ValueError("币种不一致")
+                    currency = code
+                    amount = raw_val[prefix.end():]
+                if "," in amount:
+                    if not re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", amount):
+                        raise ValueError("金额格式不明确")
+                    amount = amount.replace(",", "")
+                est_val = float(amount) if raw_val else 0.0
+                if not math.isfinite(est_val) or est_val < 0:
+                    raise ValueError("金额无效")
+                followers = int(_pick_field(row, "followers_count", "粉丝数量", "粉丝数").replace(",", "") or 0)
+                count = int(_pick_field(row, "contact_count", "联系次数") or 0)
+                if not (0 <= count <= 2**63 - 1 and 0 <= followers <= 2**63 - 1):
+                    raise ValueError("计数超出范围")
+                dates = {key: _pick_field(row, key, label) for key, label in (
+                    ("next_followup_at", "下次跟进时间"), ("last_contacted_at", "上次联系时间"),
+                    ("last_inbound_at", "上次来信时间"), ("last_outbound_at", "上次回复时间"),
+                )}
+                if any(v and (len(v) > 40 or not store._parse_iso(v)) for v in dates.values()):
+                    raise ValueError("日期无效")
+                raw_tier = _pick_field(row, "intent_tier", "tier", "意向度", "评级")
+                auto_tier, auto_tags = score_high_value_tier(
+                    role_title=role_title, estimated_value=est_val, followers_count=followers, text=f"{company} {notes}",
+                    has_direct_contact=bool(email or whatsapp or phone),
+                )
+                extra_tags = store.normalize_tags(_pick_field(row, "tags", "标签"))
+                store._insert_lead(conn, {
+                    "name": name or handle or email,
+                    "company": company,
+                    "role_title": role_title,
+                    "channel": ch,
+                    "social_handle": handle,
+                    "profile_url": purl,
+                    "conversation_url": curl,
+                    "email": email,
+                    "whatsapp": whatsapp,
+                    "phone": phone,
+                    "country": _pick_field(row, "country", "国家"),
+                    "intent_tier": store.normalize_tier(raw_tier) if raw_tier else auto_tier,
+                    "stage": store.normalize_stage(_pick_field(row, "stage", "阶段") or "new"),
+                    "estimated_value": est_val,
+                    "tags": extra_tags if exported else [*extra_tags, *auto_tags],
+                    "currency": currency or "USD",
+                    "followers_count": followers,
+                    "contact_count": count,
+                    **dates,
+                    "owner": _pick_field(row, "owner", "负责人"),
+                    "profile_id": profile_id,
+                    "source_type": "csv",
+                    "notes": notes,
+                })
+                if any(k.startswith("tel:") and k[-10:] in suffixes for k in dkeys):
+                    similar_phone += 1
+                known.update(dkeys)
+                suffixes.update(k[-10:] for k in dkeys if k.startswith("tel:"))
+                created += 1
+            except (ValueError, OverflowError):
+                invalid += 1
+                if len(errors) < 10:
+                    errors.append(reader.line_num)
+    return {
+        "total": total, "created": created, "skipped_duplicate": skipped_dup,
+        "skipped_empty": skipped_empty, "invalid": invalid, "invalid_lines": errors,
+        "remaining": max(0, total - 3000), "similar_phone": similar_phone,
+    }
 
 
 def scan_window_for_leads(profile_id: str) -> dict[str, Any]:

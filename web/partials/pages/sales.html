@@ -1,17 +1,8 @@
-    <!-- ============ 销售与询盘工作台 v2（窗口先行 · 上下分屏终端 · 可折叠客户档案 · 找客雷达 · 内嵌实时破冰队列） ============ -->
     <section class="page" id="page-sales-hub" data-page="sales-hub">
-      <header class="page-head" style="padding-bottom:10px">
-        <div class="page-title">
-          <h1>销售与询盘 <span class="ws-beta-tag" style="vertical-align:middle;margin-left:6px">Beta</span></h1>
-          <p>直接操控社媒指纹窗口与分屏终端，边逛边聊一键沉淀高净值客户档案</p>
-        </div>
-        <div class="head-actions" style="flex-wrap:wrap;gap:8px">
+      <header class="page-head">
+        <div class="page-title"><h1>销售与询盘</h1></div>
+        <div class="head-actions">
           <input type="file" id="salesCsvFileInput" accept=".csv,text/csv" hidden>
-          <div class="seg" role="tablist" aria-label="销售工作台核心视图" id="salesMainTabs">
-            <button type="button" class="active" id="salesTabChatBtn" data-sales-tab="chat">实战工作台 <span class="tag" id="salesBadgeChat" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
-            <button type="button" id="salesTabRadarBtn" data-sales-tab="radar">社媒找客雷达 <span class="tag" id="salesBadgeRadar" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
-            <button type="button" id="salesTabOutreachBtn" data-sales-tab="outreach">AI 破冰队列 <span class="tag" id="salesBadgeOutreach" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
-          </div>
           <details class="sales-more-menu" id="salesIoMenu">
             <summary class="btn small">导入 / 导出 ▾</summary>
             <div class="sales-more-pop">
@@ -24,29 +15,35 @@
           <button class="btn agent-trigger" type="button" title="从右侧展开 AI 中控栏 (⌘J)"><svg class="i" aria-hidden="true"><use href="#i-panel-open"/></svg><span>AI 中控</span><kbd>⌘J</kbd></button>
         </div>
       </header>
-
-      <div class="scroll" style="padding-bottom:20px;display:flex;flex-direction:column;gap:12px">
-
-        <!-- ==================== TAB 1：实战工作台（左列窗口/客户 · 中间宽屏真窗口+分屏终端 · 右侧可折叠统一客户档案） ==================== -->
+      <div class="scroll">
+        <nav id="salesMainTabs" aria-label="销售工作台核心视图">
+          <button type="button" id="salesTabChatBtn" data-sales-tab="chat" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>客户跟进</span><span id="salesBadgeChat" class="sales-count">0</span></button>
+          <button type="button" id="salesTabRadarBtn" data-sales-tab="radar" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>社媒找客</span><span id="salesBadgeRadar" class="sales-count">0</span></button>
+          <button type="button" id="salesTabOutreachBtn" data-sales-tab="outreach" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span>首次联系</span><span id="salesBadgeOutreach" class="sales-count">0</span></button>
+          <button type="button" class="btn small" id="scFreeWindow" aria-label="浏览器窗口" title="浏览器窗口"><svg class="i" aria-hidden="true"><use href="#i-window"/></svg><span>浏览器窗口</span></button>
+        </nav>
         <div id="salesPaneChat" class="sales-chat-grid">
-          <!-- 左栏：跟进队列 + 空池社媒窗口快捷入口 -->
-          <div class="card" style="display:flex;flex-direction:column;overflow:hidden">
-            <div style="padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:7px">
-              <div style="display:flex;gap:6px;align-items:center">
-                <label class="window-search" style="flex:1;min-width:0">
+          <button type="button" id="scListBtn" aria-expanded="false" aria-controls="scInbox">
+            <svg class="i"><use href="#i-list"/></svg><span>客户列表</span><span id="scListCount"></span>
+            <svg class="i"><use href="#i-chev"/></svg>
+          </button>
+          <aside id="scInbox" class="sales-rail">
+            <div class="sales-filters" id="scFilters">
+              <div class="sales-line">
+                <label class="window-search">
                   <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-                  <input class="input" id="salesSearchInput" type="search" placeholder="搜客户、公司、窗口…">
+                  <input class="input" id="salesSearchInput" type="search" placeholder="搜客户、公司、窗口…" aria-label="搜客户、公司、窗口…">
                 </label>
-                <button class="btn icon small" id="salesRefreshBtn" type="button" title="刷新列表" aria-label="刷新列表"><svg class="i"><use href="#i-refresh"/></svg></button>
+                <button class="btn icon" id="salesRefreshBtn" type="button" title="刷新列表" aria-label="刷新列表"><svg class="i"><use href="#i-refresh"/></svg></button>
               </div>
               <div id="salesRhythmPills" class="sales-rhythm-bar">
-                <button type="button" class="sales-rhythm-pill active" data-rhythm=""><span>全部</span><span id="srCntAll" class="mono">0</span></button>
-                <button type="button" class="sales-rhythm-pill" data-rhythm="needs_reply"><span>待回</span><span id="srCntReply" class="mono" style="color:#dc2626;font-weight:700">0</span></button>
-                <button type="button" class="sales-rhythm-pill" data-rhythm="followup_48h"><span>48h</span><span id="srCnt48h" class="mono" style="color:#d97706;font-weight:700">0</span></button>
-                <button type="button" class="sales-rhythm-pill" data-rhythm="pending_icebreak"><span>破冰</span><span id="srCntIce" class="mono" style="color:#16a34a;font-weight:700">0</span></button>
+                <button type="button" data-rhythm="" aria-pressed="true"><span>全部</span><span id="srCntAll">0</span></button>
+                <button type="button" data-rhythm="needs_reply" aria-pressed="false"><span>待回复</span><span id="srCntReply">0</span></button>
+                <button type="button" data-rhythm="followup_48h" aria-pressed="false"><span>待跟进</span><span id="srCnt48h">0</span></button>
+                <button type="button" data-rhythm="pending_icebreak" aria-pressed="false"><span>待破冰</span><span id="srCntIce">0</span></button>
               </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
-                <select class="select" id="salesChannelFilter" style="height:27px;font-size:11.5px" aria-label="按平台筛选">
+              <div class="sales-line">
+                <select class="select" id="salesChannelFilter" aria-label="按平台筛选">
                   <option value="">全部平台</option>
                   <option value="linkedin">LinkedIn</option>
                   <option value="x">X / Twitter</option>
@@ -56,73 +53,110 @@
                   <option value="email">邮件询盘</option>
                   <option value="whatsapp">WhatsApp</option>
                 </select>
-                <select class="select" id="salesProfileFilter" style="height:27px;font-size:11.5px" aria-label="按指纹窗口筛选">
+                <select class="select" id="salesProfileFilter" aria-label="按指纹窗口筛选">
                   <option value="">全部窗口</option>
                 </select>
               </div>
             </div>
-            <div id="salesChatList" style="flex:1;overflow-y:auto;max-height:calc(100vh - 280px);display:flex;flex-direction:column"></div>
-          </div>
-
-          <!-- 中栏：窗口先行宽屏实战主舞台（始终可用，0 客户也能直接开窗/终端/抓客建档） -->
-          <div class="card" style="display:flex;flex-direction:column;overflow:hidden;min-width:0">
-            <!-- 主舞台顶部控制条 -->
-            <div style="padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--panel)">
-              <div style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap">
-                <select class="select" id="scStageProfileSelect" style="height:28px;font-size:12px;max-width:220px;font-weight:500" aria-label="当前操作指纹窗口" title="直接切换要操控的社媒指纹窗口"></select>
-                <div id="scLeadContextBar" hidden style="display:flex;align-items:center;gap:5px;min-width:0">
-                  <span style="color:var(--border)">|</span>
-                  <strong id="scName" class="ellipsis" style="font-size:13px;max-width:130px"></strong>
-                  <span id="scTierTag" class="tag" style="margin:0;font-size:10.5px"></span>
-                  <span id="scChannelTag" class="tag" style="margin:0;font-size:10.5px"></span>
-                  <button type="button" class="btn icon small" id="scClearLeadBtn" title="退出客户视图，自由浏览当前窗口" aria-label="退出客户视图" style="width:22px;height:22px;font-size:11px">×</button>
+            <div id="salesChatList" aria-live="polite"></div>
+          </aside>
+          <div id="salesDesk">
+            <section id="scStart" hidden>
+              <div class="sales-intake">
+                <svg class="i" aria-hidden="true"><use href="#i-at"/></svg>
+                <h2>快速录入</h2>
+                <label for="scPaste">粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段与评级）</label>
+                <textarea class="input" id="scPaste" rows="5" placeholder="例如：Alex Chen - Founder @ NovaAudio | 120K followers | Looking for OEM supplier, budget $15k, alex@novaaudio.io"></textarea>
+                <div class="sales-line">
+                  <label class="sales-line"><input type="checkbox" id="scPasteInquiry">已收到客户询盘</label>
+                  <button type="button" class="btn primary" id="scParsePaste">智能识别</button>
+                </div>
+                <div class="sales-line sales-imports">
+                  <button type="button" class="btn small" data-import-source="salesImportCsvBtn"><svg class="i"><use href="#i-import"/></svg>导入 CSV 线索表</button>
+                  <button type="button" class="btn small" data-import-source="salesImportScraperBtn"><svg class="i"><use href="#i-layers"/></svg>从采集任务导入</button>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <button type="button" class="btn small sales-capture-btn" id="scCapturePageBtn" style="height:28px;font-size:11.5px;padding:0 10px" title="从当前真实浏览器页面自动提取客户资料并建档绑定此指纹窗口">抓取当前页建档</button>
-                <button type="button" class="btn small" id="scToggleTermBtn" style="height:28px;font-size:11.5px;padding:0 9px" title="在画面下方展开/收起窗口命令行终端">终端</button>
-                <button type="button" class="btn small" id="scToggleDrawerBtn" style="height:28px;font-size:11.5px;padding:0 9px" title="展开/收起右侧客户档案与跟进记录">客户档案 <span id="scDrawerCount" class="mono" style="opacity:0.75"></span></button>
+            </section>
+            <div class="sales-empty" id="scNoResults" hidden>
+              <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+              <strong>没有匹配的客户</strong>
+              <button type="button" class="btn small" id="scResetFilters">清除筛选</button>
+            </div>
+            <div id="scLeadContextBar" hidden>
+              <span class="sales-avatar" id="scAvatar" aria-hidden="true"></span>
+              <div class="sales-identity">
+                <div class="sales-line">
+                  <strong id="scCustomerName" class="ellipsis" translate="no"></strong>
+                  <span id="scTierTag" class="tag"></span>
+                  <span id="scChannelTag"></span>
+                </div>
+                <div class="muted ellipsis" id="scCompany" translate="no"></div>
               </div>
+              <button type="button" class="btn small" id="scToggleDrawerBtn" aria-expanded="false" aria-controls="salesRightCard"><svg class="i" aria-hidden="true"><use href="#i-panel-right"/></svg><span>客户档案</span></button>
+              <button type="button" class="btn icon small ghost" id="scClearLeadBtn" aria-label="退出客户视图" title="退出客户视图"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
-
-            <!-- 节奏提醒横条（仅在选中客户且待回复 / 48h 未回 / 待破冰时显示） -->
-            <div id="scRhythmBanner" hidden style="padding:6px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px">
-              <span id="scRhythmText"></span>
-              <button type="button" class="btn small" id="scBannerActionBtn" style="height:24px;padding:0 8px;font-size:11px;flex-shrink:0">AI 生成话术</button>
+            <div class="sales-line" id="scViewBar" hidden>
+              <div class="sales-switch">
+                <button type="button" id="scHistoryBtn" aria-pressed="true"><span>跟进记录</span> <span id="scDrawerCount"></span></button>
+                <button type="button" id="scBrowserBtn" aria-pressed="false">实时窗口</button>
+              </div>
+              <span id="scBinding" class="muted ellipsis" translate="no"></span>
+              <button type="button" class="btn small" id="scSyncWindowBtn" hidden disabled>抓窗口摘要</button>
+              <button type="button" class="btn small" id="scOpenChatBtn"><svg class="i" aria-hidden="true"><use href="#i-arrow-up-right"/></svg><span>打开会话</span></button>
             </div>
-
-            <!-- 浏览器真实导航条 + 私信箱直达 + 标签栏 -->
-            <div id="scLiveNavRow" style="padding:6px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:var(--panel-2)">
-              <button type="button" class="btn icon small" id="scLiveBackBtn" title="后退" aria-label="后退" style="width:26px;height:26px">←</button>
-              <button type="button" class="btn icon small" id="scLiveFwdBtn" title="前进" aria-label="前进" style="width:26px;height:26px">→</button>
-              <button type="button" class="btn icon small" id="scLiveReloadBtn" title="刷新页面" aria-label="刷新页面" style="width:26px;height:26px">⟳</button>
-              <button type="button" class="btn small" id="scLiveInboxBtn" style="height:26px;font-size:11px;padding:0 8px;flex-shrink:0" title="一键跳转该指纹窗口对应社媒平台的私信收件箱">私信箱</button>
-              <input class="input mono" id="scLiveUrlInput" type="text" dir="ltr" style="flex:1;min-width:96px;height:26px;font-size:11.5px" placeholder="输入网址回车跳转，如 https://www.linkedin.com/messaging/">
-              <span id="scLiveStatusPill" class="tag" style="margin:0;font-size:10.5px;flex-shrink:0">未启动</span>
-              <button type="button" class="btn small primary" id="scLiveLaunchBtn" style="height:26px;font-size:11px;padding:0 9px;flex-shrink:0">启动窗口</button>
-              <button type="button" class="btn small" id="scOpenWindowBtn" style="height:26px;font-size:11px;padding:0 8px;flex-shrink:0" title="将外部桌面指纹窗口置顶弹出">外部窗</button>
+            <div id="scConflictCard" hidden></div>
+            <section id="scHistory" hidden>
+              <div id="scRecordList"></div>
+              <div class="sales-line" id="scRecordTools">
+                  <select class="select" id="recLogKind" aria-label="跟进记录">
+                    <option value="dm">私信</option>
+                    <option value="quote">报价</option>
+                    <option value="email">邮件</option>
+                    <option value="call">语音</option>
+                    <option value="note">备忘</option>
+                  </select>
+                  <select class="select" id="recLogDir" aria-label="消息方向">
+                    <option value="outbound">我方</option>
+                    <option value="inbound">客户</option>
+                  </select>
+                <input class="input" id="recLogInput" type="text" maxlength="3000" placeholder="记下沟通要点/报价反馈，回车保存…">
+                <button type="button" class="btn small" id="recLogAddBtn">记录</button>
+              </div>
+            </section>
+            <section id="scBrowser">
+              <div class="sales-line" id="scBrowserActions">
+                <select class="select" id="scStageProfileSelect" aria-label="当前操作指纹窗口"></select>
+                <button type="button" class="btn small" id="scCapturePageBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>抓取当前页建档</span></button>
+                <button type="button" class="btn small" id="scToggleTermBtn"><span aria-hidden="true" class="mono">&gt;_</span><span>终端</span></button>
+              </div>
+            <div id="scLiveNavRow">
+              <button type="button" class="btn icon small" id="scLiveBackBtn" title="后退" aria-label="后退">←</button>
+              <button type="button" class="btn icon small" id="scLiveFwdBtn" title="前进" aria-label="前进">→</button>
+              <button type="button" class="btn icon small" id="scLiveReloadBtn" title="刷新页面" aria-label="刷新页面">⟳</button>
+              <button type="button" class="btn small" id="scLiveInboxBtn" title="一键跳转该指纹窗口对应社媒平台的私信收件箱">私信箱</button>
+              <input class="input mono" id="scLiveUrlInput" type="text" dir="ltr" placeholder="输入网址回车跳转，如 https://www.linkedin.com/messaging/">
+              <span id="scLiveStatusPill" class="tag">未启动</span>
+              <button type="button" class="btn small primary" id="scLiveLaunchBtn">打开会话</button>
+              <button type="button" class="btn small" id="scOpenWindowBtn" title="将外部桌面指纹窗口置顶弹出">外部窗</button>
             </div>
-            <div id="scLiveTabsBar" hidden style="padding:4px 10px;border-bottom:1px solid var(--border);display:flex;gap:5px;overflow-x:auto;background:var(--panel)"></div>
+            <div id="scLiveTabsBar" hidden></div>
 
             <!-- 真实 WebSocket 浏览器画面区（始终可交互） -->
-            <div id="scLiveStage" style="position:relative;flex:1;min-height:360px;background:#0f172a;display:flex;align-items:center;justify-content:center;overflow:hidden">
-              <canvas id="scLiveCanvas" tabindex="0" style="width:100%;height:100%;object-fit:contain;display:block;outline:none;cursor:default"></canvas>
-              <textarea id="scLiveIme" aria-hidden="true" tabindex="-1" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0"></textarea>
+            <div id="scLiveStage">
+              <canvas id="scLiveCanvas" tabindex="0"></canvas>
+              <textarea id="scLiveIme" style="position:fixed;left:-9999px;width:1px;height:1px;opacity:0" aria-hidden="true" tabindex="-1"></textarea>
 
-              <!-- 未启动引导遮罩（始终允许一键开窗、直达私信箱或打开终端） -->
-              <div id="scLiveOverlay" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:rgba(15,23,42,0.88);color:#f8fafc">
-                <div id="scLiveOverlayTitle" style="font-size:15px;font-weight:600">选好社媒指纹窗口，立刻在这里直接看私信与挖客户</div>
-                <div id="scLiveOverlaySub" style="font-size:12.5px;color:#cbd5e1;max-width:460px;line-height:1.65">
-                  无需先手工填表——点击下方按钮直接启动对应独立指纹浏览器并实时投屏到这里，聊到意向客户时点右上角「抓取当前页建档」即可一键沉淀。
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
-                  <button type="button" class="btn primary small" id="scLiveOverlayStartBtn">启动当前指纹窗口并实时投屏</button>
-                  <button type="button" class="btn small" id="scLiveOverlayInboxBtn" style="background:rgba(16,185,129,0.22);color:#a7f3d0;border-color:rgba(16,185,129,0.45)">启动并直达私信箱</button>
-                  <button type="button" class="btn small" id="scLiveGoTermBtn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22)">展开分屏终端</button>
+              <div id="scLiveOverlay" class="sales-standby">
+                <svg class="i" aria-hidden="true"><use href="#i-window"/></svg>
+                <strong id="scLiveOverlayTitle"></strong>
+                <div id="scLiveOverlaySub" translate="no"></div>
+                <div class="sales-line">
+                  <button type="button" class="btn primary" id="scLiveOverlayStartBtn">启动窗口</button>
+                  <button type="button" class="btn" id="scLiveOverlayInboxBtn">私信箱</button>
+                  <button type="button" class="btn" id="scCreateProfileBtn" hidden>创建窗口</button>
                 </div>
               </div>
             </div>
-
             <!-- 底部可分屏 / 可全屏展开的真实窗口命令行终端 -->
             <div id="scModeTerminal" class="sales-term-dock" hidden>
               <div style="padding:6px 10px;border-bottom:1px solid #1e293b;display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:#0f172a">
@@ -149,17 +183,23 @@
               </div>
             </div>
 
-            <!-- 底部紧凑 AI 话术起草与直输栏 -->
-            <div id="scComposerDock" style="padding:7px 10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;background:var(--panel)">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <select class="select" id="scAiScenario" style="width:auto;height:25px;font-size:11px" aria-label="AI 话术场景">
+            </section>
+            <section id="scComposerDock">
+              <div class="sales-line">
+                <div class="sales-line sales-next">
+                  <span id="scRhythmText"></span>
+                  <button type="button" class="btn small ghost" id="scDueShortcut" aria-label="下次跟进时间" title="下次跟进时间">
+                    <svg class="i"><use href="#i-calendar"/></svg><time></time>
+                  </button>
+                </div>
+                <select class="select" id="scAiScenario" aria-label="AI 话术场景">
                   <option value="inquiry_reply">接话 / 推进需求</option>
                   <option value="icebreaker">首次破冰</option>
                   <option value="followup_warmup">48h 未回温催</option>
                   <option value="quote_offer">报价与样品方案</option>
                   <option value="book_call">转 WhatsApp / 约语音</option>
                 </select>
-                <select class="select" id="scAiLang" style="width:auto;height:25px;font-size:11px" aria-label="目标语言">
+                <select class="select" id="scAiLang" aria-label="目标语言">
                   <option value="en">English</option>
                   <option value="zh">简体中文</option>
                   <option value="ja">日本語</option>
@@ -168,37 +208,30 @@
                   <option value="fr">Français</option>
                   <option value="ar">العربية</option>
                 </select>
-                <button type="button" class="btn small" id="scGenOptionsBtn" style="height:25px;font-size:11px">AI 3 版话术</button>
-                <button type="button" class="btn small" id="scTranslateBtn" style="height:25px;font-size:11px">翻译</button>
-                <span id="scAiProviderHint" class="muted" style="font-size:10.5px;margin-left:auto"></span>
+                <button type="button" class="btn small" id="scGenOptionsBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg><span>AI 3 版话术</span></button>
+                <button type="button" class="btn small ghost" id="scTranslateBtn">翻译</button>
               </div>
-              <div id="scAiOptionsBox" hidden style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px"></div>
-              <div style="display:flex;gap:6px;align-items:stretch">
-                <textarea class="input" id="scComposer" rows="2" style="flex:1;box-sizing:border-box;resize:vertical;font-size:12px" placeholder="起草私信、翻译或点 AI 3 版话术，点右侧直接键入到上方实时浏览器焦点输入框…"></textarea>
-                <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
-                  <button type="button" class="btn small primary" id="scInsertLiveBtn" style="height:26px;font-size:11px" title="直接键入到上方实时窗口当前焦点（不自动发送）">键入上方窗口</button>
-                  <div style="display:flex;gap:4px">
-                    <button type="button" class="btn small" id="scCopyBtn" style="height:23px;font-size:10.5px;padding:0 7px">复制</button>
-                    <button type="button" class="btn small" id="scLogSentQuickBtn" style="height:23px;font-size:10.5px;padding:0 7px" title="将此句写入当前客户跟进记录并设 48h 提醒">记入档案</button>
-                  </div>
-                </div>
+              <div id="scAiOptionsBox" hidden></div>
+              <textarea class="input" id="scComposer" maxlength="3000" rows="2" placeholder="起草回复…" aria-label="起草回复…"></textarea>
+              <div class="sales-line">
+                <span id="scAiProviderHint" class="muted" role="status"></span>
+                <button type="button" class="btn small ghost" id="scCopyBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>复制</span></button>
+                <button type="button" class="btn small" id="scLogSentQuickBtn" title="将此句写入当前客户跟进记录并设 48h 提醒">记为已发送</button>
+                <button type="button" class="btn small primary" id="scInsertLiveBtn" title="直接键入到上方实时窗口当前焦点（不自动发送）">键入上方窗口</button>
               </div>
-            </div>
+            </section>
           </div>
-
-          <!-- 右栏：可折叠统一客户档案 & 跟进记录抽屉（无选中客户或收起时完全隐藏，0 占宽） -->
-          <div class="card" id="salesRightCard" hidden style="padding:11px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;max-height:calc(100vh - 156px)">
+          <button type="button" id="scDrawerBackdrop" tabindex="-1" aria-label="收起客户档案"></button>
+          <div id="salesRightCard" hidden style="padding:11px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--border)">
-              <div class="seg" id="scDrawerTabs" role="tablist" aria-label="客户档案分区" style="flex:1">
-                <button type="button" class="active" data-drawer-tab="timeline" style="font-size:11.5px;padding:4px 8px">跟进与信号</button>
+              <div class="sales-switch" id="scDrawerTabs" aria-label="客户档案分区" style="flex:1">
+                <button type="button" class="active" data-drawer-tab="timeline" style="font-size:11.5px;padding:4px 8px">客户档案</button>
                 <button type="button" data-drawer-tab="edit" style="font-size:11.5px;padding:4px 8px">编辑资料</button>
               </div>
               <button type="button" class="btn icon small" id="scCloseDrawerBtn" title="收起右侧客户档案，获得更宽浏览器画面" aria-label="收起客户档案" style="width:24px;height:24px">×</button>
             </div>
 
-            <div id="scConflictCard" hidden style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:11.5px;line-height:1.5"></div>
-
-            <!-- 抽屉子页 1：信号 + 快捷状态/绑窗 + 跟进时间线 -->
+            <!-- 客户状态、绑定窗口与跟进提醒 -->
             <div id="scDrawerTimeline" style="display:flex;flex-direction:column;gap:10px;flex:1">
               <div style="display:grid;grid-template-columns:1fr 90px;gap:6px">
                 <div class="field">
@@ -225,8 +258,16 @@
               </div>
 
               <div class="field">
-                <label for="scBindProfileSelect" style="font-size:10.5px">绑定防封指纹窗口</label>
+                <label for="scBindProfileSelect" style="font-size:10.5px">绑定跟进指纹窗口</label>
                 <select class="select" id="scBindProfileSelect" style="height:28px;font-size:11.5px"><option value="">未绑定窗口</option></select>
+              </div>
+
+              <div class="field">
+                <label for="scDueInput">下次跟进时间</label>
+                <div class="sales-line">
+                  <input type="datetime-local" class="input" id="scDueInput">
+                  <button type="button" class="btn small" id="scSaveDue">保存</button>
+                </div>
               </div>
 
               <div>
@@ -243,29 +284,6 @@
                 <div id="scOriginContext" style="font-size:11px;line-height:1.5;padding:7px 8px;border-radius:7px;background:var(--panel-2);border:1px solid var(--border);max-height:82px;overflow-y:auto;white-space:pre-wrap"></div>
               </div>
 
-              <!-- 跟进记录日志（紧贴浏览器，边聊边记） -->
-              <div style="display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--border);flex:1">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
-                  <strong style="font-size:12px">跟进记录</strong>
-                  <button type="button" class="btn small" id="scSyncWindowBtn" style="height:23px;font-size:10.5px;padding:0 7px" title="从绑定指纹窗口安全提取当前页面聊天摘要">抓窗口摘要</button>
-                </div>
-                <div style="display:flex;gap:4px">
-                  <select class="select" id="recLogKind" style="width:82px;height:26px;font-size:11px">
-                    <option value="dm">私信</option>
-                    <option value="quote">报价</option>
-                    <option value="email">邮件</option>
-                    <option value="call">语音</option>
-                    <option value="note">备忘</option>
-                  </select>
-                  <select class="select" id="recLogDir" style="width:74px;height:26px;font-size:11px">
-                    <option value="outbound">我方</option>
-                    <option value="inbound">客户</option>
-                  </select>
-                  <button type="button" class="btn small primary" id="recLogAddBtn" style="height:26px;font-size:11px;margin-left:auto;padding:0 9px">记录</button>
-                </div>
-                <input class="input" id="recLogInput" type="text" style="height:28px;font-size:11.5px" placeholder="记下沟通要点/报价反馈，回车保存…">
-                <div id="scRecordList" style="display:flex;flex-direction:column;gap:5px;overflow-y:auto;max-height:220px"></div>
-              </div>
             </div>
 
             <!-- 抽屉子页 2：完整可编辑资料（单一保存按钮，不再左右割裂） -->
@@ -295,16 +313,16 @@
         </div>
 
         <!-- ==================== TAB 2：社媒找客雷达 ==================== -->
-        <div id="salesPaneRadar" hidden style="display:flex;flex-direction:column;gap:12px">
+        <div id="salesPaneRadar" hidden class="sales-stack">
           <div class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
               <div>
-                <strong style="font-size:14.5px">社媒找客雷达（用已登录指纹窗口主动挖高净值客户）</strong>
-                <div class="muted" style="font-size:12px;margin-top:2px">选好平台和打法，雷达自动拉起对应指纹窗口打开目标搜索页或竞品评论区，筛出高净值客户并预写好首句破冰私信</div>
+                <strong style="font-size:14.5px">社媒找客</strong>
+
               </div>
-              <div class="seg" id="radarModeSeg" role="tablist" aria-label="找客模式">
-                <button type="button" class="active" data-radar-mode="keyword_comments">扒关键词帖 & 竞品评论区</button>
-                <button type="button" data-radar-mode="role_profiles">按身份 / 行业搜决策人主页</button>
+              <div class="sales-switch" id="radarModeSeg" aria-label="找客模式">
+                <button type="button" class="active" data-radar-mode="keyword_comments">关键词与评论</button>
+                <button type="button" data-radar-mode="role_profiles">职位与行业</button>
               </div>
             </div>
 
@@ -359,31 +377,29 @@
                 <span class="muted">最低粉丝：</span>
                 <input class="input mono" id="radarMinFollowers" type="number" min="0" value="0" style="width:90px;height:28px;font-size:12px">
               </div>
-              <button type="button" class="btn primary small" id="radarRunBtn" style="margin-left:auto">启动雷达找高净值客户</button>
+              <button type="button" class="btn primary small" id="radarRunBtn" style="margin-left:auto">查找客户</button>
             </div>
           </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div style="display:flex;align-items:center;gap:8px">
-              <strong style="font-size:13.5px">高净值候选流（审核入队列）</strong>
+              <strong style="font-size:13.5px">候选客户</strong>
               <span class="muted" id="radarCountHint" style="font-size:12px">待处理 0 位</span>
             </div>
             <button type="button" class="btn small primary" id="radarAcceptBatchBtn">一键将所有 S/A 级加入破冰队列</button>
           </div>
 
-          <div id="radarCandidateList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(370px,1fr));gap:10px"></div>
+          <div id="radarCandidateList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 350px),1fr));gap:10px"></div>
         </div>
 
         <!-- ==================== TAB 3：AI 半自动破冰队列（左：背景+AI话术 / 右：实时内嵌指纹窗口） ==================== -->
-        <div id="salesPaneOutreach" hidden style="display:flex;flex-direction:column;gap:12px">
+        <div id="salesPaneOutreach" hidden class="sales-stack">
           <div id="outreachEmpty" class="card" style="padding:40px 24px;text-align:center">
-            <div style="font-size:15px;font-weight:600;margin-bottom:6px">今日待破冰队列已清空</div>
-            <div class="muted" style="font-size:12.5px;max-width:460px;margin:0 auto 14px;line-height:1.6">
-              去「社媒找客雷达」挖一波高净值客户，或在「实战工作台」逛社媒时点「抓取当前页建档」，即可在这里边看实时窗口边审核发送个性化破冰私信。
-            </div>
+            <div style="font-size:15px;font-weight:600;margin-bottom:6px">暂无待联系客户</div>
+
             <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-              <button type="button" class="btn primary small" id="outreachGoRadarBtn">去社媒找客雷达挖客</button>
-              <button type="button" class="btn small" id="outreachGoStageBtn">回实战工作台开窗抓客</button>
+              <button type="button" class="btn primary small" id="outreachGoRadarBtn">社媒找客</button>
+              <button type="button" class="btn small" id="outreachGoStageBtn">客户跟进</button>
             </div>
           </div>
 
@@ -439,7 +455,7 @@
                     <button type="button" class="btn small" id="oqStep1OpenBtn">1. 加载到右侧实时窗</button>
                     <button type="button" class="btn small" id="oqStep2FillBtn">2. 键入右侧聊天框</button>
                   </div>
-                  <button type="button" class="btn primary" id="oqStep3DoneBtn">3. 确认已发出 → 下一位（设 48h 提醒）</button>
+                  <button type="button" class="btn primary" id="oqStep3DoneBtn">记为已发送</button>
                 </div>
               </div>
 
@@ -453,9 +469,9 @@
                 </div>
                 <div id="oqLiveStage" style="position:relative;flex:1;min-height:420px;background:#0f172a;display:flex;align-items:center;justify-content:center;overflow:hidden">
                   <canvas id="oqLiveCanvas" tabindex="0" style="width:100%;height:100%;object-fit:contain;display:block;outline:none;cursor:default"></canvas>
-                  <div id="oqLiveOverlay" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:rgba(15,23,42,0.88);color:#f8fafc">
-                    <div id="oqLiveOverlayTitle" style="font-size:14.5px;font-weight:600">右侧可直接预览并操控发送破冰的指纹窗口</div>
-                    <div id="oqLiveOverlaySub" style="font-size:12px;color:#cbd5e1;max-width:380px;line-height:1.6">
+                  <div id="oqLiveOverlay" class="sales-standby">
+                    <div id="oqLiveOverlayTitle">右侧可直接预览并操控发送破冰的指纹窗口</div>
+                    <div id="oqLiveOverlaySub">
                       点击「1. 加载到右侧实时窗」立即打开该客户的社媒主页/私信框，核对 AI 破冰私信后直接键入并人工发出。
                     </div>
                     <button type="button" class="btn primary small" id="oqOverlayStartBtn">立即打开并连接实时窗口</button>
@@ -468,14 +484,52 @@
 
       </div>
 
-      <!-- 轻量弹窗 1：快速粘贴智能录入单条线索 -->
+      <dialog class="mask" id="salesPreviewMask" aria-labelledby="scPreviewTitle">
+        <form class="modal" id="scPreviewForm">
+          <div class="head"><span id="scPreviewTitle">抓窗口摘要</span>
+            <button type="button" class="x" data-close="salesPreviewMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="body single sales-stack">
+            <strong id="scPreviewCustomer" translate="no"></strong>
+            <div id="scPreviewUrl" class="mono muted" translate="no" dir="ltr"></div>
+            <div class="field">
+              <label for="scPreviewText">请核对客户与页面内容，保存备忘不会改变待回复状态。</label>
+              <textarea class="input" id="scPreviewText" translate="no" rows="8" required></textarea>
+              <small id="scPreviewCount" class="muted" translate="no"></small>
+            </div>
+          </div>
+          <div class="foot">
+            <button type="button" class="btn" data-close="salesPreviewMask">取消</button>
+            <button type="submit" class="btn primary" id="scPreviewSave">保存为内部备注</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="mask" id="salesCsvReport" aria-labelledby="scReportTitle">
+        <div class="modal">
+          <div class="head"><span id="scReportTitle">导入结果</span>
+            <button type="button" class="x" data-close="salesCsvReport" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <dl class="body" id="scCsvStats">
+            <dt>总行数</dt><dd id="scCsvTotal"></dd>
+            <dt>已导入</dt><dd id="scCsvAdded"></dd>
+            <dt>重复跳过</dt><dd id="scCsvDup"></dd>
+            <dt>空行</dt><dd id="scCsvEmpty"></dd>
+            <dt>无效</dt><dd id="scCsvErrors"></dd>
+            <dt>超过 3000 行，未处理</dt><dd id="scCsvRemaining"></dd>
+            <dt>电话尾号相同，已保留</dt><dd id="scCsvSimilar"></dd>
+          </dl>
+          <div class="foot"><button type="button" class="btn primary" data-close="salesCsvReport">关闭</button></div>
+        </div>
+      </dialog>
+
       <dialog class="mask" id="salesCreateMask" aria-labelledby="salesCreateTitle">
         <form class="modal" id="salesCreateForm" style="width:min(600px, 95vw)">
           <div class="head">
             <span id="salesCreateTitle">快速录入 / 粘贴主页智能识别</span>
             <button type="button" class="x" data-close="salesCreateMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
           </div>
-          <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+          <div class="body single sales-stack">
             <div class="field" style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2)">
               <label for="salesSmartText">粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段与评级）</label>
               <div style="display:flex;gap:8px;align-items:flex-start;margin-top:4px">
@@ -512,11 +566,12 @@
               <div class="field"><label for="slEstValue">预估客单 (USD)</label><input class="input mono" id="slEstValue" type="number" min="0" step="100"></div>
             </div>
             <div class="field"><label for="slConvUrl">原会话 / 客户主页链接</label><input class="input mono" id="slConvUrl" type="url" dir="ltr" placeholder="https://www.linkedin.com/in/..."></div>
-            <div class="field"><label for="slSnippet">原帖 / 私信摘要</label><textarea class="input" id="slSnippet" rows="2"></textarea></div>
+            <label class="sales-line"><input type="checkbox" id="slInbound"><span>已收到客户询盘</span></label>
+            <div class="field"><label for="slSnippet">原帖 / 私信摘要</label><textarea class="input" id="slSnippet" maxlength="1000" rows="2"></textarea></div>
           </div>
           <div class="foot">
             <button type="button" class="btn" data-close="salesCreateMask">取消</button>
-            <button type="submit" class="btn primary">加入破冰队列</button>
+            <button type="submit" class="btn primary">保存</button>
           </div>
         </form>
       </dialog>
@@ -528,7 +583,7 @@
             <span id="salesScraperTitle">从数据采集任务导入高净值客户</span>
             <button type="button" class="x" data-close="salesScraperMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
           </div>
-          <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+          <div class="body single sales-stack">
             <div class="field">
               <label for="salesScraperJobSelect">选择已采集任务</label>
               <select class="select" id="salesScraperJobSelect"></select>

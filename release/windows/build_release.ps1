@@ -102,6 +102,8 @@ try {
         --python $PythonDir `
         --launcher $LauncherExe
     if ($LASTEXITCODE -ne 0) { throw "windows_bundle.py failed" }
+    & python "scripts\verify_panel_assets.py" (Join-Path $BundleDir "web")
+    if ($LASTEXITCODE -ne 0) { throw "Panel asset verification failed" }
 } finally {
     Pop-Location
 }

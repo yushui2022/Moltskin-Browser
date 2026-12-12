@@ -50,6 +50,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/engine
 | `tag` | string | Exact tag match |
 | `sort` | `last_opened` `created_at` `name` `status` `open_count` | Default `last_opened` |
 | `order` | `asc` `desc` | Default `desc` |
+| `status_only` | `true` or `false` | Return only `id`, `status`, and `updated_at` per visible profile. Pagination, filters and profile permissions still apply. This read uses stored status and does not trigger process cleanup. |
 
 ```bash
 # environments opened at least once, newest first, page 2
@@ -457,6 +458,33 @@ All page endpoints reject `Runtime.enable`, `Debugger.enable`, and `Console.enab
 | GET | `/agent/threads` | List persisted multi-session Side Agent conversation threads |
 | GET / DELETE | `/agent/threads/{thread_id}` | Load full timeline events (`ui_events`, `scope_profiles`) for a thread or delete it |
 | POST | `/agent/preview/{profile_id}` | Capture an on-demand live JPEG frame of a running browser window for the Multi-Window Live Monitor |
+
+## Sales & Inquiries (experimental)
+
+### Loading the workspace
+
+`GET /sales-ops/overview` accepts an optional `view` query parameter. All responses use the standard `data` envelope.
+
+| View | Returned data |
+| --- | --- |
+| `full` (default) | Existing overview including leads, summary, reply options metadata, collection jobs, radar presets and candidates |
+| `inbox` | Lead list and summary including `summary.radar_pending` |
+| `radar` | `radar_presets`, up to 120 pending `radar_candidates` and the total pending count in `summary.radar_pending` |
+| `import` | `scraper_jobs` for the collection import dialog |
+
+Lead filters apply to `full` and `inbox`. The pending count includes candidates beyond the first 120. An unsupported view returns HTTP 422. `GET /sales-ops/leads/{lead_id}` adds up to 80 recent activities to the lead fields.
+
+### Reviewing a conversation
+
+`POST /sales-ops/leads/{lead_id}/sync-messages` now returns a **read-only preview**. Send the selected `target_id` and the bound `profile_id`. A missing tab, a profile mismatch or a different known conversation returns HTTP 422. The response includes `preview`, `url`, `target_id`, `profile_id`, `lead` and `synced_count` (always zero). The terminal command `sync` also requires the selected tab and only displays the preview. Neither operation changes the conversation URL, reply status, or contact history.
+
+After reviewing the source and customer, save selected text with `POST /sales-ops/leads/{lead_id}/activities`. Use `kind: "note"`, `direction: "internal"`, `content`, `profile_id` and a `window_source` object containing `url`, `target_id` and the lead's `conversation_url` at preview time. A changed binding or a changed conversation requires another preview. Register verified inbound messages separately.
+
+### CSV transfer
+
+`GET /sales-ops/export-csv` exports customer fields, currency, follower and contact counts, follow-up date, and latest contact, inbound and outbound timestamps. `POST /sales-ops/import-csv` accepts a multipart `file` up to 5 MiB and an optional destination `profile_id`. Imported leads receive new IDs. The exported profile name is informational. Use an explicit destination profile to bind the leads. The file does not contain the full activity timeline.
+
+Each import processes up to 3,000 data rows. The result reports `total`, `created`, `skipped_duplicate`, `skipped_empty`, `invalid`, `invalid_lines` (first ten invalid line numbers) and `remaining` rows beyond the limit. `similar_phone` counts imported rows that share a phone suffix with an existing contact. Full digits including the country code determine a telephone match. Use ISO 8601 dates and a decimal point for amounts.
 
 ## Social Media Operations, Multi-Window Synchronizer, Bookmarks & Warm-Up
 

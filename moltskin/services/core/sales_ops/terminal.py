@@ -51,7 +51,7 @@ HELP_TEXT = """Moltskin 窗口终端 · 可用命令（直接操控当前绑定�
   scroll [down|up|top|bottom]    滚动当前页面（用于翻看评论区/聊天记录）
   capture                        一键抓取当前页客户并直接建档绑定此指纹窗口
   grab [--save]                  提取当前页高净值线索（加 --save 存入找客雷达）
-  sync                           同步当前窗口聊天内容到客户跟进记录
+  sync                           预览当前标签页文字，不写入客户记录
   ai [破冰|接话|报价|回温|约聊]  结合当前客户上下文生成 3 版高情商话术
   note <跟进内容>                将一条跟进记录写入当前客户档案
   focus                          将外部桌面指纹窗口置顶到前台
@@ -105,6 +105,7 @@ def exec_window_terminal(
     *,
     profile_id: str = "",
     lead_id: str = "",
+    target_id: str = "",
 ) -> dict[str, Any]:
     """Execute one structured browser-control / sales command against the bound fingerprint window."""
     raw = (command or "").strip()
@@ -441,13 +442,13 @@ def exec_window_terminal(
 
     if cmd == "sync":
         if not lead:
-            raise ValueError("请先选择一位客户，再使用 sync 同步当前窗口聊天记录")
-        res = assist.sync_window_messages(lead["id"], override_profile_id=pid)
+            raise ValueError("请先选择客户")
+        res = assist.sync_window_messages(lead["id"], override_profile_id=pid, target_id=target_id)
         return {
             "ok": True,
             "command": raw,
-            "output": f"✓ {res['hint']}",
-            "refresh_lead": True,
+            "output": f"{res['hint']}\n{res['url']}\n{res['preview']}",
+            "refresh_lead": False,
             "refresh_live": False,
         }
 
