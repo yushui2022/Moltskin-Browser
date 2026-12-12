@@ -465,6 +465,18 @@ def check_proxy(
     return _enrich_with_local_geo(parsed, latency_ms, allow_external_intel=(channel or "").strip().lower() != "ipify")
 
 
+def cached_direct_ip() -> dict[str, Any] | None:
+    """Return the freshest non-expired cached direct-IP probe result without any network I/O."""
+    now = time.monotonic()
+    with _direct_cache_lock:
+        best: tuple[float, dict[str, Any]] | None = None
+        for ts, item in _direct_cache.values():
+            if (now - ts) < _DIRECT_CACHE_TTL_SEC and item.get("ok"):
+                if best is None or ts > best[0]:
+                    best = (ts, item)
+        return dict(best[1]) if best else None
+
+
 def check_direct_ip(*, channel: str = "ipinfo", force_refresh: bool = False) -> dict[str, Any]:
     """Probe the host machine's system-network public exit IP & country (respecting OS system proxy)."""
     chan = (channel or "ipinfo").strip().lower() or "ipinfo"

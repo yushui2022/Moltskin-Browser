@@ -12,6 +12,7 @@
       <div class="scroll" id="settingsScroll">
         <div class="st-jump-bar" id="settingsJumpBar" aria-label="设置分区快速定位">
           <button type="button" class="st-jump-pill" data-st-jump="updatePanelCard">版本更新</button>
+          <button type="button" class="st-jump-pill" data-st-jump="profileDefaultsCard">新建偏好模板</button>
           <button type="button" class="st-jump-pill" data-st-jump="kernelsPanelCard">浏览器内核</button>
           <button type="button" class="st-jump-pill" data-st-jump="aiModelPanelCard">AI 模型</button>
           <button type="button" class="st-jump-pill" data-st-jump="teamSyncPanelCard">团队协作</button>
@@ -162,6 +163,107 @@
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel" style="grid-column: 1 / -1" id="profileDefaultsCard">
+            <div class="panel-head st-panel-head">
+              <span>新建环境全局默认偏好模板</span>
+              <span class="st-panel-sub">一次设好常用语言、启动首页、浏览器标识与指纹配置，后续新建窗口自动带入</span>
+            </div>
+            <div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px">
+                <div class="field">
+                  <label for="pdLangMode">浏览器语言策略</label>
+                  <select class="select" id="pdLangMode">
+                    <option value="auto_ip">按代理 / 出口 IP 自动匹配语言（推荐）</option>
+                    <option value="fixed">固定使用下方指定语言</option>
+                    <option value="system">跟随宿主机浏览器默认</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pdBrowserLanguage">默认浏览器语言（固定模式生效）</label>
+                  <select class="select" id="pdBrowserLanguage"><option value="">自动按 IP 匹配</option></select>
+                </div>
+                <div class="field">
+                  <label for="pdBrowserTimezone">默认时区（留空自动按 IP）</label>
+                  <select class="select" id="pdBrowserTimezone"><option value="">自动按 IP 匹配</option></select>
+                </div>
+                <div class="field">
+                  <label for="pdStartupPage">默认启动首页</label>
+                  <select class="select" id="pdStartupPage">
+                    <option value="default">默认工作台起始页</option>
+                    <option value="custom">自定义启动网址</option>
+                    <option value="restore">恢复上次关闭前标签页</option>
+                    <option value="blank">空白页</option>
+                    <option value="dashboard">Moltskin 控制台</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field" id="pdStartupUrlsRow">
+                <label for="pdStartupUrls">自定义启动首页网址（每行一个，最多 10 个，如 https://x.com）</label>
+                <textarea class="input mono" id="pdStartupUrls" rows="2" dir="ltr" placeholder="https://www.linkedin.com/&#10;https://x.com/"></textarea>
+              </div>
+
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px">
+                <div class="field">
+                  <label for="pdPlatform">默认系统平台标识</label>
+                  <select class="select" id="pdPlatform"><option value="">跟随本机系统</option></select>
+                </div>
+                <div class="field">
+                  <label for="pdWindowSize">默认启动窗口尺寸</label>
+                  <select class="select" id="pdWindowSize"><option value="">浏览器默认</option></select>
+                </div>
+                <div class="field">
+                  <label for="pdScreen">默认屏幕分辨率预设</label>
+                  <select class="select" id="pdScreen"><option value="">跟随系统</option></select>
+                </div>
+                <div class="field">
+                  <label for="pdWebgl">默认显卡 WebGL 标识</label>
+                  <select class="select" id="pdWebgl"><option value="">跟随系统</option></select>
+                </div>
+                <div class="field">
+                  <label for="pdWebrtc">默认 WebRTC 策略</label>
+                  <select class="select" id="pdWebrtc">
+                    <option value="standard">标准（绑代理自动防泄露）</option>
+                    <option value="proxy">强制走代理 IP</option>
+                    <option value="disabled">完全禁用 WebRTC</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pdGeolocation">默认地理位置策略</label>
+                  <select class="select" id="pdGeolocation">
+                    <option value="standard">标准</option>
+                    <option value="auto">按代理 IP 自动伪造定位</option>
+                    <option value="blocked">禁止读取定位</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pdLocalFonts">默认本地字体保护</label>
+                  <select class="select" id="pdLocalFonts">
+                    <option value="standard">标准</option>
+                    <option value="restricted">限制枚举系统字体</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="pdUserAgent">默认自定义浏览器标识 User-Agent（留空自动生成）</label>
+                <input class="input mono" id="pdUserAgent" type="text" dir="ltr" maxlength="512" placeholder="Mozilla/5.0 (...) 留空则自动匹配所选平台内核">
+              </div>
+
+              <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--r-md);background:var(--panel-2);border:1px solid var(--border);font-size:12.5px">
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdBlockImages"><span>默认开启无图省流模式</span></label>
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdMuteAudio"><span>默认窗口静音</span></label>
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdCanvasNoise"><span>默认开启 Canvas 像素微噪声</span></label>
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdAudioNoise"><span>默认开启 Audio 音频微噪声</span></label>
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn small" id="pdResetBtn">恢复出厂默认</button>
+                <button type="button" class="btn small primary" id="pdSaveBtn">保存全局偏好模板</button>
               </div>
             </div>
           </div>

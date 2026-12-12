@@ -19,8 +19,8 @@ from ..core import (
     chromium_presets,
     config,
     db,
-    geoip,
     launcher,
+    profile_defaults,
     recycle,
     security,
     social_accounts,
@@ -267,6 +267,9 @@ def create_profile(payload: NewProfile):
                 effective = payload.model_copy(update=preset_updates)
                 conn.execute("DELETE FROM profile_preset_drafts WHERE id=?", (draft_id,))
 
+            global_defs = profile_defaults.get_profile_defaults()
+            effective, global_defs = profile_defaults.apply_defaults_to_new_profile(effective, global_defs)
+
             _check_engine_options(effective.engine, effective.local_fonts, effective.fingerprint, effective)
             if effective.proxy_id:
                 _check_chromium_proxy(conn, effective.proxy_id)
@@ -302,19 +305,27 @@ def create_profile(payload: NewProfile):
                 else effective.webrtc_policy
             )
             has_manual_locale = bool((effective.browser_timezone or "").strip() or (effective.browser_language or "").strip())
-            locale_auto_val = 0 if has_manual_locale else 1
+            locale_auto_val = 0 if (has_manual_locale or global_defs.get("language_mode") == "system") else 1
             eff_lang = effective.browser_language
             eff_tz = effective.browser_timezone
             if effective.proxy_id:
-                p_geo = conn.execute("SELECT timezone, country FROM proxies WHERE id=?", (effective.proxy_id,)).fetchone()
+                p_geo = conn.execute("SELECT timezone, country, exit_ip FROM proxies WHERE id=?", (effective.proxy_id,)).fetchone()
                 if p_geo is not None:
-                    px_tz = p_geo["timezone"] or ""
-                    px_lang = geoip.locale_for_country(p_geo["country"]) or ""
+                    px_lang, px_tz = profile_defaults.resolve_ip_locale(
+                        proxy_country=p_geo["country"] or "",
+                        proxy_timezone=p_geo["timezone"] or "",
+                        proxy_exit_ip=p_geo["exit_ip"] or "",
+                        allow_cached_direct_ip=False,
+                    )
                     if locale_auto_val == 1:
-                        eff_tz = px_tz
-                        eff_lang = px_lang
+                        eff_tz = eff_tz or px_tz
+                        eff_lang = eff_lang or px_lang
                     elif (not eff_tz or eff_tz == px_tz) and (not eff_lang or eff_lang == px_lang):
                         locale_auto_val = 1
+            elif locale_auto_val == 1 and global_defs.get("language_mode", "auto_ip") == "auto_ip":
+                ip_lang, ip_tz = profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True)
+                eff_lang = eff_lang or ip_lang
+                eff_tz = eff_tz or ip_tz
             try:
                 conn.execute(
                     "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, "
@@ -422,10 +433,16 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
     elif "proxy_id" in fields and fields["proxy_id"] != row["proxy_id"] and row_locale_auto == 1:
         if fields["proxy_id"]:
             with db.session() as conn:
-                p_geo = conn.execute("SELECT timezone, country FROM proxies WHERE id=?", (fields["proxy_id"],)).fetchone()
+                p_geo = conn.execute("SELECT timezone, country, exit_ip FROM proxies WHERE id=?", (fields["proxy_id"],)).fetchone()
             if p_geo is not None:
-                fields["browser_timezone"] = p_geo["timezone"] or ""
-                fields["browser_language"] = geoip.locale_for_country(p_geo["country"]) or ""
+                px_lang, px_tz = profile_defaults.resolve_ip_locale(
+                    proxy_country=p_geo["country"] or "",
+                    proxy_timezone=p_geo["timezone"] or "",
+                    proxy_exit_ip=p_geo["exit_ip"] or "",
+                    allow_cached_direct_ip=False,
+                )
+                fields["browser_timezone"] = px_tz
+                fields["browser_language"] = px_lang
         else:
             fields["browser_timezone"] = ""
             fields["browser_language"] = ""

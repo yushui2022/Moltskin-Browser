@@ -24,7 +24,7 @@ from moltskin import __version__
 from moltskin._platforms import current as host_platform
 
 from ..core import agent as side_agent
-from ..core import config, db, launcher
+from ..core import config, db, launcher, profile_defaults
 from ..core.proxy_settings import chromium_proxy_server
 from ..core.security import (
     VALID_SCOPES,
@@ -519,6 +519,7 @@ def get_settings():
     data.setdefault("social_notify_on_success", False)
     data.setdefault("social_notify_webhook_url", "")
     data.setdefault("social_missed_grace_minutes", 60)
+    data["profile_defaults"] = profile_defaults.get_profile_defaults()
     data["data_dir"] = str(config.DATA_DIR)
     return {"data": data}
 
@@ -536,6 +537,13 @@ def put_settings(payload: dict[str, Any]):
     allowed = set(config.DEFAULTS)
     for key, value in payload.items():
         if key in allowed:
+            if key == "profile_defaults":
+                try:
+                    value = profile_defaults.normalize_profile_defaults(value)
+                except ValueError as exc:
+                    raise HTTPException(
+                        422, detail={"code": "INVALID_PROFILE_DEFAULTS", "message": str(exc)}
+                    ) from exc
             db.set_setting(key, value)
             if key == "background_resident":
                 _sync_background_resident_flag(bool(value))

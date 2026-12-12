@@ -1,6 +1,6 @@
 /* Profiles module: Chromium field definitions, profile editor, fingerprint presets & creation menu. */
 const chromiumProfileFields = [
-  {control: "BrowserLanguage", key: "browser_language", options: "browser_languages", fallback: "浏览器默认"},
+  {control: "BrowserLanguage", key: "browser_language", options: "browser_languages", fallback: "自动按 IP 匹配"},
   {control: "BrowserTimezone", key: "browser_timezone", options: "browser_timezones", fallback: "跟随系统"},
   {control: "BrowserWindowSize", key: "browser_window_size", options: "browser_window_sizes", fallback: "浏览器默认"},
   {control: "ChromiumScreen", key: "chromium_screen", options: "chromium_screen_presets", fallback: "跟随系统"},
@@ -22,8 +22,12 @@ const chromiumResourceFields = [
   {control: "HeapLimit", key: "chromium_js_heap_mb", options: "chromium_js_heap_limits", unit: "MiB"},
 ];
 const regionNames = {
-  "zh-CN": "简体中文", "en-US": "英语（美国）", "en-GB": "英语（英国）", "ja-JP": "日语",
-  "de-DE": "德语", "fr-FR": "法语", "Asia/Shanghai": "上海", "Asia/Singapore": "新加坡",
+  "zh-CN": "简体中文", "zh-TW": "繁體中文", "en-US": "英语（美国）", "en-GB": "英语（英国）",
+  "ja-JP": "日语", "ko-KR": "韩语", "de-DE": "德语", "fr-FR": "法语",
+  "es-ES": "西班牙语", "pt-BR": "葡萄牙语（巴西）", "it-IT": "意大利语", "ru-RU": "俄语",
+  "nl-NL": "荷兰语", "pl-PL": "波兰语", "tr-TR": "土耳其语", "vi-VN": "越南语",
+  "th-TH": "泰语", "id-ID": "印尼语", "ar-SA": "阿拉伯语",
+  "Asia/Shanghai": "上海", "Asia/Singapore": "新加坡",
   "Asia/Tokyo": "东京", "Asia/Seoul": "首尔", "Asia/Hong_Kong": "香港", "Asia/Taipei": "台北",
   "Europe/London": "伦敦", "Europe/Berlin": "柏林", "Europe/Paris": "巴黎", "Europe/Moscow": "莫斯科",
   "America/New_York": "纽约", "America/Chicago": "芝加哥", "America/Los_Angeles": "洛杉矶",
@@ -35,9 +39,9 @@ function regionLabel(value) {
     const [geometry, scale] = value.split("@");
     return geometry.split("x").join(" × ") + " · " + scale + "x";
   }
-  if (/^(windows|macos|linux):/.test(value)) {
+  if (/^(windows|macos|linux|android|ios):/.test(value)) {
     const [os, version, arch] = value.split(":");
-    const name = {windows: "Windows", macos: "macOS", linux: "Linux"}[os] || os;
+    const name = {windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iOS"}[os] || os;
     return `${name} ${version} · ${arch}`;
   }
   return regionNames[value] ? regionNames[value] + " · " + value : value;
@@ -667,18 +671,49 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
       return toast(err.message, true);
     }
     if (profileForm !== form) return;
+  } else {
+    if (typeof settingsCache === "undefined" || !settingsCache) {
+      try {
+        const fetched = await api("/settings");
+        if (typeof settingsCache !== "undefined") settingsCache = fetched;
+      } catch (_) {}
+    }
+    if (profileForm !== form) return;
+    const pd = (typeof settingsCache !== "undefined" && settingsCache?.profile_defaults) || {};
+    p = {
+      browser_language: pd.language_mode === "fixed" ? (pd.browser_language || "") : "",
+      browser_timezone: pd.browser_timezone || "",
+      startup_page: pd.startup_page || "default",
+      startup_urls: Array.isArray(pd.startup_urls) ? pd.startup_urls : [],
+      chromium_platform: pd.chromium_platform || "",
+      chromium_user_agent: pd.chromium_user_agent || "",
+      browser_window_size: pd.browser_window_size || "",
+      chromium_screen: pd.chromium_screen || "",
+      chromium_webgl: pd.chromium_webgl || "",
+      webrtc_policy: pd.webrtc_policy || "standard",
+      geolocation: pd.geolocation || "standard",
+      local_fonts: pd.local_fonts || "standard",
+      block_images: Boolean(pd.block_images),
+      chromium_mute_audio: Boolean(pd.chromium_mute_audio),
+      chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
+      chromium_audio_noise: Boolean(pd.chromium_audio_noise),
+    };
   }
-  $("fName").value = p?.name || "";
+  $("fName").value = isEdit ? (p?.name || "") : "";
   updateEditorName();
   $("fEngine").value = "chromium";
   $("fEngine").disabled = true;
   $("fLocalFonts").value = p?.local_fonts || "standard";
-  $("fLocalFonts").disabled = p?.status === "running";
+  $("fLocalFonts").disabled = Boolean(isEdit && p?.status === "running");
   $("fMediaCapture").value = p?.media_capture || "standard";
   $("fGeolocation").value = p?.geolocation || "standard";
   $("fWebrtcPolicy").value = p?.webrtc_policy || "standard";
   $("fChromiumPresetLabel").textContent = "自动匹配 OS、UA、显卡 ANGLE 后端、屏幕尺寸、CPU/内存、微噪声、代理定位与 WebRTC IP。";
   setEngineFields("f", p || {});
+  if (!isEdit && p?.chromium_user_agent) {
+    $("fUserAgent").value = p.chromium_user_agent;
+    validateUserAgent("f");
+  }
   renderModuleCheckboxes("fModule", isEdit ? profileModulesOf(p) : (defaultNewWindowModule() ? [defaultNewWindowModule()] : []));
   $("fHeadless").value = p?.headless ? "1" : "0";
   if ($("fTags")) $("fTags").value = (p?.tags || []).join(", ");

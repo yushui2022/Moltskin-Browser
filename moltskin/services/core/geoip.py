@@ -8,19 +8,41 @@ import math
 from . import config, workbench_location
 
 _COUNTRY_LANGUAGES = {
-    "US": "en-US", "GB": "en-GB", "AU": "en-GB", "CA": "en-US", "NZ": "en-GB",
-    "IE": "en-GB", "SG": "en-GB", "IN": "en-GB",
-    "CN": "zh-CN", "HK": "zh-CN", "TW": "zh-CN", "MO": "zh-CN",
-    "JP": "ja-JP", "DE": "de-DE", "AT": "de-DE", "CH": "de-DE",
+    "US": "en-US", "CA": "en-US", "PH": "en-US", "PR": "en-US",
+    "GB": "en-GB", "AU": "en-GB", "NZ": "en-GB", "IE": "en-GB",
+    "SG": "en-GB", "IN": "en-GB", "MY": "en-GB", "ZA": "en-GB", "HK": "zh-TW",
+    "CN": "zh-CN", "TW": "zh-TW", "MO": "zh-TW",
+    "JP": "ja-JP", "KR": "ko-KR",
+    "DE": "de-DE", "AT": "de-DE", "CH": "de-DE",
     "FR": "fr-FR", "BE": "fr-FR", "LU": "fr-FR", "MC": "fr-FR",
+    "ES": "es-ES", "MX": "es-ES", "AR": "es-ES", "CO": "es-ES", "CL": "es-ES", "PE": "es-ES",
+    "BR": "pt-BR", "PT": "pt-BR",
+    "IT": "it-IT",
+    "RU": "ru-RU", "BY": "ru-RU", "KZ": "ru-RU", "UA": "ru-RU",
+    "NL": "nl-NL", "PL": "pl-PL", "TR": "tr-TR",
+    "VN": "vi-VN", "TH": "th-TH", "ID": "id-ID",
+    "AE": "ar-SA", "SA": "ar-SA", "QA": "ar-SA", "KW": "ar-SA", "EG": "ar-SA",
+    "SE": "en-GB", "NO": "en-GB", "DK": "en-GB", "FI": "en-GB", "IL": "en-US",
 }
 
 _LANGUAGE_FALLBACKS = {
     "en": ("en-US", "en-GB"),
-    "zh": ("zh-CN",),
+    "zh": ("zh-CN", "zh-TW"),
     "ja": ("ja-JP",),
+    "ko": ("ko-KR",),
     "de": ("de-DE",),
     "fr": ("fr-FR",),
+    "es": ("es-ES",),
+    "pt": ("pt-BR",),
+    "it": ("it-IT",),
+    "ru": ("ru-RU",),
+    "nl": ("nl-NL",),
+    "pl": ("pl-PL",),
+    "tr": ("tr-TR",),
+    "vi": ("vi-VN",),
+    "th": ("th-TH",),
+    "id": ("id-ID",),
+    "ar": ("ar-SA",),
 }
 
 
@@ -51,6 +73,21 @@ def parse_loc_pair(loc: str | None) -> tuple[float, float] | None:
     if math.isfinite(lat) and -90.0 <= lat <= 90.0 and math.isfinite(lon) and -180.0 <= lon <= 180.0:
         return lat, lon
     return None
+
+
+def country_and_timezone_for_ip(ip: str | None) -> tuple[str, str]:
+    """Resolve approximate (country_code, timezone) for an exit IP using offline MaxMind DB (0 network I/O)."""
+    if not ip or not isinstance(ip, str):
+        return "", ""
+    try:
+        record = workbench_location.lookup(ip.strip())
+    except Exception:  # noqa: BLE001
+        return "", ""
+    country = str(record.get("country") or "").strip().upper()
+    tz = str(record.get("timezone") or "").strip()
+    if tz and not config.valid_browser_timezone(tz):
+        tz = ""
+    return country, tz
 
 
 def coordinates_for_ip(ip: str | None) -> tuple[float, float] | None:

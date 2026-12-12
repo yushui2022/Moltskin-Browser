@@ -224,6 +224,7 @@ async function loadSettings() {
     $("dataDir").textContent = s.data_dir || "data/";
     syncSettingSwitches();
     renderEngine(engine);
+    hydrateProfileDefaultsForm(s.profile_defaults || {}, engine);
     loadUpdateStatus();
     loadKernels();
     loadAgentSkills();
@@ -600,6 +601,138 @@ function renderEngine(engine) {
     <div class="field"><label>已安装的 Chromium 内核</label><div class="mono">${installedHtml}</div></div>`;
 }
 
+function hydrateProfileDefaultsForm(pd, engine) {
+  const info = engine?.chromium || {};
+  const fill = (id, list, emptyLabel, labelFn = (v) => v) => {
+    const el = $(id);
+    if (!el) return;
+    const opts = [["", emptyLabel], ...(list || []).map((v) => [v, labelFn(v)])];
+    el.innerHTML = opts.map(([val, lbl]) => `<option value="${esc(val)}">${esc(lbl)}</option>`).join("");
+  };
+  fill("pdBrowserLanguage", info.browser_languages, "自动按 IP 匹配", (v) => (typeof regionLabel === "function" ? regionLabel(v) : v));
+  fill("pdBrowserTimezone", info.browser_timezones, "自动按 IP 匹配", (v) => (typeof regionLabel === "function" ? regionLabel(v) : v));
+  fill("pdPlatform", info.chromium_platform_presets, "跟随本机系统", (v) => (typeof regionLabel === "function" ? regionLabel(v) : v));
+  fill("pdWindowSize", info.browser_window_sizes, "浏览器默认");
+  fill("pdScreen", info.chromium_screen_presets, "跟随系统", (v) => (typeof regionLabel === "function" ? regionLabel(v) : v));
+  fill("pdWebgl", info.chromium_webgl_presets, "跟随系统", (v) => (typeof webglLabel === "function" ? webglLabel(v) : v.split("|")[0]));
+
+  const d = pd || {};
+  if ($("pdLangMode")) $("pdLangMode").value = d.language_mode || "auto_ip";
+  if ($("pdBrowserLanguage")) $("pdBrowserLanguage").value = d.browser_language || "";
+  if ($("pdBrowserTimezone")) $("pdBrowserTimezone").value = d.browser_timezone || "";
+  if ($("pdStartupPage")) $("pdStartupPage").value = d.startup_page || "default";
+  if ($("pdStartupUrls")) $("pdStartupUrls").value = Array.isArray(d.startup_urls) ? d.startup_urls.join("\n") : "";
+  if ($("pdPlatform")) $("pdPlatform").value = d.chromium_platform || "";
+  if ($("pdWindowSize")) $("pdWindowSize").value = d.browser_window_size || "";
+  if ($("pdScreen")) $("pdScreen").value = d.chromium_screen || "";
+  if ($("pdWebgl")) $("pdWebgl").value = d.chromium_webgl || "";
+  if ($("pdWebrtc")) $("pdWebrtc").value = d.webrtc_policy || "standard";
+  if ($("pdGeolocation")) $("pdGeolocation").value = d.geolocation || "standard";
+  if ($("pdLocalFonts")) $("pdLocalFonts").value = d.local_fonts || "standard";
+  if ($("pdUserAgent")) $("pdUserAgent").value = d.chromium_user_agent || "";
+  if ($("pdBlockImages")) $("pdBlockImages").checked = Boolean(d.block_images);
+  if ($("pdMuteAudio")) $("pdMuteAudio").checked = Boolean(d.chromium_mute_audio);
+  if ($("pdCanvasNoise")) $("pdCanvasNoise").checked = Boolean(d.chromium_canvas_noise);
+  if ($("pdAudioNoise")) $("pdAudioNoise").checked = Boolean(d.chromium_audio_noise);
+  syncProfileDefaultsLangState();
+}
+
+function syncProfileDefaultsLangState() {
+  const mode = $("pdLangMode")?.value || "auto_ip";
+  if ($("pdBrowserLanguage")) $("pdBrowserLanguage").disabled = mode !== "fixed";
+}
+
+function collectProfileDefaultsForm() {
+  const rawUrls = ($("pdStartupUrls")?.value || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let startupPage = $("pdStartupPage")?.value || "default";
+  if (rawUrls.length && startupPage === "default") startupPage = "custom";
+  return {
+    language_mode: $("pdLangMode")?.value || "auto_ip",
+    browser_language: ($("pdLangMode")?.value === "fixed") ? ($("pdBrowserLanguage")?.value || "") : "",
+    browser_timezone: $("pdBrowserTimezone")?.value || "",
+    startup_page: startupPage,
+    startup_urls: rawUrls,
+    chromium_platform: $("pdPlatform")?.value || "",
+    chromium_user_agent: ($("pdUserAgent")?.value || "").trim(),
+    browser_window_size: $("pdWindowSize")?.value || "",
+    chromium_screen: $("pdScreen")?.value || "",
+    chromium_webgl: $("pdWebgl")?.value || "",
+    webrtc_policy: $("pdWebrtc")?.value || "standard",
+    geolocation: $("pdGeolocation")?.value || "standard",
+    local_fonts: $("pdLocalFonts")?.value || "standard",
+    block_images: Boolean($("pdBlockImages")?.checked),
+    chromium_mute_audio: Boolean($("pdMuteAudio")?.checked),
+    chromium_canvas_noise: Boolean($("pdCanvasNoise")?.checked),
+    chromium_audio_noise: Boolean($("pdAudioNoise")?.checked),
+  };
+}
+
+$("pdLangMode")?.addEventListener("change", syncProfileDefaultsLangState);
+$("pdStartupUrls")?.addEventListener("input", () => {
+  if (($("pdStartupUrls").value || "").trim() && $("pdStartupPage")?.value === "default") {
+    $("pdStartupPage").value = "custom";
+  }
+});
+
+$("pdSaveBtn")?.addEventListener("click", async () => {
+  const btn = $("pdSaveBtn");
+  btn.disabled = true;
+  try {
+    const res = await api("/settings", {
+      method: "PUT",
+      body: JSON.stringify({ profile_defaults: collectProfileDefaultsForm() }),
+    });
+    settingsCache = res;
+    hydrateProfileDefaultsForm(res.profile_defaults || {}, state.engine);
+    toast("新建环境全局偏好模板已保存，后续新建窗口将自动应用");
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("pdResetBtn")?.addEventListener("click", async () => {
+  const btn = $("pdResetBtn");
+  btn.disabled = true;
+  try {
+    const res = await api("/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        profile_defaults: {
+          language_mode: "auto_ip",
+          browser_language: "",
+          browser_timezone: "",
+          startup_page: "default",
+          startup_urls: [],
+          chromium_platform: "",
+          chromium_user_agent: "",
+          browser_window_size: "",
+          chromium_screen: "",
+          chromium_webgl: "",
+          webrtc_policy: "standard",
+          geolocation: "standard",
+          local_fonts: "standard",
+          block_images: false,
+          chromium_mute_audio: false,
+          chromium_canvas_noise: false,
+          chromium_audio_noise: false,
+        },
+      }),
+    });
+    settingsCache = res;
+    hydrateProfileDefaultsForm(res.profile_defaults || {}, state.engine);
+    toast("已恢复出厂默认偏好（按 IP 自动匹配语言）");
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $("saveSettings").onclick = async () => {
   const btn = $("saveSettings");
   btn.disabled = true;
@@ -615,6 +748,7 @@ $("saveSettings").onclick = async () => {
       require_proxy_ok: $("sRequireProxy").value === "true",
       port_scan_protection: $("sPortScan").value === "true",
       port_scan_allowlist: $("sPortScanAllow").value.trim(),
+      profile_defaults: collectProfileDefaultsForm(),
     })});
     toast("已保存");
     await refresh();

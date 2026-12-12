@@ -14,7 +14,7 @@ import time
 
 from moltskin._platforms import current as host_platform
 
-from . import bookmarks_warmup, cdp, chromium, config, cookies as cookie_store, db, extensions, geoip, observation, social_accounts
+from . import bookmarks_warmup, cdp, chromium, config, cookies as cookie_store, db, extensions, geoip, observation, profile_defaults, social_accounts
 from .proxy_bridge import ProxyBridge, ProxyBridgeError
 from .proxy_settings import chromium_proxy_server
 from .secret_store import decrypt
@@ -611,9 +611,24 @@ def _launch_impl(
 
     effective_timezone = profile["browser_timezone"]
     effective_language = profile["browser_language"]
+    locale_auto_flag = bool(profile["locale_auto"]) if "locale_auto" in profile.keys() else True
     if proxy:
-        effective_timezone = effective_timezone or proxy.get("timezone") or ""
-        effective_language = effective_language or geoip.locale_for_country(proxy.get("country"))
+        px_lang, px_tz = profile_defaults.resolve_ip_locale(
+            proxy_country=str(proxy.get("country") or ""),
+            proxy_timezone=str(proxy.get("timezone") or ""),
+            proxy_exit_ip=str(proxy.get("exit_ip") or ""),
+            allow_cached_direct_ip=False,
+        )
+        effective_timezone = effective_timezone or px_tz
+        effective_language = effective_language or px_lang
+    elif locale_auto_flag and (not effective_language or not effective_timezone):
+        defs = profile_defaults.get_profile_defaults()
+        if defs.get("language_mode", "auto_ip") == "auto_ip":
+            ip_lang, ip_tz = profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True)
+            effective_language = effective_language or ip_lang
+            effective_timezone = effective_timezone or ip_tz
+        elif defs.get("language_mode") == "fixed" and defs.get("browser_language"):
+            effective_language = effective_language or str(defs["browser_language"])
 
     geolocation_coords: tuple[float, float, float] | None = None
     if profile["geolocation"] == "custom":

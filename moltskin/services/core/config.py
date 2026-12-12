@@ -45,7 +45,11 @@ PreviewPlatform = Literal["Windows", "macOS", "Linux"]
 PreviewArchitecture = Literal["arm64", "x86_64"]
 PREVIEW_PLATFORMS = get_args(PreviewPlatform)
 PREVIEW_ARCHITECTURES = get_args(PreviewArchitecture)
-CHROMIUM_BROWSER_LANGUAGES = ("zh-CN", "en-US", "en-GB", "ja-JP", "de-DE", "fr-FR")
+CHROMIUM_BROWSER_LANGUAGES = (
+    "zh-CN", "zh-TW", "en-US", "en-GB", "ja-JP", "ko-KR",
+    "de-DE", "fr-FR", "es-ES", "pt-BR", "it-IT", "ru-RU",
+    "nl-NL", "pl-PL", "tr-TR", "vi-VN", "th-TH", "id-ID", "ar-SA",
+)
 CHROMIUM_BROWSER_WINDOW_SIZES = (
     "390x844", "393x852", "412x915", "430x932",
     "1024x768", "1280x800", "1440x900", "1920x1080",
@@ -191,6 +195,25 @@ DEFAULTS = {
     "social_notify_on_success": False,
     "social_notify_webhook_url": "",
     "social_missed_grace_minutes": 60,
+    "profile_defaults": {
+        "language_mode": "auto_ip",
+        "browser_language": "",
+        "browser_timezone": "",
+        "startup_page": "default",
+        "startup_urls": [],
+        "chromium_platform": "",
+        "chromium_user_agent": "",
+        "browser_window_size": "",
+        "chromium_screen": "",
+        "chromium_webgl": "",
+        "webrtc_policy": "standard",
+        "geolocation": "standard",
+        "local_fonts": "standard",
+        "block_images": False,
+        "chromium_mute_audio": False,
+        "chromium_canvas_noise": False,
+        "chromium_audio_noise": False,
+    },
 }
 
 
