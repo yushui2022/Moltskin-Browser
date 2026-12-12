@@ -27,10 +27,27 @@ from typing import Any, Callable
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-try:
+try:  # POSIX
     import fcntl
-except ImportError:  # pragma: no cover - Windows fallback
+except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
+
+try:  # Windows
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
+# Byte-exact checkouts & patch application: never let the host's ``core.autocrlf`` rewrite the
+# Chromium tree, otherwise LF patches from ``patches/*.patch`` stop applying on Windows
+# checkouts that were materialised with CRLF line endings.
+GIT_PORTABLE_CONFIG = (
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.eol=lf",
+    "-c",
+    "core.safecrlf=false",
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHROMIUM_DIR = Path(__file__).resolve().parent
@@ -182,7 +199,7 @@ def check_upstream(
 
 
 # ---------------------------------------------------------------------------
-# POSIX file lock & Git helpers
+# Cross-platform file lock & Git helpers
 # ---------------------------------------------------------------------------
 
 
@@ -190,25 +207,67 @@ def check_upstream(
 def rebase_lock(lock_path: Path = DEFAULT_LOCK_FILE):
     """Acquire a non-blocking exclusive lock to prevent overlapping scheduled runs."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = open(lock_path, "a+", encoding="utf-8")
+    # Open read/write without O_APPEND so seek(0) + write() + truncate() overwrites stale
+    # payloads in place without truncating to 0 bytes while byte 0 is locked on Windows.
+    raw_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        if fcntl is not None:
-            try:
-                fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise RebaseError(f"Another rebase process holds lock {lock_path}") from exc
+        fd = os.fdopen(raw_fd, "r+", encoding="utf-8", newline="\n")
+    except Exception:
+        os.close(raw_fd)
+        raise
+    locked = False
+    try:
+        _lock_fd(fd, lock_path)
+        locked = True
+        payload = f"pid={os.getpid()} started_at={int(time.time())}\n"
         fd.seek(0)
-        fd.truncate()
-        fd.write(f"pid={os.getpid()} started_at={int(time.time())}\n")
+        fd.write(payload)
         fd.flush()
+        fd.truncate()
         yield lock_path
     finally:
-        if fcntl is not None:
-            try:
-                fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
+        if locked:
+            _unlock_fd(fd)
         fd.close()
+
+
+def _lock_fd(fd, lock_path: Path) -> None:
+    """Take an exclusive, non-blocking lock on ``fd`` (``flock`` on POSIX, ``msvcrt.locking`` on Windows)."""
+    if fcntl is not None:
+        try:
+            fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RebaseError(f"Another rebase process holds lock {lock_path}") from exc
+        return
+    if msvcrt is None:  # pragma: no cover - neither POSIX nor Windows
+        return
+    # Windows rejects locking a zero-length region, so materialise the sentinel byte first.
+    # Overwriting it afterwards through this same handle is allowed; other handles stay blocked.
+    fd.seek(0, os.SEEK_END)
+    if fd.tell() == 0:
+        fd.write(" ")
+        fd.flush()
+    fd.seek(0)
+    try:
+        msvcrt.locking(fd.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError as exc:
+        raise RebaseError(f"Another rebase process holds lock {lock_path}") from exc
+
+
+def _unlock_fd(fd) -> None:
+    if fcntl is not None:
+        try:
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return
+    if msvcrt is None:  # pragma: no cover
+        return
+    try:
+        fd.seek(0)
+        msvcrt.locking(fd.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
 
 
 def _run_git(
@@ -222,7 +281,7 @@ def _run_git(
     if env:
         merged_env.update(env)
     proc = subprocess.run(
-        ["git", *args],
+        ["git", *GIT_PORTABLE_CONFIG, *args],
         cwd=str(repo_dir),
         capture_output=True,
         text=True,
