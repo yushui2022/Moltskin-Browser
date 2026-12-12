@@ -156,9 +156,22 @@ def parse_lead_text(raw_text: str) -> dict[str, Any]:
         if parts:
             name = parts[0][:60]
         if len(parts) >= 2:
-            role_title = parts[1][:80]
-        if len(parts) >= 3:
-            company = parts[2][:80]
+            seg = parts[1]
+            at_match = re.split(r"\s+(?:@|at)\s+", seg, maxsplit=1, flags=re.I)
+            if len(at_match) == 2 and at_match[0].strip() and at_match[1].strip():
+                role_title = at_match[0].strip()[:80]
+                company = at_match[1].strip()[:80]
+            else:
+                role_title = seg[:80]
+        if len(parts) >= 3 and not company:
+            cand_comp = parts[2]
+            if not (
+                _FOLLOWER_RE.search(cand_comp)
+                or _BUDGET_RE.search(cand_comp)
+                or _EMAIL_RE.search(cand_comp)
+                or _URL_RE.search(cand_comp)
+            ):
+                company = cand_comp[:80]
     else:
         name = (social_handle.lstrip("@") or (email.split("@")[0] if email else "") or first_line[:40]).strip()
 

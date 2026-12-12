@@ -145,13 +145,13 @@
         ? `<span class="tag" style="background:#fef2f2;color:#dc2626;border-color:#fca5a5">逾期未跟进</span>`
         : (it.next_followup_at ? `<span class="muted" style="font-size:11.5px">下次：${esc(fmtShortTime(it.next_followup_at))}</span>` : "");
       const profileBadge = it.profile_id
-        ? `<span class="tag" style="margin:0">${it.profile_status === "running" ? "● " : ""}#${profileSeq(it.profile_id) || "?"} ${esc(it.profile_name || it.profile_id)}</span>`
+        ? `<span class="tag ellipsis" style="margin:0;max-width:150px;display:inline-block;vertical-align:middle" title="${esc(it.profile_name || it.profile_id)}">${it.profile_status === "running" ? "● " : ""}#${profileSeq(it.profile_id) || "?"} ${esc(it.profile_name || it.profile_id)}</span>`
         : `<span class="muted" style="font-size:12px">未绑定窗口</span>`;
       const estHtml = it.estimated_value > 0
         ? `<div class="mono" style="font-size:11.5px;margin-top:3px;color:var(--text-2)">${esc(fmtMoney(it.estimated_value))}</div>`
         : "";
       const snippet = it.last_message_snippet
-        ? `<div class="ellipsis" style="max-width:240px;font-size:12px;color:var(--text-2)" title="${esc(it.last_message_snippet)}">${esc(it.last_message_snippet)}</div>`
+        ? `<div class="ellipsis" style="max-width:185px;font-size:12px;color:var(--text-2)" title="${esc(it.last_message_snippet)}">${esc(it.last_message_snippet)}</div>`
         : `<div class="muted" style="font-size:11.5px">暂无聊天摘录</div>`;
       return `
         <tr data-sales-row="${esc(it.id)}">
@@ -160,7 +160,7 @@
               <button type="button" class="link-btn" data-sales-open="${esc(it.id)}" style="font-weight:600;font-size:13px;padding:0;background:none;border:0;color:var(--text);cursor:pointer;text-align:left">${esc(it.name)}</button>
               ${conflictBadge}
             </div>
-            <div class="muted ellipsis" style="font-size:11.5px;max-width:240px;margin-top:2px">${esc(subBits.join(" · ") || it.email || it.whatsapp || "—")}</div>
+            <div class="muted ellipsis" style="font-size:11.5px;max-width:195px;margin-top:2px">${esc(subBits.join(" · ") || it.email || it.whatsapp || "—")}</div>
           </td>
           <td><span class="tag" style="margin:0">${esc(CHANNEL_LABELS[it.channel] || it.channel)}</span></td>
           <td>

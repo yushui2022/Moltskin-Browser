@@ -21,6 +21,8 @@ def test_parse_high_value_social_lead_text(data_dir: Path):
     )
     parsed = sales_ops.parse_lead_text(sample)
     assert parsed["name"] == "Alex Chen"
+    assert parsed["role_title"] == "Founder"
+    assert parsed["company"] == "NovaAudio"
     assert parsed["email"] == "alex@novaaudio.io"
     assert parsed["channel"] == "whatsapp"
     assert parsed["followers_count"] == 120_000
@@ -37,6 +39,15 @@ def test_sales_ops_crud_cross_window_conflicts_scraper_csv_and_acl(data_dir: Pat
     hdr_admin = {"Authorization": f"Bearer {master}"}
 
     with TestClient(app) as client:
+        # 0. Verify every /js/*.js bundle referenced in index HTML (including ws-sales.js) is served with 200
+        import re as _re
+        index_html = client.get("/").text
+        assert "/js/ws-sales.js" in index_html
+        for script_path in _re.findall(r'src="(/js/[^"?]+\.js)', index_html):
+            sr = client.get(script_path)
+            assert sr.status_code == 200, f"Missing JS asset: {script_path}"
+            assert "javascript" in sr.headers.get("content-type", "")
+
         # Create two distinct fingerprint windows
         p1 = client.post("/api/v1/profiles", json={"name": "LinkedIn-US-01"}, headers=hdr_admin).json()["data"]["id"]
         p2 = client.post("/api/v1/profiles", json={"name": "WhatsApp-EU-02"}, headers=hdr_admin).json()["data"]["id"]
