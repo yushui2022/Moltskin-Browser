@@ -579,3 +579,58 @@ def test_sales_window_terminal_commands_refs_and_acl(data_dir: Path, monkeypatch
             json={"command": "snap", "lead_id": lead["id"]},
             headers={"Authorization": f"Bearer {tok_p2}"},
         ).status_code == 403
+
+
+def test_sales_window_first_inbox_capture_and_auto_save(data_dir: Path, monkeypatch):
+    """Verify window-first terminal `inbox` / `capture` and `scan-window` auto_save deduplication."""
+    db.init_db()
+    master = security.get_token()
+    hdr = {"Authorization": f"Bearer {master}"}
+
+    with TestClient(app) as client:
+        p1 = client.post("/api/v1/profiles", json={"name": "LinkedIn-Sales-01"}, headers=hdr).json()["data"]["id"]
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'running', social_platform = 'linkedin' WHERE id = ?", (p1,))
+
+        from moltskin.services.core import cdp
+
+        navigated: list[str] = []
+        monkeypatch.setattr(cdp, "navigate", lambda _d, url, **kw: navigated.append(url))
+        monkeypatch.setattr(
+            cdp,
+            "snapshot",
+            lambda _d, **kw: {
+                "target_id": "t_cap",
+                "title": "Sophia Lin - Founder @ AuraPack | LinkedIn",
+                "url": "https://www.linkedin.com/in/sophia-lin-aurapack/",
+                "text": "Sophia Lin\nFounder @ AuraPack · 95K followers · looking for OEM packaging supplier, budget $20k · sophia@aurapack.com",
+                "elements": [],
+            },
+        )
+
+        # 1) `inbox` works with zero leads selected (window-first!)
+        r_in = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "inbox", "profile_id": p1}, headers=hdr)
+        assert r_in.status_code == 200
+        assert navigated == ["https://www.linkedin.com/messaging/"]
+        assert r_in.json()["data"]["refresh_live"] is True
+
+        # 2) `scan-window` with auto_save=True creates a bound lead on first click and deduplicates on second
+        r_cap1 = client.post("/api/v1/sales-ops/scan-window", json={"profile_id": p1, "auto_save": True}, headers=hdr)
+        assert r_cap1.status_code == 200
+        d1 = r_cap1.json()["data"]
+        assert d1["created"] is True
+        assert d1["duplicate"] is False
+        assert d1["lead"]["profile_id"] == p1
+        assert d1["lead"]["email"] == "sophia@aurapack.com"
+
+        r_cap2 = client.post("/api/v1/sales-ops/scan-window", json={"profile_id": p1, "auto_save": True}, headers=hdr)
+        assert r_cap2.status_code == 200
+        d2 = r_cap2.json()["data"]
+        assert d2["created"] is False
+        assert d2["duplicate"] is True
+        assert d2["lead"]["id"] == d1["lead"]["id"]
+
+        # 3) Terminal `capture` also deduplicates cleanly against existing lead
+        r_term_cap = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "capture", "profile_id": p1}, headers=hdr)
+        assert r_term_cap.status_code == 200
+        assert r_term_cap.json()["data"]["created_lead_id"] == d1["lead"]["id"]

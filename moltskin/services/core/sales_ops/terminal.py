@@ -14,7 +14,23 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .. import cdp, config, db, launcher, window_manager
-from . import assist, radar, store
+from . import assist, intake, radar, store
+
+_INBOX_URLS: dict[str, str] = {
+    "linkedin": "https://www.linkedin.com/messaging/",
+    "x": "https://x.com/messages",
+    "twitter": "https://x.com/messages",
+    "instagram": "https://www.instagram.com/direct/inbox/",
+    "ig": "https://www.instagram.com/direct/inbox/",
+    "tiktok": "https://www.tiktok.com/messages",
+    "whatsapp": "https://web.whatsapp.com/",
+    "wa": "https://web.whatsapp.com/",
+    "email": "https://mail.google.com/mail/u/0/#inbox",
+    "gmail": "https://mail.google.com/mail/u/0/#inbox",
+    "xiaohongshu": "https://creator.xiaohongshu.com/message/index",
+    "xhs": "https://creator.xiaohongshu.com/message/index",
+    "youtube": "https://studio.youtube.com/",
+}
 
 _REF_CACHE_LOCK = threading.Lock()
 _LAST_REFS: dict[str, dict[str, str]] = {}
@@ -22,6 +38,7 @@ _LAST_REFS: dict[str, dict[str, str]] = {}
 HELP_TEXT = """Moltskin 窗口终端 · 可用命令（直接操控当前绑定的指纹浏览器窗口）：
   status                         查看绑定指纹窗口运行状态与当前标签页
   launch                         启动绑定指纹窗口（并自动定位到客户会话页）
+  inbox [平台]                   直达当前社媒平台私信收件箱（如 inbox linkedin / x / ig / wa）
   open <url> | goto <url>        当前标签页跳转到指定链接（省略 url 则跳客户主页）
   newtab <url>                   在绑定窗口新建标签页打开链接
   back | forward | reload        浏览器后退 / 前进 / 刷新
@@ -32,6 +49,7 @@ HELP_TEXT = """Moltskin 窗口终端 · 可用命令（直接操控当前绑定�
   fill <@N 或 CSS选择器> <文本>  仿真输入文本（不自动回车发送，防误发）
   press <Enter|Escape|Tab>       向当前焦点发送按键
   scroll [down|up|top|bottom]    滚动当前页面（用于翻看评论区/聊天记录）
+  capture                        一键抓取当前页客户并直接建档绑定此指纹窗口
   grab [--save]                  提取当前页高净值线索（加 --save 存入找客雷达）
   sync                           同步当前窗口聊天内容到客户跟进记录
   ai [破冰|接话|报价|回温|约聊]  结合当前客户上下文生成 3 版高情商话术
@@ -186,6 +204,78 @@ def exec_window_terminal(
             "output": f"✓ 指纹窗口「{info['name']}」已启动",
             "refresh_lead": False,
             "refresh_live": True,
+        }
+
+    if cmd == "inbox":
+        plat = (args[0] if args else "").strip().lower()
+        if not plat:
+            plat = str((lead.get("channel") if lead else "") or info.get("social_platform") or "").strip().lower()
+        if not plat:
+            low_name = str(info.get("name") or "").lower()
+            for key in ("linkedin", "whatsapp", "instagram", "tiktok", "youtube", "gmail", "xiaohongshu", "twitter"):
+                if key in low_name:
+                    plat = key
+                    break
+        url = _INBOX_URLS.get(plat) or _INBOX_URLS["linkedin"]
+        if info["status"] != "running":
+            launcher.launch(pid)
+        cdp.navigate(pdir, url, wait_until="domcontentloaded")
+        return {
+            "ok": True,
+            "command": raw,
+            "output": f"✓ 已在「{info['name']}」打开收件箱 -> {url}",
+            "refresh_lead": False,
+            "refresh_live": True,
+        }
+
+    if cmd in ("capture", "save-lead"):
+        _require_running(info)
+        scanned = intake.scan_window_for_leads(pid)
+        cands = scanned.get("candidates") or []
+        if not cands:
+            raise ValueError("当前页面未能识别出有效客户信息，请先打开客户主页或私信对话页再执行 capture")
+        top = cands[0]
+        conflicts = top.get("conflicts") or []
+        if conflicts:
+            ex = conflicts[0]
+            return {
+                "ok": True,
+                "command": raw,
+                "output": f"ℹ 客户已存在于档案中：「{ex.get('name')}」（绑定窗口：{ex.get('profile_name') or '未绑窗'}），已定位到该客户避免重复建档",
+                "created_lead_id": ex.get("lead_id") or "",
+                "refresh_lead": True,
+                "refresh_live": False,
+            }
+        created = store.create_lead(
+            {
+                "name": top.get("name") or scanned.get("page_title") or "新社媒客户",
+                "company": top.get("company") or "",
+                "role_title": top.get("role_title") or "",
+                "channel": top.get("channel") or "other",
+                "social_handle": top.get("social_handle") or "",
+                "email": top.get("email") or "",
+                "whatsapp": top.get("whatsapp") or "",
+                "phone": top.get("phone") or "",
+                "profile_id": pid,
+                "intent_tier": top.get("intent_tier") or "A",
+                "stage": "chatting" if "/messag" in str(top.get("conversation_url") or "").lower() or "/direct/" in str(top.get("conversation_url") or "").lower() else "to_contact",
+                "estimated_value": float(top.get("estimated_value") or 0),
+                "followers_count": int(top.get("followers_count") or 0),
+                "profile_url": top.get("profile_url") or scanned.get("page_url") or "",
+                "conversation_url": top.get("conversation_url") or scanned.get("page_url") or "",
+                "last_message_snippet": top.get("last_message_snippet") or "",
+                "notes": top.get("notes") or top.get("last_message_snippet") or "",
+                "tags": top.get("tags") or [],
+                "source_type": "window_capture",
+            }
+        )
+        return {
+            "ok": True,
+            "command": raw,
+            "output": f"✓ 已从当前页建档并绑定「{info['name']}」：[{created['intent_tier']}级] {created['name']} ({created['id']})",
+            "created_lead_id": created["id"],
+            "refresh_lead": True,
+            "refresh_live": False,
         }
 
     if cmd in ("open", "goto", "nav", "navigate"):

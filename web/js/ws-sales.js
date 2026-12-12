@@ -1,5 +1,6 @@
 /* ============================================================================
- * 销售与询盘工作台：真实内嵌指纹窗口 · 窗口命令行终端 · 客户档案记录 · 找客雷达 · AI破冰队列
+ * 销售与询盘工作台 v2：
+ * 窗口先行实时操控 · 一键抓页建档 · 上下分屏终端 · 可折叠统一档案 · 找客雷达 · 内嵌实时破冰队列
  * ============================================================================ */
 (function initSalesWorkspace() {
   const CHANNEL_LABELS = {
@@ -29,11 +30,16 @@
     window_open: "打开窗口",
     stage_change: "阶段变更",
   };
+  const SOCIAL_HINTS = ["linkedin", "x", "twitter", "instagram", "tiktok", "whatsapp", "youtube", "gmail", "xiaohongshu"];
 
   let salesState = {
     tab: "chat",          // "chat" | "radar" | "outreach"
-    stageMode: "live",    // "live" | "terminal" | "record"
     rhythm: "",           // "" | "needs_reply" | "followup_48h" | "pending_icebreak"
+    stageProfileId: "",   // Currently selected fingerprint window in main stage (works even with 0 leads!)
+    termOpen: false,      // Docked split terminal visible below live browser
+    termExpanded: false,  // Full-stage terminal expansion
+    drawerOpen: false,    // Collapsible right customer dossier drawer
+    drawerTab: "timeline",// "timeline" | "edit"
     items: [],
     summary: {},
     scraperJobs: [],
@@ -50,8 +56,9 @@
     searchTimer: null,
   };
 
-  /* ---------------- 真实内嵌指纹窗口 WebSocket 引擎 ---------------- */
+  /* ---------------- 真实内嵌指纹窗口 WebSocket 引擎（支持工作台 & 破冰队列双视口复用） ---------------- */
   const slLive = {
+    slot: "chat",         // "chat" | "outreach"
     profileId: "",
     ws: null,
     decoding: false,
@@ -59,7 +66,6 @@
     deviceWidth: 1280,
     deviceHeight: 800,
     composing: false,
-    reconnectTimer: null,
     pendingMove: null,
     moveRaf: 0,
     wheelAcc: null,
@@ -67,23 +73,48 @@
   };
   const _slTextDecoder = new TextDecoder("utf-8");
 
-  function _slSetStatus(text, ok = false) {
-    const pill = $("scLiveStatusPill");
-    if (!pill) return;
-    pill.textContent = text;
+  function _slotEls(slot = slLive.slot) {
+    if (slot === "outreach") {
+      return {
+        canvas: $("oqLiveCanvas"),
+        stage: $("oqLiveStage"),
+        overlay: $("oqLiveOverlay"),
+        overlayTitle: $("oqLiveOverlayTitle"),
+        overlaySub: $("oqLiveOverlaySub"),
+        statusPill: $("oqLiveStatusPill"),
+        urlInput: $("oqLiveUrlInput"),
+        tabsBar: null,
+      };
+    }
+    return {
+      canvas: $("scLiveCanvas"),
+      stage: $("scLiveStage"),
+      overlay: $("scLiveOverlay"),
+      overlayTitle: $("scLiveOverlayTitle"),
+      overlaySub: $("scLiveOverlaySub"),
+      statusPill: $("scLiveStatusPill"),
+      urlInput: $("scLiveUrlInput"),
+      tabsBar: $("scLiveTabsBar"),
+    };
+  }
+
+  function _slSetStatus(text, ok = false, slot = slLive.slot) {
+    const { statusPill } = _slotEls(slot);
+    if (!statusPill) return;
+    statusPill.textContent = text;
     if (ok) {
-      pill.setAttribute("style", "margin:0;font-size:10.5px;flex-shrink:0;background:#dcfce7;color:#166534;border-color:#86efac");
+      statusPill.setAttribute("style", "margin:0;font-size:10.5px;flex-shrink:0;background:#dcfce7;color:#166534;border-color:#86efac");
     } else {
-      pill.setAttribute("style", "margin:0;font-size:10.5px;flex-shrink:0");
+      statusPill.setAttribute("style", "margin:0;font-size:10.5px;flex-shrink:0");
     }
   }
 
   function _slTeardown() {
-    if (slLive.reconnectTimer) { clearTimeout(slLive.reconnectTimer); slLive.reconnectTimer = null; }
     if (slLive.moveRaf) { cancelAnimationFrame(slLive.moveRaf); slLive.moveRaf = 0; }
     if (slLive.wheelRaf) { cancelAnimationFrame(slLive.wheelRaf); slLive.wheelRaf = 0; }
     slLive.pendingMove = null;
     slLive.wheelAcc = null;
+    slLive.latestBuf = null;
     if (slLive.ws) {
       const old = slLive.ws;
       slLive.ws = null;
@@ -93,8 +124,8 @@
     slLive.profileId = "";
   }
 
-  function _slCoords(ev) {
-    const canvas = $("scLiveCanvas");
+  function _slCoords(ev, canvasEl) {
+    const canvas = canvasEl || _slotEls().canvas;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return { x: 0, y: 0 };
@@ -120,7 +151,7 @@
   }
 
   async function _slControl(action, extra = {}) {
-    const pid = slLive.profileId || salesState.activeLead?.profile_id || "";
+    const pid = slLive.profileId || activeStageProfileId();
     if (!pid) return;
     if (slLive.ws && slLive.ws.readyState === WebSocket.OPEN) {
       slLive.ws.send(JSON.stringify({ type: "control", action, ...extra }));
@@ -137,22 +168,21 @@
 
   function _slApplyMeta(meta) {
     if (!meta) return;
+    const { urlInput, tabsBar } = _slotEls();
     if (meta.viewport?.width && meta.viewport?.height) {
       slLive.deviceWidth = meta.viewport.width;
       slLive.deviceHeight = meta.viewport.height;
     }
-    const urlInp = $("scLiveUrlInput");
-    if (meta.url && urlInp && document.activeElement !== urlInp) {
-      urlInp.value = String(meta.url).startsWith("about:") ? "" : meta.url;
+    if (meta.url && urlInput && document.activeElement !== urlInput) {
+      urlInput.value = String(meta.url).startsWith("about:") ? "" : meta.url;
     }
-    const bar = $("scLiveTabsBar");
-    if (bar && Array.isArray(meta.tabs) && meta.tabs.length) {
-      bar.hidden = false;
+    if (tabsBar && Array.isArray(meta.tabs) && meta.tabs.length) {
+      tabsBar.hidden = false;
       const sig = meta.tabs.map((t) => `${t.target_id}:${t.active ? 1 : 0}:${t.title || t.url || ""}`).join("|");
-      if (bar.dataset.sig !== sig) {
-        bar.dataset.sig = sig;
-        bar.innerHTML = meta.tabs.map((t) => {
-          const lbl = String(t.title || t.url || "新标签页").slice(0, 22);
+      if (tabsBar.dataset.sig !== sig) {
+        tabsBar.dataset.sig = sig;
+        tabsBar.innerHTML = meta.tabs.map((t) => {
+          const lbl = String(t.title || t.url || "新标签页").slice(0, 24);
           const actStyle = t.active
             ? "background:var(--accent);color:#fff;border-color:var(--accent)"
             : "background:var(--panel-2);color:var(--text-2);border-color:var(--border)";
@@ -165,7 +195,7 @@
   async function _slPumpFrames() {
     if (slLive.decoding) return;
     slLive.decoding = true;
-    const canvas = $("scLiveCanvas");
+    const { canvas, overlay, urlInput } = _slotEls();
     const ctx = canvas?.getContext("2d", { alpha: false });
     try {
       while (slLive.latestBuf && canvas && ctx) {
@@ -180,8 +210,8 @@
           slLive.deviceWidth = header.w;
           slLive.deviceHeight = header.h;
         }
-        if (header.url && $("scLiveUrlInput") && document.activeElement !== $("scLiveUrlInput")) {
-          $("scLiveUrlInput").value = String(header.url).startsWith("about:") ? "" : header.url;
+        if (header.url && urlInput && document.activeElement !== urlInput) {
+          urlInput.value = String(header.url).startsWith("about:") ? "" : header.url;
         }
         const blob = new Blob([new Uint8Array(buf, 4 + metaLen)], { type: "image/jpeg" });
         if (typeof createImageBitmap === "function") {
@@ -193,7 +223,7 @@
           ctx.drawImage(bmp, 0, 0);
           bmp.close();
         }
-        if ($("scLiveOverlay")) $("scLiveOverlay").hidden = true;
+        if (overlay) overlay.hidden = true;
         _slSetStatus("实时操控中", true);
       }
     } catch (_) {
@@ -203,26 +233,29 @@
     }
   }
 
-  async function _slConnect(profileId) {
+  async function _slConnect(profileId, slot = "chat") {
     if (!profileId) return;
-    if (slLive.profileId === profileId && slLive.ws && slLive.ws.readyState === WebSocket.OPEN) return;
+    if (slLive.slot === slot && slLive.profileId === profileId && slLive.ws && slLive.ws.readyState === WebSocket.OPEN) return;
     _slTeardown();
+    slLive.slot = slot;
     slLive.profileId = profileId;
-    _slSetStatus("连接投屏中…", false);
+    _slSetStatus("连接投屏中…", false, slot);
+    const { stage, overlay } = _slotEls(slot);
     try {
-      const stageEl = $("scLiveStage");
-      const sw = Math.max(640, Math.round(stageEl?.clientWidth || 960));
-      const sh = Math.max(420, Math.round(stageEl?.clientHeight || 600));
+      const sw = Math.max(720, Math.round(stage?.clientWidth || 1024));
+      const sh = Math.max(460, Math.round(stage?.clientHeight || 640));
       const sess = await api(`/profiles/${encodeURIComponent(profileId)}/live/session`, {
         method: "POST",
         body: JSON.stringify({ width: sw, height: sh }),
       });
-      if (slLive.profileId !== profileId || salesState.tab !== "chat" || salesState.stageMode !== "live") return;
+      if (slLive.profileId !== profileId || slLive.slot !== slot) return;
+      if (slot === "chat" && (salesState.tab !== "chat" || salesState.termExpanded)) return;
+      if (slot === "outreach" && salesState.tab !== "outreach") return;
       _slApplyMeta(sess);
       const ws = new WebSocket(sess.ws_url);
       ws.binaryType = "arraybuffer";
       slLive.ws = ws;
-      ws.onopen = () => _slSetStatus("实时操控中", true);
+      ws.onopen = () => _slSetStatus("实时操控中", true, slot);
       ws.onmessage = (ev) => {
         if (ev.data instanceof ArrayBuffer) {
           slLive.latestBuf = ev.data;
@@ -237,48 +270,15 @@
       ws.onclose = () => {
         if (slLive.ws !== ws) return;
         slLive.ws = null;
-        _slSetStatus("已断开", false);
+        _slSetStatus("已断开", false, slot);
       };
     } catch (_) {
-      _slSetStatus("窗口未启动", false);
-      if ($("scLiveOverlay")) $("scLiveOverlay").hidden = false;
+      _slSetStatus("窗口未启动", false, slot);
+      if (overlay) overlay.hidden = false;
     }
   }
 
-  function syncEmbeddedLiveView(lead) {
-    const ov = $("scLiveOverlay");
-    const ovTitle = $("scLiveOverlayTitle");
-    const ovSub = $("scLiveOverlaySub");
-    const tabsBar = $("scLiveTabsBar");
-    if (!lead || salesState.tab !== "chat" || salesState.stageMode !== "live" || state.page !== "sales-hub") {
-      _slTeardown();
-      return;
-    }
-    const pid = lead.profile_id || "";
-    const prof = (state.profiles || []).find((x) => x.id === pid);
-    const isRunning = (prof?.status || lead.profile_status) === "running";
-    if (!pid) {
-      _slTeardown();
-      if (tabsBar) tabsBar.hidden = true;
-      if (ov) ov.hidden = false;
-      if (ovTitle) ovTitle.textContent = "该客户尚未绑定社媒指纹窗口";
-      if (ovSub) ovSub.textContent = "在右侧「绑定防封指纹窗口」选好对应社媒账号窗口并保存，即可直接在这里操作真实浏览器。";
-      _slSetStatus("未绑窗", false);
-      return;
-    }
-    if (!isRunning) {
-      _slTeardown();
-      if (tabsBar) tabsBar.hidden = true;
-      if (ov) ov.hidden = false;
-      if (ovTitle) ovTitle.textContent = `窗口「${lead.profile_name || pid}」当前未启动`;
-      if (ovSub) ovSub.textContent = `点击下方按钮将启动该独立指纹浏览器并直达 ${lead.conversation_url || lead.profile_url || (CHANNEL_LABELS[lead.channel] || "社媒会话页")}，画面会实时投屏在此处直接交互。`;
-      _slSetStatus("未启动", false);
-      return;
-    }
-    _slConnect(pid);
-  }
-
-  /* ---------------- 通用格式化 ---------------- */
+  /* ---------------- 通用工具与窗口优先级 ---------------- */
   function fmtMoney(v) {
     const n = Number(v || 0);
     if (!n) return "";
@@ -304,9 +304,39 @@
       const hh = String(d.getHours()).padStart(2, "0");
       const mm = String(d.getMinutes()).padStart(2, "0");
       return `${m}-${day} ${hh}:${mm}`;
-    } catch (_) {
-      return "";
+    } catch (_) { return ""; }
+  }
+
+  function orderedProfiles() {
+    return (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
+  }
+
+  function isSocialProfile(p) {
+    const plat = String(p.social_platform || "").toLowerCase();
+    const name = String(p.name || "").toLowerCase();
+    return Boolean(plat) || SOCIAL_HINTS.some((k) => name.includes(k));
+  }
+
+  function pickDefaultStageProfile() {
+    const all = orderedProfiles();
+    if (!all.length) return "";
+    if (salesState.stageProfileId && all.some((p) => p.id === salesState.stageProfileId)) {
+      return salesState.stageProfileId;
     }
+    const runningSocial = all.find((p) => p.status === "running" && isSocialProfile(p));
+    if (runningSocial) return runningSocial.id;
+    const anyRunning = all.find((p) => p.status === "running");
+    if (anyRunning) return anyRunning.id;
+    const anySocial = all.find((p) => isSocialProfile(p));
+    return (anySocial || all[0]).id;
+  }
+
+  function activeStageProfileId() {
+    return salesState.stageProfileId || salesState.activeLead?.profile_id || pickDefaultStageProfile();
+  }
+
+  function findProfile(pid) {
+    return (state.profiles || []).find((x) => x.id === pid) || null;
   }
 
   function autoSelectRadarProfileForChannel(channel) {
@@ -320,8 +350,7 @@
       tiktok: ["tiktok", "抖音"],
       youtube: ["youtube", "油管"],
     }[ch] || [ch];
-    const ordered = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
-    const match = ordered.find((p) => {
+    const match = orderedProfiles().find((p) => {
       const plat = String(p.social_platform || "").toLowerCase();
       const name = String(p.name || "").toLowerCase();
       return plat === ch || keywords.some((k) => k && name.includes(k));
@@ -330,7 +359,7 @@
   }
 
   function populateProfileSelects() {
-    const ordered = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
+    const ordered = orderedProfiles();
     const buildOpts = (emptyLabel) => {
       const head = emptyLabel ? `<option value="">${esc(emptyLabel)}</option>` : "";
       if (!ordered.length && !emptyLabel) return `<option value="">请先创建至少一个社媒指纹窗口</option>`;
@@ -341,6 +370,7 @@
     };
     const targets = [
       ["salesProfileFilter", "全部窗口"],
+      ["scStageProfileSelect", ""],
       ["scBindProfileSelect", "未绑定窗口"],
       ["radarProfileSelect", ""],
       ["oqProfileSelect", "未绑定窗口"],
@@ -352,8 +382,15 @@
       if (!el) continue;
       const prev = el.value;
       el.innerHTML = buildOpts(emptyLbl);
-      if (prev && Array.from(el.options).some((o) => o.value === prev)) el.value = prev;
-      else if (id === "radarProfileSelect") autoSelectRadarProfileForChannel($("radarChannel")?.value || "linkedin");
+      if (id === "scStageProfileSelect") {
+        const desired = salesState.stageProfileId || pickDefaultStageProfile();
+        salesState.stageProfileId = desired;
+        if (desired && Array.from(el.options).some((o) => o.value === desired)) el.value = desired;
+      } else if (prev && Array.from(el.options).some((o) => o.value === prev)) {
+        el.value = prev;
+      } else if (id === "radarProfileSelect") {
+        autoSelectRadarProfileForChannel($("radarChannel")?.value || "linkedin");
+      }
     }
   }
 
@@ -369,6 +406,66 @@
     if ($("srCntIce")) $("srCntIce").textContent = String(s.pending_icebreak || 0);
   }
 
+  /* ---------------- 视图与布局切换（双栏/抽屉/分屏终端） ---------------- */
+  function syncDrawerLayout() {
+    const grid = $("salesPaneChat");
+    const card = $("salesRightCard");
+    const toggleBtn = $("scToggleDrawerBtn");
+    const hasLead = Boolean(salesState.activeLead);
+    const open = hasLead && salesState.drawerOpen;
+    if (card) card.hidden = !open;
+    if (grid) grid.classList.toggle("has-drawer", open);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("active", open);
+      toggleBtn.disabled = !hasLead;
+      toggleBtn.title = hasLead ? "展开/收起右侧客户档案与跟进记录" : "选中客户或点击「抓取当前页建档」后可查看档案";
+    }
+    if ($("scDrawerCount")) {
+      const cnt = (salesState.activeLead?.activities || []).length;
+      $("scDrawerCount").textContent = hasLead && cnt ? `(${cnt})` : "";
+    }
+  }
+
+  function switchDrawerTab(tab) {
+    salesState.drawerTab = tab;
+    if ($("scDrawerTimeline")) $("scDrawerTimeline").hidden = tab !== "timeline";
+    if ($("scDrawerEdit")) $("scDrawerEdit").hidden = tab !== "edit";
+    $("scDrawerTabs")?.querySelectorAll("[data-drawer-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.drawerTab === tab);
+    });
+  }
+
+  function syncTerminalLayout() {
+    const dock = $("scModeTerminal");
+    const liveStage = $("scLiveStage");
+    const navRow = $("scLiveNavRow");
+    const tabsBar = $("scLiveTabsBar");
+    const compDock = $("scComposerDock");
+    const toggleBtn = $("scToggleTermBtn");
+    const expBtn = $("scTermExpandBtn");
+
+    if (dock) {
+      dock.hidden = !salesState.termOpen;
+      dock.classList.toggle("expanded", salesState.termOpen && salesState.termExpanded);
+    }
+    const hideLive = salesState.termOpen && salesState.termExpanded;
+    if (liveStage) liveStage.hidden = hideLive;
+    if (navRow) navRow.hidden = hideLive;
+    if (tabsBar && hideLive) tabsBar.hidden = true;
+    if (compDock) compDock.hidden = hideLive;
+    if (toggleBtn) toggleBtn.classList.toggle("active", salesState.termOpen);
+    if (expBtn) expBtn.textContent = salesState.termExpanded ? "分屏模式" : "全屏终端";
+
+    if (salesState.termOpen) {
+      ensureTerminalWelcome();
+      if (hideLive) _slTeardown();
+      setTimeout(() => $("scTermInput")?.focus(), 40);
+    }
+    if (!hideLive && salesState.tab === "chat") {
+      syncChatLiveView();
+    }
+  }
+
   function switchMainTab(tab) {
     salesState.tab = tab;
     const isChat = tab === "chat";
@@ -380,35 +477,56 @@
     $("salesTabChatBtn")?.classList.toggle("active", isChat);
     $("salesTabRadarBtn")?.classList.toggle("active", isRadar);
     $("salesTabOutreachBtn")?.classList.toggle("active", isOutreach);
-    if (!isChat) _slTeardown();
+    _slTeardown();
     if (isRadar) renderRadarPane();
     else if (isOutreach) renderOutreachQueue();
     else {
       renderChatList();
-      if (salesState.activeLead) syncEmbeddedLiveView(salesState.activeLead);
+      syncDrawerLayout();
+      syncChatLiveView();
     }
   }
 
-  function switchStageMode(mode) {
-    salesState.stageMode = mode;
-    if ($("scModeLive")) $("scModeLive").hidden = mode !== "live";
-    if ($("scModeTerminal")) $("scModeTerminal").hidden = mode !== "terminal";
-    if ($("scModeRecord")) $("scModeRecord").hidden = mode !== "record";
-    $("scStageModeTabs")?.querySelectorAll("[data-stage-mode]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.stageMode === mode);
-    });
-    if (mode === "live") {
-      syncEmbeddedLiveView(salesState.activeLead);
-    } else {
+  /* ---------------- 实战工作台：实时指纹视口同步（窗口先行，0 客户立即可用） ---------------- */
+  function syncChatLiveView() {
+    const { overlay, overlayTitle, overlaySub, tabsBar } = _slotEls("chat");
+    if (salesState.tab !== "chat" || state.page !== "sales-hub" || (salesState.termOpen && salesState.termExpanded)) {
+      if (slLive.slot === "chat") _slTeardown();
+      return;
+    }
+    const pid = activeStageProfileId();
+    const prof = findProfile(pid);
+    const lead = salesState.activeLead;
+    if (!pid || !prof) {
       _slTeardown();
-      if (mode === "terminal") {
-        ensureTerminalWelcome();
-        setTimeout(() => $("scTermInput")?.focus(), 40);
-      }
+      if (tabsBar) tabsBar.hidden = true;
+      if (overlay) overlay.hidden = false;
+      if (overlayTitle) overlayTitle.textContent = "尚未创建任何社媒指纹窗口";
+      if (overlaySub) overlaySub.textContent = "请先前往「浏览器窗口」创建一个社媒指纹窗口，即可直接在此工作台实时操控并抓客建档。";
+      _slSetStatus("无窗口", false, "chat");
+      return;
     }
+    if ($("scStageProfileSelect") && $("scStageProfileSelect").value !== pid) {
+      $("scStageProfileSelect").value = pid;
+    }
+    const isRunning = prof.status === "running";
+    if (!isRunning) {
+      if (slLive.slot === "chat") _slTeardown();
+      if (tabsBar) tabsBar.hidden = true;
+      if (overlay) overlay.hidden = false;
+      if (overlayTitle) overlayTitle.textContent = `窗口「#${profileSeq(pid)} ${prof.name}」准备就绪`;
+      if (overlaySub) {
+        overlaySub.textContent = lead
+          ? `点击下方按钮启动该独立指纹窗口并直达「${lead.name}」的 ${lead.conversation_url || lead.profile_url || (CHANNEL_LABELS[lead.channel] || "社媒主页")}，画面会实时投屏在此处直接交互。`
+          : "无需先填客户表——点击下方按钮直接启动该指纹窗口并实时投屏到这里，边看私信边逛社媒，遇到意向客户点右上角「抓取当前页建档」即可一键沉淀。";
+      }
+      _slSetStatus("未启动", false, "chat");
+      return;
+    }
+    _slConnect(pid, "chat");
   }
 
-  /* ==================== TAB 1：客户工作台 ==================== */
+  /* ==================== TAB 1：左侧列表（有客户列客户，0 客户直接列可用社媒指纹窗口） ==================== */
   function rhythmPillHtml(it) {
     if (it.needs_reply) return `<span class="tag" style="margin:0;font-size:10px;background:#fef2f2;color:#dc2626;border-color:#fca5a5">待回复</span>`;
     if (it.followup_48h) {
@@ -425,9 +543,44 @@
     if (!box) return;
     const items = salesState.items || [];
     if (!items.length) {
-      box.innerHTML = `<div class="muted" style="padding:28px 14px;text-align:center;font-size:12px;line-height:1.6">当前筛选下暂无客户<br>去「社媒找客雷达」挖一波高净值客户吧</div>`;
+      const profiles = orderedProfiles()
+        .toSorted((a, b) => {
+          const score = (p) => (p.status === "running" ? 4 : 0) + (isSocialProfile(p) ? 2 : 0);
+          return score(b) - score(a) || profileSeq(a.id) - profileSeq(b.id);
+        })
+        .slice(0, 8);
+      const curPid = activeStageProfileId();
+      const winHtml = profiles.length
+        ? profiles.map((p) => {
+            const running = p.status === "running";
+            const active = p.id === curPid;
+            const plat = CHANNEL_LABELS[String(p.social_platform || "").toLowerCase()] || (running ? "运行中 · 点即投屏" : "点即启动开窗");
+            return `
+              <button type="button" class="sales-win-item${active ? " active" : ""}" data-quick-win="${esc(p.id)}">
+                <span class="sales-win-dot${running ? " running" : ""}"></span>
+                <div style="min-width:0;flex:1">
+                  <div class="ellipsis" style="font-size:12px;font-weight:600;color:var(--text)">#${profileSeq(p.id)} ${esc(p.name)}</div>
+                  <div class="muted ellipsis" style="font-size:10.5px">${esc(plat)}</div>
+                </div>
+                <span class="tag" style="margin:0;font-size:10px;padding:1px 6px">${running ? "进入" : "开窗"}</span>
+              </button>
+            `;
+          }).join("")
+        : `<div class="muted" style="font-size:11.5px;text-align:center;padding:12px 6px">暂无指纹窗口，请先去「浏览器窗口」创建</div>`;
+
+      box.innerHTML = `
+        <div style="padding:10px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
+            <span style="font-size:11.5px;font-weight:600;color:var(--text)">快捷打开社媒窗口</span>
+            <span class="muted" style="font-size:10.5px">边逛边收客户</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">${winHtml}</div>
+          <button type="button" class="btn small" data-empty-go-radar="1" style="margin-top:4px;justify-content:center;font-size:11.5px">去「社媒找客雷达」批量挖客 →</button>
+        </div>
+      `;
       return;
     }
+
     box.innerHTML = items.map((it) => {
       const active = it.id === salesState.activeLeadId;
       const tierStyle = TIER_STYLES[it.intent_tier] || TIER_STYLES.B;
@@ -470,11 +623,11 @@
     if (!listBox) return;
     const acts = lead.activities || [];
     if (!acts.length) {
-      listBox.innerHTML = `<div class="muted" style="font-size:12px;padding:12px;border:1px dashed var(--border);border-radius:8px;text-align:center">暂无跟进记录，可在上方写入本次沟通要点或从实时窗口抓摘要。</div>`;
+      listBox.innerHTML = `<div class="muted" style="font-size:11.5px;padding:10px;border:1px dashed var(--border);border-radius:7px;text-align:center">暂无跟进记录，可直接输入或点「抓窗口摘要」。</div>`;
       return;
     }
     listBox.innerHTML = acts.map((a) => {
-      const dirLbl = a.direction === "inbound" ? "客户反馈" : a.direction === "outbound" ? "我方跟进" : "系统事件";
+      const dirLbl = a.direction === "inbound" ? "客户" : a.direction === "outbound" ? "我方" : "系统";
       const kLbl = KIND_LABELS[a.kind] || a.kind;
       const badgeStyle = a.direction === "inbound"
         ? "background:#fef2f2;color:#b91c1c;border-color:#fca5a5"
@@ -482,26 +635,27 @@
           ? "background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe"
           : "";
       return `
-        <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);font-size:12px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px">
-            <div style="display:flex;align-items:center;gap:5px">
-              <span class="tag" style="margin:0;font-size:10px;${badgeStyle}">${esc(dirLbl)}</span>
-              <span class="muted" style="font-size:11px">${esc(kLbl)}${a.profile_name ? ` · ${esc(a.profile_name)}` : ""}</span>
+        <div style="padding:7px 8px;border:1px solid var(--border);border-radius:7px;background:var(--panel-2);font-size:11.5px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px">
+            <div style="display:flex;align-items:center;gap:4px">
+              <span class="tag" style="margin:0;font-size:9.5px;padding:0 5px;${badgeStyle}">${esc(dirLbl)}</span>
+              <span class="muted" style="font-size:10.5px">${esc(kLbl)}</span>
             </div>
-            <span class="mono muted" style="font-size:10.5px">${esc(fmtShortTime(a.created_at))}</span>
+            <span class="mono muted" style="font-size:10px">${esc(fmtShortTime(a.created_at))}</span>
           </div>
-          <div style="color:var(--text);white-space:pre-wrap;line-height:1.5">${esc(a.content)}</div>
+          <div style="color:var(--text);white-space:pre-wrap;line-height:1.45">${esc(a.content)}</div>
         </div>
       `;
     }).join("");
   }
 
+  /* ---------------- 窗口终端 ---------------- */
   function appendTermLine(text, color = "#e2e8f0") {
     const log = $("scTermLog");
     if (!log) return;
     const div = document.createElement("div");
     div.style.color = color;
-    div.style.marginBottom = "6px";
+    div.style.marginBottom = "5px";
     div.textContent = text;
     log.appendChild(div);
     log.scrollTop = log.scrollHeight;
@@ -509,20 +663,20 @@
 
   function ensureTerminalWelcome() {
     const log = $("scTermLog");
-    const lead = salesState.activeLead;
     if (!log) return;
-    const tag = lead ? `${lead.id}:${lead.profile_id}` : "";
+    const pid = activeStageProfileId();
+    const prof = findProfile(pid);
+    const lead = salesState.activeLead;
+    const tag = `${lead?.id || "free"}:${pid || "none"}`;
     if ($("scTermPrompt")) {
-      $("scTermPrompt").textContent = lead?.profile_id
-        ? `#${profileSeq(lead.profile_id) || "win"}&gt;`.replace("&gt;", ">")
-        : "moltskin>";
+      $("scTermPrompt").textContent = pid ? `#${profileSeq(pid) || "win"}>` : "moltskin>";
     }
     if (log.dataset.boundTag !== tag) {
       log.dataset.boundTag = tag;
       log.replaceChildren();
-      const winLabel = lead?.profile_name ? `#${profileSeq(lead.profile_id)} ${lead.profile_name}` : "未绑定指纹窗口";
-      appendTermLine(`Moltskin 窗口终端已连接客户：${lead ? lead.name : "—"} | 绑定窗口：${winLabel}`, "#38bdf8");
-      appendTermLine("输入 help 查看所有实时浏览器操控、抓客与 AI 话术命令，或直接点击上方快捷命令。", "#94a3b8");
+      const winLabel = prof ? `#${profileSeq(pid)} ${prof.name}` : "未选择指纹窗口";
+      appendTermLine(`Moltskin 窗口终端 · 窗口：${winLabel}${lead ? ` | 客户：${lead.name}` : " | 自由浏览模式"}`, "#38bdf8");
+      appendTermLine("常用命令：inbox（直达私信箱）· snap · click @1 · fill @2 文本 · capture（抓当前页建档）· grab --save · help", "#94a3b8");
     }
   }
 
@@ -533,6 +687,7 @@
     if (salesState.termHistory.length > 40) salesState.termHistory.pop();
     salesState.termHistIdx = -1;
 
+    const pid = activeStageProfileId();
     const promptText = $("scTermPrompt")?.textContent || "moltskin>";
     appendTermLine(`${promptText} ${cmd}`, "#4ade80");
     try {
@@ -541,24 +696,32 @@
         body: JSON.stringify({
           command: cmd,
           lead_id: salesState.activeLeadId || "",
-          profile_id: salesState.activeLead?.profile_id || "",
+          profile_id: pid || "",
         }),
       });
       appendTermLine(res.output || "OK", "#e2e8f0");
-      if (res.refresh_lead && salesState.activeLeadId) {
+      if (res.created_lead_id) {
+        await loadSalesHub();
+        await selectChatLead(res.created_lead_id, { openDrawer: true });
+      } else if (res.refresh_lead && salesState.activeLeadId) {
         const fresh = await api(`/sales-ops/leads/${salesState.activeLeadId}`);
         renderActiveChat(fresh, { preserveAiOptions: true, preserveRecordInputs: true });
       }
       if (res.refresh_radar || res.refresh_live) {
         if (typeof refresh === "function") await refresh({ silent: true });
-        loadSalesHub();
+        if (res.refresh_live && pid) {
+          populateProfileSelects();
+          if (!salesState.termExpanded) await _slConnect(pid, "chat");
+        }
+        if (res.refresh_radar) loadSalesHub();
       }
     } catch (err) {
       appendTermLine(`错误：${err.message}`, "#f87171");
     }
   }
 
-  function renderActiveChat(lead, { preserveAiOptions = false, preserveRecordInputs = false } = {}) {
+  /* ---------------- 客户激活渲染（联动主舞台 + 可折叠右侧抽屉） ---------------- */
+  function renderActiveChat(lead, { preserveAiOptions = false, preserveRecordInputs = false, openDrawer = null } = {}) {
     const sameLead = Boolean(lead && lead.id && lead.id === salesState.activeLeadId);
     salesState.activeLeadId = lead ? lead.id : "";
     salesState.activeLead = lead || null;
@@ -566,22 +729,31 @@
       salesState.aiOptions = [];
       if ($("scAiOptionsBox")) { $("scAiOptionsBox").hidden = true; $("scAiOptionsBox").replaceChildren(); }
     }
+    if (openDrawer !== null) salesState.drawerOpen = Boolean(openDrawer);
+    else if (!lead) salesState.drawerOpen = false;
 
     const hasLead = Boolean(lead);
-    if ($("salesChatEmpty")) $("salesChatEmpty").hidden = hasLead;
-    if ($("salesChatActive")) $("salesChatActive").hidden = !hasLead;
-    if ($("scRightEmpty")) $("scRightEmpty").hidden = hasLead;
-    if ($("scRightBody")) $("scRightBody").hidden = !hasLead;
-    if (!lead) { _slTeardown(); return; }
+    if ($("scLeadContextBar")) $("scLeadContextBar").hidden = !hasLead;
+    if ($("scLogSentQuickBtn")) $("scLogSentQuickBtn").disabled = !hasLead;
+    if ($("scGenOptionsBtn")) $("scGenOptionsBtn").disabled = !hasLead;
 
+    if (!lead) {
+      if ($("scRhythmBanner")) $("scRhythmBanner").hidden = true;
+      populateProfileSelects();
+      syncDrawerLayout();
+      if (salesState.termOpen) ensureTerminalWelcome();
+      syncChatLiveView();
+      renderChatList();
+      return;
+    }
+
+    if (lead.profile_id) salesState.stageProfileId = lead.profile_id;
     populateProfileSelects();
+
     $("scName").textContent = lead.name;
     $("scTierTag").textContent = `${lead.intent_tier} 级`;
-    $("scTierTag").setAttribute("style", `margin:0;${TIER_STYLES[lead.intent_tier] || TIER_STYLES.B}`);
+    $("scTierTag").setAttribute("style", `margin:0;font-size:10.5px;${TIER_STYLES[lead.intent_tier] || TIER_STYLES.B}`);
     $("scChannelTag").textContent = CHANNEL_LABELS[lead.channel] || lead.channel;
-    $("scWindowTag").textContent = lead.profile_id
-      ? `${lead.profile_status === "running" ? "● " : ""}#${profileSeq(lead.profile_id)} ${lead.profile_name || lead.profile_id}`
-      : "未绑定窗口";
 
     const banner = $("scRhythmBanner");
     if (lead.needs_reply) {
@@ -606,15 +778,11 @@
       banner.hidden = true;
     }
 
-    // Update all 3 middle-stage views
     if ($("scLiveUrlInput") && !sameLead) {
       $("scLiveUrlInput").value = lead.conversation_url || lead.profile_url || "";
     }
-    renderRecordPanel(lead, { preserveInputs: preserveRecordInputs && sameLead });
-    if (salesState.stageMode === "terminal") ensureTerminalWelcome();
-    if (salesState.stageMode === "live") syncEmbeddedLiveView(lead);
 
-    // Right dossier card
+    // Unified right dossier drawer
     const cCard = $("scConflictCard");
     if (lead.conflicts && lead.conflicts.length) {
       cCard.hidden = false;
@@ -625,8 +793,8 @@
     }
     const sigs = [...(lead.signal_reasons || []), ...(lead.tags || [])].filter((v, i, arr) => v && arr.indexOf(v) === i);
     $("scSignalsBox").innerHTML = sigs.length
-      ? sigs.map((s) => `<span class="tag" style="margin:0;font-size:10.5px">${esc(s)}</span>`).join("")
-      : `<span class="muted" style="font-size:11.5px">暂无标签</span>`;
+      ? sigs.map((s) => `<span class="tag" style="margin:0;font-size:10px">${esc(s)}</span>`).join("")
+      : `<span class="muted" style="font-size:11px">暂无标签</span>`;
     $("scValueLine").textContent = [fmtFollowers(lead.followers_count), lead.estimated_value > 0 ? `预估 ${fmtMoney(lead.estimated_value)}` : ""].filter(Boolean).join(" · ");
     $("scOriginContext").textContent = lead.notes || lead.last_message_snippet || "暂无原帖摘录";
     $("scStageSelect").value = lead.stage || "new";
@@ -639,14 +807,19 @@
       lead.conversation_url || lead.profile_url,
     ].filter(Boolean);
     $("scContactBox").textContent = contacts.join("\n") || "暂无公开联系方式";
+
+    renderRecordPanel(lead, { preserveInputs: preserveRecordInputs && sameLead });
+    syncDrawerLayout();
+    if (salesState.termOpen) ensureTerminalWelcome();
+    syncChatLiveView();
     renderChatList();
   }
 
-  async function selectChatLead(leadId) {
+  async function selectChatLead(leadId, { openDrawer = true } = {}) {
     if (!leadId) return;
     try {
       const lead = await api(`/sales-ops/leads/${leadId}`);
-      renderActiveChat(lead);
+      renderActiveChat(lead, { openDrawer });
     } catch (err) { toast(err.message, true); }
   }
 
@@ -744,9 +917,39 @@
     }).join("");
   }
 
-  /* ==================== TAB 3：AI 半自动破冰队列 ==================== */
+  /* ==================== TAB 3：AI 半自动破冰队列（含右侧内嵌实时窗口） ==================== */
   function getOutreachList() {
     return (salesState.items || []).filter((it) => it.pending_icebreak);
+  }
+
+  function syncOutreachLiveView(cur) {
+    const { overlay, overlayTitle, overlaySub, urlInput } = _slotEls("outreach");
+    if (!cur || salesState.tab !== "outreach" || state.page !== "sales-hub") {
+      if (slLive.slot === "outreach") _slTeardown();
+      return;
+    }
+    const pid = $("oqProfileSelect")?.value || cur.profile_id || "";
+    const prof = findProfile(pid);
+    if (urlInput && document.activeElement !== urlInput) {
+      urlInput.value = cur.conversation_url || cur.profile_url || "";
+    }
+    if (!pid || !prof) {
+      if (slLive.slot === "outreach") _slTeardown();
+      if (overlay) overlay.hidden = false;
+      if (overlayTitle) overlayTitle.textContent = "请先在左侧选择发送破冰的指纹窗口";
+      if (overlaySub) overlaySub.textContent = "选好对应社媒指纹窗口后，点「1. 加载到右侧实时窗」即可直接在这里查看 TA 主页并键入私信。";
+      _slSetStatus("未选窗", false, "outreach");
+      return;
+    }
+    if (prof.status !== "running") {
+      if (slLive.slot === "outreach") _slTeardown();
+      if (overlay) overlay.hidden = false;
+      if (overlayTitle) overlayTitle.textContent = `窗口「#${profileSeq(pid)} ${prof.name}」尚未启动`;
+      if (overlaySub) overlaySub.textContent = `点击下方按钮或「1. 加载到右侧实时窗」，将启动该窗口并直达 ${cur.name} 的主页/私信框。`;
+      _slSetStatus("未启动", false, "outreach");
+      return;
+    }
+    _slConnect(pid, "outreach");
   }
 
   function renderOutreachQueue() {
@@ -754,7 +957,10 @@
     const queue = getOutreachList();
     if ($("outreachEmpty")) $("outreachEmpty").hidden = queue.length > 0;
     if ($("outreachActive")) $("outreachActive").hidden = queue.length === 0;
-    if (!queue.length) return;
+    if (!queue.length) {
+      if (slLive.slot === "outreach") _slTeardown();
+      return;
+    }
     if (salesState.outreachIndex >= queue.length) salesState.outreachIndex = 0;
     if (salesState.outreachIndex < 0) salesState.outreachIndex = queue.length - 1;
     const cur = queue[salesState.outreachIndex];
@@ -775,10 +981,10 @@
     }
     const sigs = [...(cur.signal_reasons || []), ...(cur.tags || [])].filter((v, i, arr) => v && arr.indexOf(v) === i);
     $("oqSignals").innerHTML = sigs.length
-      ? sigs.map((s) => `<span class="tag" style="margin:0;font-size:11px">${esc(s)}</span>`).join("")
-      : `<span class="muted" style="font-size:11.5px">高意向线索</span>`;
+      ? sigs.map((s) => `<span class="tag" style="margin:0;font-size:10.5px">${esc(s)}</span>`).join("")
+      : `<span class="muted" style="font-size:11px">高意向线索</span>`;
     $("oqContext").textContent = cur.notes || cur.last_message_snippet || "暂无原帖背景";
-    $("oqProfileSelect").value = cur.profile_id || "";
+    $("oqProfileSelect").value = cur.profile_id || activeStageProfileId() || "";
 
     if ($("oqMessageBox").dataset.leadId !== cur.id) {
       $("oqMessageBox").dataset.leadId = cur.id;
@@ -789,9 +995,10 @@
         requestAiThreeOptions(cur.id, "icebreaker", $("oqLangSelect")?.value || "en", "oqOptionChips", "oqMessageBox", "");
       }
     }
+    syncOutreachLiveView(cur);
   }
 
-  /* ==================== 核心加载 ==================== */
+  /* ==================== 核心数据加载 ==================== */
   async function loadSalesHub() {
     populateProfileSelects();
     const qs = new URLSearchParams();
@@ -816,10 +1023,13 @@
       if (salesState.activeLeadId && salesState.items.some((x) => x.id === salesState.activeLeadId)) {
         const fresh = await api(`/sales-ops/leads/${salesState.activeLeadId}`);
         renderActiveChat(fresh, { preserveAiOptions: true, preserveRecordInputs: true });
-      } else if (salesState.items.length) {
-        await selectChatLead(salesState.items[0].id);
-      } else {
+      } else if (!salesState.activeLeadId && salesState.items.length && !salesState.stageProfileId) {
+        await selectChatLead(salesState.items[0].id, { openDrawer: true });
+      } else if (salesState.activeLeadId && !salesState.items.some((x) => x.id === salesState.activeLeadId)) {
         renderActiveChat(null);
+      } else {
+        syncDrawerLayout();
+        if (salesState.tab === "chat") syncChatLiveView();
       }
     } catch (err) { toast(err.message, true); }
   }
@@ -828,15 +1038,14 @@
     if (location.hash !== "#/sales-hub") _slTeardown();
   });
 
-  /* ==================== 事件绑定：内嵌实时窗口交互 ==================== */
-  const slCanvas = $("scLiveCanvas");
-  const slIme = $("scLiveIme");
-  if (slCanvas) {
-    slCanvas.addEventListener("contextmenu", (e) => e.preventDefault());
-    slCanvas.addEventListener("mousedown", (e) => {
+  /* ==================== 事件绑定：双视口 Canvas 实时交互 ==================== */
+  function bindLiveCanvasEvents(canvasEl) {
+    if (!canvasEl) return;
+    canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvasEl.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      slCanvas.focus({ preventScroll: true });
-      const { x, y } = _slCoords(e);
+      canvasEl.focus({ preventScroll: true });
+      const { x, y } = _slCoords(e, canvasEl);
       const btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
       const mods = _slMods(e);
       _slPostInput([
@@ -844,14 +1053,14 @@
         { kind: "mouse", type: "mousePressed", x, y, button: btn, buttons: e.buttons || 1, clickCount: e.detail || 1, modifiers: mods },
       ]);
     });
-    slCanvas.addEventListener("mouseup", (e) => {
-      const { x, y } = _slCoords(e);
+    canvasEl.addEventListener("mouseup", (e) => {
+      const { x, y } = _slCoords(e, canvasEl);
       const btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
       _slPostInput([{ kind: "mouse", type: "mouseReleased", x, y, button: btn, buttons: e.buttons || 0, clickCount: e.detail || 1, modifiers: _slMods(e) }]);
     });
-    slCanvas.addEventListener("mousemove", (e) => {
+    canvasEl.addEventListener("mousemove", (e) => {
       if (!slLive.profileId) return;
-      const { x, y } = _slCoords(e);
+      const { x, y } = _slCoords(e, canvasEl);
       slLive.pendingMove = { kind: "mouse", type: "mouseMoved", x, y, button: e.buttons & 1 ? "left" : "none", buttons: e.buttons || 0, modifiers: _slMods(e) };
       if (!slLive.moveRaf) {
         slLive.moveRaf = requestAnimationFrame(() => {
@@ -862,9 +1071,9 @@
         });
       }
     });
-    slCanvas.addEventListener("wheel", (e) => {
+    canvasEl.addEventListener("wheel", (e) => {
       e.preventDefault();
-      const { x, y } = _slCoords(e);
+      const { x, y } = _slCoords(e, canvasEl);
       if (!slLive.wheelAcc) slLive.wheelAcc = { x, y, deltaX: 0, deltaY: 0, modifiers: _slMods(e) };
       slLive.wheelAcc.x = x;
       slLive.wheelAcc.y = y;
@@ -879,7 +1088,7 @@
         });
       }
     }, { passive: false });
-    slCanvas.addEventListener("keydown", (e) => {
+    canvasEl.addEventListener("keydown", (e) => {
       if (slLive.composing || e.isComposing || e.keyCode === 229) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") {
         navigator.clipboard?.readText?.().then((txt) => {
@@ -900,6 +1109,10 @@
       }
     });
   }
+  bindLiveCanvasEvents($("scLiveCanvas"));
+  bindLiveCanvasEvents($("oqLiveCanvas"));
+
+  const slIme = $("scLiveIme");
   if (slIme) {
     slIme.addEventListener("compositionstart", () => { slLive.composing = true; });
     slIme.addEventListener("compositionend", (e) => {
@@ -910,25 +1123,106 @@
     });
   }
 
-  async function launchAndConnectLiveWindow() {
-    if (!salesState.activeLeadId) return;
+  /* ---------------- 窗口先行启动 / 私信箱直达 / 一键抓页建档 ---------------- */
+  async function launchAndConnectStageWindow({ goInbox = false, overridePid = "" } = {}) {
+    const pid = overridePid || activeStageProfileId();
+    if (!pid) return toast("请先创建并选择一个社媒指纹窗口", true);
+    salesState.stageProfileId = pid;
     const btn = $("scLiveLaunchBtn");
     if (btn) btn.disabled = true;
     try {
-      const res = await api(`/sales-ops/leads/${salesState.activeLeadId}/open-chat`, { method: "POST", body: JSON.stringify({}) });
-      toast(`已启动并连接指纹窗口「${res.profile_name}」`);
+      if (goInbox) {
+        const res = await api("/sales-ops/terminal/exec", {
+          method: "POST",
+          body: JSON.stringify({ command: "inbox", profile_id: pid, lead_id: salesState.activeLeadId || "" }),
+        });
+        toast(res.output || "已打开私信箱");
+      } else if (salesState.activeLeadId && salesState.activeLead?.profile_id === pid) {
+        const res = await api(`/sales-ops/leads/${salesState.activeLeadId}/open-chat`, { method: "POST", body: JSON.stringify({ profile_id: pid }) });
+        toast(`已连接指纹窗口「${res.profile_name}」`);
+      } else {
+        const prof = findProfile(pid);
+        if (!prof || prof.status !== "running") {
+          await api(`/profiles/${encodeURIComponent(pid)}/launch`, { method: "POST", body: JSON.stringify({ background: true }) });
+        }
+        toast(`指纹窗口「${prof?.name || pid}」已就绪`);
+      }
       if (typeof refresh === "function") await refresh({ silent: true });
-      const fresh = await api(`/sales-ops/leads/${salesState.activeLeadId}`);
-      renderActiveChat(fresh, { preserveAiOptions: true, preserveRecordInputs: true });
-      await _slConnect(res.profile_id);
+      populateProfileSelects();
+      renderChatList();
+      if (salesState.termOpen) ensureTerminalWelcome();
+      await _slConnect(pid, "chat");
     } catch (err) { toast(err.message, true); }
     finally { if (btn) btn.disabled = false; }
   }
 
-  $("scLiveLaunchBtn")?.addEventListener("click", launchAndConnectLiveWindow);
-  $("scLiveOverlayStartBtn")?.addEventListener("click", launchAndConnectLiveWindow);
-  $("scLiveGoTermBtn")?.addEventListener("click", () => switchStageMode("terminal"));
-  $("scLiveGoRecBtn")?.addEventListener("click", () => switchStageMode("record"));
+  async function captureCurrentPageToLead() {
+    const pid = activeStageProfileId();
+    if (!pid) return toast("请先选择并启动一个社媒指纹窗口", true);
+    const btn = $("scCapturePageBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api("/sales-ops/scan-window", {
+        method: "POST",
+        body: JSON.stringify({ profile_id: pid, auto_save: true }),
+      });
+      const lead = res.lead;
+      if (res.duplicate && lead) {
+        toast(`客户「${lead.name}」已在档案中，已为你定位并展开档案`);
+      } else if (lead) {
+        toast(`已从当前页建档「${lead.name}」（${lead.intent_tier} 级）并绑定本窗口`);
+      }
+      await loadSalesHub();
+      if (lead?.id) await selectChatLead(lead.id, { openDrawer: true });
+    } catch (err) { toast(err.message, true); }
+    finally { if (btn) btn.disabled = false; }
+  }
+
+  $("scStageProfileSelect")?.addEventListener("change", (e) => {
+    salesState.stageProfileId = e.target.value || "";
+    if (salesState.termOpen) ensureTerminalWelcome();
+    renderChatList();
+    syncChatLiveView();
+  });
+  $("scClearLeadBtn")?.addEventListener("click", () => renderActiveChat(null, { openDrawer: false }));
+  $("scCapturePageBtn")?.addEventListener("click", captureCurrentPageToLead);
+  $("scLiveLaunchBtn")?.addEventListener("click", () => launchAndConnectStageWindow({ goInbox: false }));
+  $("scLiveOverlayStartBtn")?.addEventListener("click", () => launchAndConnectStageWindow({ goInbox: false }));
+  $("scLiveInboxBtn")?.addEventListener("click", () => launchAndConnectStageWindow({ goInbox: true }));
+  $("scLiveOverlayInboxBtn")?.addEventListener("click", () => launchAndConnectStageWindow({ goInbox: true }));
+  $("scLiveGoTermBtn")?.addEventListener("click", () => {
+    salesState.termOpen = true;
+    salesState.termExpanded = false;
+    syncTerminalLayout();
+  });
+  $("scToggleTermBtn")?.addEventListener("click", () => {
+    salesState.termOpen = !salesState.termOpen;
+    if (!salesState.termOpen) salesState.termExpanded = false;
+    syncTerminalLayout();
+  });
+  $("scTermExpandBtn")?.addEventListener("click", () => {
+    salesState.termExpanded = !salesState.termExpanded;
+    syncTerminalLayout();
+  });
+  $("scTermCloseBtn")?.addEventListener("click", () => {
+    salesState.termOpen = false;
+    salesState.termExpanded = false;
+    syncTerminalLayout();
+  });
+  $("scToggleDrawerBtn")?.addEventListener("click", () => {
+    if (!salesState.activeLead) return;
+    salesState.drawerOpen = !salesState.drawerOpen;
+    syncDrawerLayout();
+  });
+  $("scCloseDrawerBtn")?.addEventListener("click", () => {
+    salesState.drawerOpen = false;
+    syncDrawerLayout();
+  });
+  $("scDrawerTabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-drawer-tab]");
+    if (btn) switchDrawerTab(btn.dataset.drawerTab);
+  });
+
   $("scLiveBackBtn")?.addEventListener("click", () => _slControl("back"));
   $("scLiveFwdBtn")?.addEventListener("click", () => _slControl("forward"));
   $("scLiveReloadBtn")?.addEventListener("click", () => _slControl("reload"));
@@ -944,19 +1238,32 @@
     if (tabBtn) { _slControl("switch_tab", { target_id: tabBtn.dataset.slTab }); return; }
     if (e.target.closest("[data-sl-newtab]")) _slControl("new_tab", { url: "https://www.google.com" });
   });
+  $("scOpenWindowBtn")?.addEventListener("click", async () => {
+    const pid = activeStageProfileId();
+    if (!pid) return toast("请先选择一个指纹窗口", true);
+    try {
+      const res = await api("/sales-ops/terminal/exec", {
+        method: "POST",
+        body: JSON.stringify({ command: "focus", profile_id: pid }),
+      });
+      toast(res.output || "已置顶外部指纹窗口");
+    } catch (err) { toast(err.message, true); }
+  });
 
-  /* ==================== 事件绑定：工作台与终端、档案、雷达、破冰 ==================== */
+  /* ==================== 主导航、筛选、AI 话术与档案保存 ==================== */
   $("salesMainTabs")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-sales-tab]");
     if (btn) switchMainTab(btn.dataset.salesTab);
   });
-  $("scStageModeTabs")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-stage-mode]");
-    if (btn) switchStageMode(btn.dataset.stageMode);
-  });
-  $("salesEmptyGoRadarBtn")?.addEventListener("click", () => switchMainTab("radar"));
   $("outreachGoRadarBtn")?.addEventListener("click", () => switchMainTab("radar"));
+  $("outreachGoStageBtn")?.addEventListener("click", () => switchMainTab("chat"));
   $("salesRefreshBtn")?.addEventListener("click", loadSalesHub);
+
+  // Close <details id="salesIoMenu"> cleanly when clicking outside
+  document.addEventListener("click", (e) => {
+    const menu = $("salesIoMenu");
+    if (menu && menu.open && !menu.contains(e.target)) menu.open = false;
+  });
 
   $("salesRhythmPills")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-rhythm]");
@@ -972,29 +1279,21 @@
   $("salesChannelFilter")?.addEventListener("change", loadSalesHub);
   $("salesProfileFilter")?.addEventListener("change", loadSalesHub);
   $("salesChatList")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chat-select]");
-    if (btn) selectChatLead(btn.dataset.chatSelect);
-  });
-
-  $("scOpenWindowBtn")?.addEventListener("click", async () => {
-    if (!salesState.activeLeadId) return;
-    try {
-      const res = await api(`/sales-ops/leads/${salesState.activeLeadId}/open-chat`, { method: "POST", body: JSON.stringify({}) });
-      toast(`已将外部桌面指纹窗口「${res.profile_name}」置顶到前台`);
-      if (typeof refresh === "function") await refresh({ silent: true });
-      loadSalesHub();
-    } catch (err) { toast(err.message, true); }
+    const leadBtn = e.target.closest("[data-chat-select]");
+    if (leadBtn) { selectChatLead(leadBtn.dataset.chatSelect, { openDrawer: true }); return; }
+    const winBtn = e.target.closest("[data-quick-win]");
+    if (winBtn) { launchAndConnectStageWindow({ overridePid: winBtn.dataset.quickWin, goInbox: false }); return; }
+    if (e.target.closest("[data-empty-go-radar]")) switchMainTab("radar");
   });
 
   $("scBannerActionBtn")?.addEventListener("click", () => {
     if (!salesState.activeLeadId) return;
     const sc = $("scBannerActionBtn").dataset.bannerScenario || "followup_warmup";
     $("scAiScenario").value = sc;
-    switchStageMode("live");
     requestAiThreeOptions(salesState.activeLeadId, sc, $("scAiLang").value, "scAiOptionsBox", "scComposer", "scAiProviderHint");
   });
   $("scGenOptionsBtn")?.addEventListener("click", () => {
-    if (!salesState.activeLeadId) return;
+    if (!salesState.activeLeadId) return toast("请先选中一位客户或点右上角「抓取当前页建档」", true);
     requestAiThreeOptions(salesState.activeLeadId, $("scAiScenario").value, $("scAiLang").value, "scAiOptionsBox", "scComposer", "scAiProviderHint");
   });
   $("scTranslateBtn")?.addEventListener("click", async () => {
@@ -1010,17 +1309,16 @@
       if (!res.used_llm) toast(res.provider, true);
     } catch (err) { toast(err.message, true); }
   });
-
   $("scInsertLiveBtn")?.addEventListener("click", async () => {
     const txt = ($("scComposer")?.value || "").trim();
     if (!txt) return toast("请先起草或点选一条 AI 话术", true);
-    if (slLive.ws && slLive.ws.readyState === WebSocket.OPEN) {
+    if (slLive.slot === "chat" && slLive.ws && slLive.ws.readyState === WebSocket.OPEN) {
       _slPostInput([{ kind: "insertText", text: txt }]);
-      slCanvas?.focus({ preventScroll: true });
+      $("scLiveCanvas")?.focus({ preventScroll: true });
       toast("已直接键入到上方实时窗口当前焦点（请核对后按回车发送）");
       return;
     }
-    if (!salesState.activeLeadId) return;
+    if (!salesState.activeLeadId) return toast("请先启动上方实时窗口并点选聊天输入框", true);
     try {
       const res = await api(`/sales-ops/leads/${salesState.activeLeadId}/fill-reply`, {
         method: "POST",
@@ -1029,15 +1327,13 @@
       toast(res.hint || "已填入绑定窗口聊天框（未自动发送）");
     } catch (err) { toast(err.message, true); }
   });
-
   $("scCopyBtn")?.addEventListener("click", async () => {
     const txt = ($("scComposer")?.value || "").trim();
     if (!txt) return toast("输入框为空", true);
     try { await navigator.clipboard.writeText(txt); toast("已复制"); } catch (_) { toast("复制失败", true); }
   });
-
   $("scLogSentQuickBtn")?.addEventListener("click", async () => {
-    if (!salesState.activeLeadId) return;
+    if (!salesState.activeLeadId) return toast("请先选中或建档一位客户", true);
     const txt = ($("scComposer")?.value || "").trim();
     if (!txt) return toast("请先输入要记入档案的话术", true);
     try {
@@ -1052,7 +1348,7 @@
     } catch (err) { toast(err.message, true); }
   });
 
-  // 终端输入与快捷命令
+  // 终端输入
   $("scTermRunBtn")?.addEventListener("click", () => {
     const inp = $("scTermInput");
     const cmd = (inp?.value || "").trim();
@@ -1088,7 +1384,28 @@
     if ($("scTermLog")) $("scTermLog").replaceChildren();
   });
 
-  // 客户信息记录页保存与日志
+  // 抽屉内状态/评级/绑窗变更即时自动保存（不再需要点两个不同的保存按钮）
+  async function autoSaveDrawerMeta() {
+    if (!salesState.activeLeadId) return;
+    try {
+      const updated = await api(`/sales-ops/leads/${salesState.activeLeadId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          stage: $("scStageSelect").value,
+          profile_id: $("scBindProfileSelect").value,
+          intent_tier: $("scTierSelect").value,
+        }),
+      });
+      renderActiveChat(updated, { preserveAiOptions: true, preserveRecordInputs: true });
+      toast("客户状态已同步保存");
+      loadSalesHub();
+    } catch (err) { toast(err.message, true); }
+  }
+  $("scStageSelect")?.addEventListener("change", autoSaveDrawerMeta);
+  $("scTierSelect")?.addEventListener("change", autoSaveDrawerMeta);
+  $("scBindProfileSelect")?.addEventListener("change", autoSaveDrawerMeta);
+
+  // 编辑资料统一保存
   $("scRecSaveProfileBtn")?.addEventListener("click", async () => {
     if (!salesState.activeLeadId) return;
     try {
@@ -1120,11 +1437,7 @@
     try {
       const updated = await api(`/sales-ops/leads/${salesState.activeLeadId}/activities`, {
         method: "POST",
-        body: JSON.stringify({
-          kind: $("recLogKind").value,
-          direction: $("recLogDir").value,
-          content,
-        }),
+        body: JSON.stringify({ kind: $("recLogKind").value, direction: $("recLogDir").value, content }),
       });
       $("recLogInput").value = "";
       renderActiveChat(updated, { preserveAiOptions: true, preserveRecordInputs: true });
@@ -1139,7 +1452,6 @@
       submitRecordLog();
     }
   });
-
   $("scSyncWindowBtn")?.addEventListener("click", async () => {
     if (!salesState.activeLeadId) return;
     const btn = $("scSyncWindowBtn");
@@ -1152,24 +1464,6 @@
     } catch (err) { toast(err.message, true); }
     finally { btn.disabled = false; }
   });
-
-  $("scSaveRightBtn")?.addEventListener("click", async () => {
-    if (!salesState.activeLeadId) return;
-    try {
-      const updated = await api(`/sales-ops/leads/${salesState.activeLeadId}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          stage: $("scStageSelect").value,
-          profile_id: $("scBindProfileSelect").value,
-          intent_tier: $("scTierSelect").value,
-        }),
-      });
-      renderActiveChat(updated, { preserveAiOptions: true });
-      toast("客户状态与窗口绑定已更新");
-      loadSalesHub();
-    } catch (err) { toast(err.message, true); }
-  });
-
   $("scDeleteLeadBtn")?.addEventListener("click", async () => {
     if (!salesState.activeLeadId) return;
     const ok = await askConfirm({
@@ -1182,19 +1476,17 @@
     try {
       await api(`/sales-ops/leads/${salesState.activeLeadId}`, { method: "DELETE" });
       salesState.activeLeadId = "";
-      _slTeardown();
+      salesState.drawerOpen = false;
       toast("已删除");
       loadSalesHub();
     } catch (err) { toast(err.message, true); }
   });
 
-  // 委托点击（AI 选项 / 快捷终端命令 / 找客雷达预设与操作）
+  // 委托点击（终端快捷命令 / AI 3 版选项 / 找客雷达预设与操作）
   $("page-sales-hub")?.addEventListener("click", (e) => {
     const termBtn = e.target.closest("[data-term-cmd]");
-    if (termBtn) {
-      runTerminalCommand(termBtn.dataset.termCmd);
-      return;
-    }
+    if (termBtn) { runTerminalCommand(termBtn.dataset.termCmd); return; }
+
     const optBtn = e.target.closest("[data-pick-opt-box]");
     if (optBtn) {
       const boxId = optBtn.dataset.pickOptBox;
@@ -1207,6 +1499,7 @@
       }
       return;
     }
+
     const presetBtn = e.target.closest("[data-radar-preset]");
     if (presetBtn) {
       const p = salesState.radarPresets.find((x) => x.id === presetBtn.dataset.radarPreset);
@@ -1222,6 +1515,7 @@
       }
       return;
     }
+
     const accBtn = e.target.closest("[data-radar-accept]");
     if (accBtn) {
       const cid = accBtn.dataset.radarAccept;
@@ -1231,11 +1525,11 @@
         method: "POST",
         body: JSON.stringify({ profile_id: $("radarProfileSelect")?.value || "", stage: "to_contact" }),
       }).then((lead) => {
-        toast(`已将「${lead.name}」加入${goMode === "chat" ? "客户工作台" : "AI 破冰队列"}`);
+        toast(`已将「${lead.name}」加入${goMode === "chat" ? "实战工作台" : "AI 破冰队列"}`);
         loadSalesHub().then(() => {
           if (goMode === "chat") {
             switchMainTab("chat");
-            selectChatLead(lead.id);
+            selectChatLead(lead.id, { openDrawer: true });
           } else {
             switchMainTab("outreach");
           }
@@ -1243,6 +1537,7 @@
       }).catch((err) => { accBtn.disabled = false; toast(err.message, true); });
       return;
     }
+
     const skipBtn = e.target.closest("[data-radar-skip]");
     if (skipBtn) {
       const cid = skipBtn.dataset.radarSkip;
@@ -1256,7 +1551,7 @@
     }
   });
 
-  // Tab 2 Radar actions
+  // Tab 2 雷达操作
   $("radarChannel")?.addEventListener("change", (e) => autoSelectRadarProfileForChannel(e.target.value));
   $("radarModeSeg")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-radar-mode]");
@@ -1302,22 +1597,55 @@
     } catch (err) { toast(err.message, true); }
   });
 
-  // Tab 3 Outreach Queue actions
+  // Tab 3 破冰队列 + 内嵌实时窗口控制
+  async function loadOutreachLeadIntoLiveWindow() {
+    const cur = getOutreachList()[salesState.outreachIndex];
+    if (!cur) return;
+    const pid = $("oqProfileSelect")?.value || cur.profile_id || "";
+    if (!pid) return toast("请先在左侧选择发送破冰的指纹窗口", true);
+    const btn = $("oqStep1OpenBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api(`/sales-ops/leads/${cur.id}/open-chat`, {
+        method: "POST",
+        body: JSON.stringify({ profile_id: pid }),
+      });
+      toast(`已加载到右侧实时窗口「${res.profile_name}」`);
+      if (typeof refresh === "function") await refresh({ silent: true });
+      await _slConnect(res.profile_id || pid, "outreach");
+    } catch (err) { toast(err.message, true); }
+    finally { if (btn) btn.disabled = false; }
+  }
+
   $("oqPrevBtn")?.addEventListener("click", () => { salesState.outreachIndex -= 1; renderOutreachQueue(); });
   $("oqNextBtn")?.addEventListener("click", () => { salesState.outreachIndex += 1; renderOutreachQueue(); });
+  $("oqProfileSelect")?.addEventListener("change", () => {
+    const cur = getOutreachList()[salesState.outreachIndex];
+    if (cur) syncOutreachLiveView(cur);
+  });
   $("oqRegenBtn")?.addEventListener("click", () => {
     const cur = getOutreachList()[salesState.outreachIndex];
     if (!cur) return;
     $("oqMessageBox").value = "";
     requestAiThreeOptions(cur.id, "icebreaker", $("oqLangSelect").value, "oqOptionChips", "oqMessageBox", "");
   });
-  $("oqStep1OpenBtn")?.addEventListener("click", async () => {
+  $("oqStep1OpenBtn")?.addEventListener("click", loadOutreachLeadIntoLiveWindow);
+  $("oqOverlayStartBtn")?.addEventListener("click", loadOutreachLeadIntoLiveWindow);
+  $("oqLiveReloadBtn")?.addEventListener("click", () => _slControl("reload"));
+  $("oqLiveUrlInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      const u = ($("oqLiveUrlInput").value || "").trim();
+      if (u) _slControl("navigate", { url: u });
+    }
+  });
+  $("oqOpenExternalBtn")?.addEventListener("click", async () => {
     const cur = getOutreachList()[salesState.outreachIndex];
-    if (!cur) return;
-    const pid = $("oqProfileSelect").value || cur.profile_id;
+    const pid = $("oqProfileSelect")?.value || cur?.profile_id || "";
+    if (!pid) return toast("请先选择指纹窗口", true);
     try {
-      const res = await api(`/sales-ops/leads/${cur.id}/open-chat`, { method: "POST", body: JSON.stringify({ profile_id: pid }) });
-      toast(`已在指纹窗口「${res.profile_name}」打开 TA 的主页/会话`);
+      const res = await api("/sales-ops/terminal/exec", { method: "POST", body: JSON.stringify({ command: "focus", profile_id: pid }) });
+      toast(res.output || "已置顶外部指纹窗口");
     } catch (err) { toast(err.message, true); }
   });
   $("oqStep2FillBtn")?.addEventListener("click", async () => {
@@ -1325,6 +1653,12 @@
     if (!cur) return;
     const msg = ($("oqMessageBox")?.value || "").trim();
     if (!msg) return toast("请先生成或填写破冰私信", true);
+    if (slLive.slot === "outreach" && slLive.ws && slLive.ws.readyState === WebSocket.OPEN) {
+      _slPostInput([{ kind: "insertText", text: msg }]);
+      $("oqLiveCanvas")?.focus({ preventScroll: true });
+      toast("已键入右侧实时窗口当前焦点（核对后在右侧按回车发出）");
+      return;
+    }
     try {
       const res = await api(`/sales-ops/leads/${cur.id}/fill-reply`, {
         method: "POST",
@@ -1351,15 +1685,18 @@
     } catch (err) { toast(err.message, true); }
   });
 
-  // Secondary modals (Quick Paste / Scraper Import / CSV)
+  // 弹窗与导入导出（点击菜单项自动收起下拉）
+  function closeIoMenu() {
+    if ($("salesIoMenu")) $("salesIoMenu").open = false;
+  }
   function openCreateModal() {
     populateProfileSelects();
     $("salesCreateForm")?.reset();
+    if ($("slProfileBind") && salesState.stageProfileId) $("slProfileBind").value = salesState.stageProfileId;
     if ($("salesSmartConflictWarn")) { $("salesSmartConflictWarn").hidden = true; $("salesSmartConflictWarn").textContent = ""; }
     openModal("salesCreateMask", $("salesSmartText"));
   }
   $("salesNewLeadBtn")?.addEventListener("click", openCreateModal);
-  $("salesEmptyNewBtn")?.addEventListener("click", openCreateModal);
   $("salesSmartParseBtn")?.addEventListener("click", async () => {
     const text = ($("salesSmartText")?.value || "").trim();
     if (!text) return toast("请先粘贴客户主页简介或询盘内容", true);
@@ -1405,9 +1742,11 @@
       closeModal("salesCreateMask");
       toast(`已将「${lead.name}」加入破冰队列`);
       await loadSalesHub();
+      await selectChatLead(lead.id, { openDrawer: true });
     } catch (err) { toast(err.message, true); }
   });
   $("salesImportScraperBtn")?.addEventListener("click", () => {
+    closeIoMenu();
     populateProfileSelects();
     const sel = $("salesScraperJobSelect");
     if (sel) {
@@ -1438,6 +1777,7 @@
     } catch (err) { toast(err.message, true); }
   });
   $("salesExportCsvBtn")?.addEventListener("click", async () => {
+    closeIoMenu();
     try {
       const res = await fetch("/api/v1/sales-ops/export-csv", { headers: { Authorization: "Bearer " + TOKEN } });
       if (!res.ok) throw new Error(`导出失败 (${res.status})`);
@@ -1454,6 +1794,7 @@
     } catch (err) { toast(err.message, true); }
   });
   $("salesImportCsvBtn")?.addEventListener("click", () => {
+    closeIoMenu();
     const inp = $("salesCsvFileInput");
     if (inp) { inp.value = ""; inp.click(); }
   });

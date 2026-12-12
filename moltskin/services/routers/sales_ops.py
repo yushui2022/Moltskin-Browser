@@ -240,6 +240,47 @@ def scan_sales_window(request: Request, payload: dict[str, Any]):
         raise HTTPException(422, detail={"code": "SCAN_ERROR", "message": str(exc)}) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, detail={"code": "SCAN_FAILED", "message": str(exc)}) from exc
+
+    if payload.get("auto_save"):
+        cands = res.get("candidates") or []
+        if not cands:
+            raise HTTPException(422, detail={"code": "NO_PROSPECT_FOUND", "message": "当前页面未识别出客户资料，请先打开客户主页或私信对话页"})
+        top = cands[0]
+        conflicts = top.get("conflicts") or []
+        if conflicts:
+            existing = sales_ops.get_lead(str(conflicts[0]["lead_id"]))
+            res["created"] = False
+            res["duplicate"] = True
+            res["lead"] = existing
+        else:
+            conv_url = str(top.get("conversation_url") or res.get("page_url") or "")
+            is_dm = any(tok in conv_url.lower() for tok in ("/messag", "/direct/", "whatsapp", "mail.google"))
+            created = sales_ops.create_lead(
+                {
+                    "name": top.get("name") or res.get("page_title") or "新社媒客户",
+                    "company": top.get("company") or "",
+                    "role_title": top.get("role_title") or "",
+                    "channel": top.get("channel") or "other",
+                    "social_handle": top.get("social_handle") or "",
+                    "email": top.get("email") or "",
+                    "whatsapp": top.get("whatsapp") or "",
+                    "phone": top.get("phone") or "",
+                    "profile_id": pid,
+                    "intent_tier": top.get("intent_tier") or "A",
+                    "stage": "chatting" if is_dm else "to_contact",
+                    "estimated_value": float(top.get("estimated_value") or 0),
+                    "followers_count": int(top.get("followers_count") or 0),
+                    "profile_url": top.get("profile_url") or res.get("page_url") or "",
+                    "conversation_url": conv_url,
+                    "last_message_snippet": top.get("last_message_snippet") or "",
+                    "notes": top.get("notes") or top.get("last_message_snippet") or "",
+                    "tags": top.get("tags") or [],
+                    "source_type": "window_capture",
+                }
+            )
+            res["created"] = True
+            res["duplicate"] = False
+            res["lead"] = created
     return {"data": res}
 
 
