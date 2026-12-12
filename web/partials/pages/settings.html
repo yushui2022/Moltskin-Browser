@@ -163,6 +163,19 @@
                     </div>
                   </div>
                 </div>
+
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">关闭环境窗口自动退出进程</div>
+                    <div class="pref-desc" id="quitOnCloseDesc">开启时（推荐），在 macOS 点击环境浏览器红叉关闭最后一个窗口后自动退出对应进程、释放内存并更新状态为已关闭；关闭则保留 macOS 原生驻留 Dock 行为</div>
+                  </div>
+                  <div class="pref-ctrl">
+                    <div class="pref-seg" id="sQuitOnCloseSeg" role="radiogroup" aria-label="关闭环境窗口自动退出进程">
+                      <button type="button" class="active" data-quit-on-close="true" role="radio" aria-checked="true">自动退出（推荐）</button>
+                      <button type="button" data-quit-on-close="false" role="radio" aria-checked="false">保留后台（macOS 原生）</button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

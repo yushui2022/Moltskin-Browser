@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import sys
 from threading import Event, Thread
 
 from fastapi import FastAPI, HTTPException, Request
@@ -112,6 +113,17 @@ def reap_loop(stop_event: Event) -> None:
             pass
 
 
+def macos_window_close_loop(stop_event: Event) -> None:
+    """Auto-quit macOS profile Chromium processes once their last window is closed."""
+    if sys.platform != "darwin":
+        return
+    while not stop_event.wait(1.2):
+        try:
+            launcher.check_closed_macos_windows()
+        except Exception:  # noqa: BLE001 - 后台巡检不能影响服务
+            pass
+
+
 def proxy_health_loop(stop_event: Event) -> None:
     """Periodically re-check proxies that have gone stale."""
     while not stop_event.wait(30):
@@ -146,6 +158,8 @@ async def lifespan(app: FastAPI):
     health_thread = Thread(target=proxy_health_loop, args=(stop_event,), daemon=True)
     health_thread.start()
     Thread(target=reap_loop, args=(stop_event,), daemon=True).start()
+    if sys.platform == "darwin" and not os.environ.get("PYTEST_CURRENT_TEST"):
+        Thread(target=macos_window_close_loop, args=(stop_event,), daemon=True).start()
     scheduler.start(stop_event)
     memory_governor.start()
     if not os.environ.get("PYTEST_CURRENT_TEST"):

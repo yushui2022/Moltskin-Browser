@@ -205,6 +205,31 @@ $("sBgResidentSeg")?.addEventListener("click", async (e) => {
   }
 });
 
+function syncQuitOnCloseUi(enabled) {
+  const on = enabled !== false;
+  document.querySelectorAll("#sQuitOnCloseSeg [data-quit-on-close]").forEach((btn) => {
+    const active = (btn.dataset.quitOnClose === "true") === on;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+
+$("sQuitOnCloseSeg")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-quit-on-close]");
+  if (!btn) return;
+  const enabled = btn.dataset.quitOnClose === "true";
+  syncQuitOnCloseUi(enabled);
+  try {
+    await api("/settings", { method: "PUT", body: JSON.stringify({ quit_on_last_window_close: enabled }) });
+    if (settingsCache) settingsCache.quit_on_last_window_close = enabled;
+    toast(enabled
+      ? "已开启关闭最后窗口自动退出环境进程"
+      : "已改为保留后台进程（macOS 原生行为，需 Cmd+Q 或面板停止）");
+  } catch (err) {
+    toast(err.message || "保存失败", true);
+  }
+});
+
 async function loadSettings() {
   try {
     const [s, engine] = await Promise.all([api("/settings"), api("/engine")]);
@@ -214,6 +239,7 @@ async function loadSettings() {
     $("sHeadless").value = String(s.headless);
     $("sManager").value = String(s.open_manager_on_launch);
     syncBgResidentUi(s.background_resident !== false);
+    syncQuitOnCloseUi(s.quit_on_last_window_close !== false);
     $("sProfileLimit").value = s.profile_limit ?? 200;
     $("sDailyLimit").value = s.daily_open_limit ?? 20000;
     $("sProxyUrl").value = s.proxy_check_url;

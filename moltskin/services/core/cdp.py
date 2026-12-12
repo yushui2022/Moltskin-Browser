@@ -863,6 +863,29 @@ def capture_network_json(
         )
 
 
+def count_open_pages(profile_dir: str | Path, timeout: float = 1.2) -> int | None:
+    """Count open top-level page targets without enabling Runtime or attaching to pages.
+
+    Returns ``None`` if the browser DevTools endpoint is not yet ready or temporarily
+    unreachable so callers never mistake startup/transient errors for a closed window.
+    """
+    try:
+        read_devtools_endpoint(profile_dir, timeout=min(0.15, timeout))
+        with CDPBrowserSession(profile_dir, timeout=timeout) as session:
+            infos = session.call("Target.getTargets").get("targetInfos") or []
+    except (CDPError, OSError):
+        return None
+    count = 0
+    for info in infos:
+        if info.get("type") != "page":
+            continue
+        url = str(info.get("url") or "")
+        if url.startswith("chrome://") and ".top-chrome" in url:
+            continue
+        count += 1
+    return count
+
+
 def close_browser(profile_dir: str | Path, timeout: float = 5.0) -> bool:
     """Ask the browser to exit through CDP.
 

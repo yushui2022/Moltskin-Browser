@@ -515,6 +515,7 @@ def get_settings():
         if row["key"] != side_agent.SETTING_API_KEY and not row["key"].startswith("agent_")
     }
     data.setdefault("background_resident", True)
+    data.setdefault("quit_on_last_window_close", True)
     data.setdefault("social_notify_desktop", True)
     data.setdefault("social_notify_on_success", False)
     data.setdefault("social_notify_webhook_url", "")
@@ -544,6 +545,8 @@ def put_settings(payload: dict[str, Any]):
                     raise HTTPException(
                         422, detail={"code": "INVALID_PROFILE_DEFAULTS", "message": str(exc)}
                     ) from exc
+            if key == "quit_on_last_window_close":
+                value = bool(value)
             db.set_setting(key, value)
             if key == "background_resident":
                 _sync_background_resident_flag(bool(value))

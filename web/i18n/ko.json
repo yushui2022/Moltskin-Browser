@@ -4761,7 +4761,13 @@
     "默认浏览器语言（固定模式生效）": "Default Browser Language (Fixed mode)",
     "默认窗口静音": "Mute audio by default",
     "默认系统平台标识": "Default OS Platform Identity",
-    "默认自定义浏览器标识 User-Agent（留空自动生成）": "Default Custom User-Agent (blank = auto-generated)"
+    "默认自定义浏览器标识 User-Agent（留空自动生成）": "Default Custom User-Agent (blank = auto-generated)",
+    "关闭环境窗口自动退出进程": "마지막 창 닫을 때 프로필 프로세스 자동 종료",
+    "开启时（推荐），在 macOS 点击环境浏览器红叉关闭最后一个窗口后自动退出对应进程、释放内存并更新状态为已关闭；关闭则保留 macOS 原生驻留 Dock 行为": "켜면(권장) macOS에서 빨간 X 버튼으로 마지막 브라우저 창을 닫을 때 프로세스를 자동 종료하고 메모리를 회수해 중지 상태로 전환합니다. 끄면 macOS 기본 Dock 상주 동작을 유지합니다.",
+    "自动退出（推荐）": "자동 종료(권장)",
+    "保留后台（macOS 原生）": "백그라운드 유지(macOS 기본)",
+    "已开启关闭最后窗口自动退出环境进程": "마지막 창 닫기 시 프로세스 자동 종료를 켰습니다",
+    "已改为保留后台进程（macOS 原生行为，需 Cmd+Q 或面板停止）": "백그라운드 유지 모드로 변경했습니다(macOS 기본, Cmd+Q 또는 패널에서 중지)"
   },
   "tpl": [
     [

@@ -4760,7 +4760,13 @@
     "默认浏览器语言（固定模式生效）": "Default Browser Language (Fixed mode)",
     "默认窗口静音": "Mute audio by default",
     "默认系统平台标识": "Default OS Platform Identity",
-    "默认自定义浏览器标识 User-Agent（留空自动生成）": "Default Custom User-Agent (blank = auto-generated)"
+    "默认自定义浏览器标识 User-Agent（留空自动生成）": "Default Custom User-Agent (blank = auto-generated)",
+    "关闭环境窗口自动退出进程": "Auto-quit profile process on last window close",
+    "开启时（推荐），在 macOS 点击环境浏览器红叉关闭最后一个窗口后自动退出对应进程、释放内存并更新状态为已关闭；关闭则保留 macOS 原生驻留 Dock 行为": "When enabled (recommended), closing the last browser window via the red X on macOS automatically quits that profile process, frees RAM, and marks it stopped. When disabled, Chromium stays resident in the Dock (native macOS behavior).",
+    "自动退出（推荐）": "Auto-quit (Recommended)",
+    "保留后台（macOS 原生）": "Keep running (macOS native)",
+    "已开启关闭最后窗口自动退出环境进程": "Enabled auto-quit when the last profile window closes",
+    "已改为保留后台进程（macOS 原生行为，需 Cmd+Q 或面板停止）": "Switched to keeping the process running in background (macOS native; use Cmd+Q or panel Stop)"
   },
   "tpl": [
     [

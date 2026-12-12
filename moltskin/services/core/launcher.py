@@ -9,8 +9,9 @@ import re
 import signal
 import subprocess
 import sys
-from threading import Thread
+from threading import Lock, Thread
 import time
+from typing import Any
 
 from moltskin._platforms import current as host_platform
 
@@ -21,6 +22,9 @@ from .secret_store import decrypt
 
 ACTIVE_STATES = ("starting", "running", "stopping")
 _active_bridges: dict[str, ProxyBridge] = {}
+_window_watch_lock = Lock()
+_window_watch_state: dict[str, dict[str, Any]] = {}
+_headless_sessions: set[str] = set()
 
 
 def _close_bridge(session_id: str) -> None:
@@ -129,6 +133,9 @@ def _finish_session(
     observed_exit: bool = False,
 ) -> None:
     _close_bridge(session_id)
+    with _window_watch_lock:
+        _window_watch_state.pop(session_id, None)
+        _headless_sessions.discard(session_id)
     with db.session() as conn:
         changed = conn.execute(
             "UPDATE sessions SET state=?, error_code=?, error_message=?, ended_at=COALESCE(ended_at, ?) "
@@ -899,6 +906,9 @@ def _launch_impl(
             )
     memory_governor.touch_activity(profile_id)
 
+    if headless:
+        with _window_watch_lock:
+            _headless_sessions.add(session_id)
     Thread(target=_monitor, args=(session_id, profile_id, proc, None), daemon=True).start()
 
     if not started:
@@ -1134,6 +1144,74 @@ def _reap_missing(code: str, message: str) -> int:
             _recover_exit(row, code, message)
             cleaned += 1
     return cleaned
+
+
+def check_closed_macos_windows(*, force_platform: bool = False) -> list[str]:
+    """Auto-quit macOS windowed Chromium sessions whose last window was closed via red X.
+
+    On macOS, clicking the red close button (or closing the last tab via Cmd+W) destroys
+    every page target while leaving the Chromium process idle in the Dock. We probe
+    ``Target.getTargets`` (zero ``Runtime.enable``, zero page attachment) and require
+    sustained zero-page readings (2 consecutive ticks after seeing a page, or 4 ticks
+    otherwise) before gracefully calling ``stop()`` to flush cookies and release locks.
+    """
+    if not force_platform and sys.platform != "darwin":
+        return []
+    if config.FORCE_HEADLESS or not bool(db.get_setting("quit_on_last_window_close", True)):
+        with _window_watch_lock:
+            _window_watch_state.clear()
+        return []
+
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT s.id, s.profile_id, s.pid, p.engine, p.user_data_dir, p.headless "
+            "FROM sessions s JOIN profiles p ON p.id=s.profile_id "
+            "WHERE s.state='running' AND p.engine='chromium' AND COALESCE(p.headless, 0)=0"
+        ).fetchall()
+
+    active_ids = {row["id"] for row in rows}
+    with _window_watch_lock:
+        for stale_sid in list(_window_watch_state):
+            if stale_sid not in active_ids:
+                _window_watch_state.pop(stale_sid, None)
+        headless_snapshot = set(_headless_sessions)
+
+    if not rows:
+        return []
+
+    to_close: list[str] = []
+    for row in rows:
+        sid = row["id"]
+        if sid in headless_snapshot or bool(row["headless"]):
+            continue
+        try:
+            if not _session_alive(row):
+                continue
+        except LaunchError:
+            continue
+        page_count = cdp.count_open_pages(Path(row["user_data_dir"]), timeout=1.2)
+        if page_count is None:
+            continue
+        with _window_watch_lock:
+            entry = _window_watch_state.setdefault(sid, {"saw_page": False, "zero_streak": 0})
+            if page_count > 0:
+                entry["saw_page"] = True
+                entry["zero_streak"] = 0
+            else:
+                entry["zero_streak"] += 1
+                threshold = 2 if entry["saw_page"] else 4
+                if entry["zero_streak"] >= threshold:
+                    _window_watch_state.pop(sid, None)
+                    to_close.append(sid)
+
+    closed_ids: list[str] = []
+    for sid in to_close:
+        try:
+            stop(sid, actor="window-close")
+            closed_ids.append(sid)
+        except Exception:  # noqa: BLE001 - best-effort auto-quit must never crash watcher
+            pass
+    return closed_ids
 
 
 def reap_stale() -> int:
