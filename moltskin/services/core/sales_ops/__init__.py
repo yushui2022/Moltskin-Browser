@@ -26,6 +26,7 @@ from .radar import (
     extract_radar_candidates_from_snapshot,
     run_social_radar,
 )
+from .terminal import exec_window_terminal
 from .store import (
     SALES_CHANNELS,
     SALES_STAGES,
@@ -62,6 +63,7 @@ __all__ = [
     "compute_dedupe_keys",
     "create_lead",
     "delete_lead",
+    "exec_window_terminal",
     "export_leads_csv",
     "extract_radar_candidates_from_snapshot",
     "fill_reply_to_window",

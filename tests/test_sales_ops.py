@@ -490,3 +490,92 @@ def test_social_radar_chat_sync_three_options_and_outreach_rhythm(data_dir: Path
         assert client.post("/api/v1/sales-ops/radar/run", json={"profile_id": p1, "keywords": "oem"}, headers=h2).status_code == 403
         assert client.post(f"/api/v1/sales-ops/leads/{lead['id']}/sync-messages", json={}, headers=h2).status_code == 403
         assert client.post(f"/api/v1/sales-ops/leads/{lead['id']}/complete-icebreak", json={"message": "hi"}, headers=h2).status_code == 403
+
+
+def test_sales_window_terminal_commands_refs_and_acl(data_dir: Path, monkeypatch):
+    """Verify the integrated Window Terminal executes safe CDP commands, @N refs, grab --save, ai, note & ACL."""
+    db.init_db()
+    master = security.get_token()
+    hdr = {"Authorization": f"Bearer {master}"}
+
+    with TestClient(app) as client:
+        p1 = client.post("/api/v1/profiles", json={"name": "LinkedIn-Term"}, headers=hdr).json()["data"]["id"]
+        p2 = client.post("/api/v1/profiles", json={"name": "Other-Win"}, headers=hdr).json()["data"]["id"]
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'running' WHERE id = ?", (p1,))
+
+        lead = client.post(
+            "/api/v1/sales-ops/leads",
+            json={"name": "Elena Term", "company": "Nordic", "channel": "linkedin", "profile_id": p1},
+            headers=hdr,
+        ).json()["data"]
+
+        from moltskin.services.core import cdp
+
+        ops_log: list[tuple] = []
+        monkeypatch.setattr(cdp, "list_pages", lambda _d: [{"target_id": "t1", "title": "LinkedIn Messaging", "url": "https://www.linkedin.com/messaging/"}])
+        monkeypatch.setattr(
+            cdp,
+            "snapshot",
+            lambda _d, **kw: {
+                "target_id": "t1",
+                "title": "Elena Term | LinkedIn",
+                "url": "https://www.linkedin.com/in/elena-term/",
+                "text": "Elena Term\nHead of Procurement at Nordic · looking for OEM supplier · elena@nordic.se",
+                "elements": [
+                    {"selector": 'button[aria-label="Message"]', "tag": "button", "label": "Message"},
+                    {"selector": 'div[role="textbox"]', "tag": "div", "label": "Write a message"},
+                    {"href": "https://www.linkedin.com/in/elena-term", "tag": "a", "label": "Elena Term"},
+                ],
+            },
+        )
+        monkeypatch.setattr(cdp, "click", lambda _d, sel, **kw: ops_log.append(("click", sel)))
+        monkeypatch.setattr(cdp, "fill", lambda _d, sel, val, **kw: ops_log.append(("fill", sel, val, kw.get("submit"))))
+        monkeypatch.setattr(cdp, "scroll", lambda _d, **kw: ops_log.append(("scroll", kw.get("delta_y"))))
+
+        # 1) help + status
+        assert "snap" in client.post("/api/v1/sales-ops/terminal/exec", json={"command": "help"}, headers=hdr).json()["data"]["output"]
+        st = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "status", "lead_id": lead["id"]}, headers=hdr)
+        assert st.status_code == 200
+        assert "LinkedIn Messaging" in st.json()["data"]["output"]
+
+        # 2) snap -> populates @1 / @2 refs -> click @1 & fill @2 (never auto-submits)
+        sn = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "snap", "lead_id": lead["id"]}, headers=hdr)
+        assert sn.status_code == 200
+        assert "@1" in sn.json()["data"]["output"]
+        assert client.post("/api/v1/sales-ops/terminal/exec", json={"command": "click @1", "lead_id": lead["id"]}, headers=hdr).status_code == 200
+        assert client.post("/api/v1/sales-ops/terminal/exec", json={"command": "fill @2 Hi Elena!", "lead_id": lead["id"]}, headers=hdr).status_code == 200
+        assert client.post("/api/v1/sales-ops/terminal/exec", json={"command": "scroll down", "lead_id": lead["id"]}, headers=hdr).status_code == 200
+        assert ops_log == [
+            ("click", 'button[aria-label="Message"]'),
+            ("fill", 'div[role="textbox"]', "Hi Elena!", False),
+            ("scroll", 650.0),
+        ]
+
+        # 3) grab --save -> stores discovered candidate into Social Radar
+        gr = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "grab --save", "lead_id": lead["id"]}, headers=hdr)
+        assert gr.status_code == 200
+        assert gr.json()["data"]["refresh_radar"] is True
+
+        # 4) ai & note commands
+        ai_r = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "ai 报价", "lead_id": lead["id"]}, headers=hdr)
+        assert ai_r.status_code == 200
+        assert len(ai_r.json()["data"]["ai_options"]) == 3
+
+        nt = client.post("/api/v1/sales-ops/terminal/exec", json={"command": "note 周五前发 1000 件阶梯报价", "lead_id": lead["id"]}, headers=hdr)
+        assert nt.status_code == 200
+        assert nt.json()["data"]["refresh_lead"] is True
+
+        # 5) Unknown command -> clean 422; Per-profile ACL blocks unauthorized token
+        assert client.post("/api/v1/sales-ops/terminal/exec", json={"command": "rm -rf /", "lead_id": lead["id"]}, headers=hdr).status_code == 422
+
+        tok_p2 = client.post(
+            "/api/v1/auth/tokens",
+            json={"name": "p2-only", "scopes": ["browser-control"], "profile_ids": [p2]},
+            headers=hdr,
+        ).json()["data"]["token"]
+        assert client.post(
+            "/api/v1/sales-ops/terminal/exec",
+            json={"command": "snap", "lead_id": lead["id"]},
+            headers={"Authorization": f"Bearer {tok_p2}"},
+        ).status_code == 403

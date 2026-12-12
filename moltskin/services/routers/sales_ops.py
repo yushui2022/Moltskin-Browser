@@ -384,3 +384,26 @@ def complete_sales_icebreak(lead_id: str, request: Request, payload: dict[str, A
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, detail={"code": "ICEBREAK_FAILED", "message": str(exc)}) from exc
     return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/terminal/exec")
+def exec_sales_terminal(request: Request, payload: dict[str, Any]):
+    cmd = str(payload.get("command") or "").strip()
+    pid = str(payload.get("profile_id") or "").strip()
+    lead_id = str(payload.get("lead_id") or "").strip()
+    if lead_id and not pid:
+        try:
+            lead = sales_ops.get_lead(lead_id)
+            pid = str(lead.get("profile_id") or "").strip()
+        except KeyError as exc:
+            raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    _enforce_profile_acl(request, pid)
+    try:
+        res = sales_ops.exec_window_terminal(cmd, profile_id=pid, lead_id=lead_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "TERMINAL_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "TERMINAL_FAILED", "message": str(exc)}) from exc
+    return {"data": res}

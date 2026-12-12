@@ -1,14 +1,14 @@
-    <!-- ============ 销售与询盘工作台（聚合聊天台 · 社媒找客雷达 · AI 半自动破冰队列） ============ -->
+    <!-- ============ 销售与询盘工作台（实时指纹窗口 · 窗口终端 · 客户记录 · 找客雷达 · AI破冰） ============ -->
     <section class="page" id="page-sales-hub" data-page="sales-hub">
       <header class="page-head" style="padding-bottom:10px">
         <div class="page-title">
           <h1>销售与询盘 <span class="ws-beta-tag" style="vertical-align:middle;margin-left:6px">Beta</span></h1>
-          <p>在社媒平台主动挖掘高净值客户，在一个聚合聊天台里跨指纹窗口防漏跟进与 AI 半自动破冰</p>
+          <p>在社媒平台挖掘高净值客户，直接在工作台内操作真实指纹窗口、命令行终端与客户跟进档案</p>
         </div>
         <div class="head-actions" style="flex-wrap:wrap">
           <input type="file" id="salesCsvFileInput" accept=".csv,text/csv" hidden>
           <div class="seg" role="tablist" aria-label="销售工作台核心视图" id="salesMainTabs">
-            <button type="button" class="active" id="salesTabChatBtn" data-sales-tab="chat">聚合聊天台 <span class="tag" id="salesBadgeChat" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
+            <button type="button" class="active" id="salesTabChatBtn" data-sales-tab="chat">客户工作台 <span class="tag" id="salesBadgeChat" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
             <button type="button" id="salesTabRadarBtn" data-sales-tab="radar">社媒找客雷达 <span class="tag" id="salesBadgeRadar" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
             <button type="button" id="salesTabOutreachBtn" data-sales-tab="outreach">AI 破冰队列 <span class="tag" id="salesBadgeOutreach" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
           </div>
@@ -22,8 +22,8 @@
 
       <div class="scroll" style="padding-bottom:24px;display:flex;flex-direction:column;gap:12px">
 
-        <!-- ==================== TAB 1：多窗聚合聊天台 ==================== -->
-        <div id="salesPaneChat" style="display:grid;grid-template-columns:270px minmax(0,1fr) 255px;gap:12px;align-items:stretch;min-height:610px">
+        <!-- ==================== TAB 1：客户工作台（左列节奏队列 · 中间真窗口/真终端/真记录 · 右列高净值侧卡） ==================== -->
+        <div id="salesPaneChat" style="display:grid;grid-template-columns:255px minmax(0,1fr) 245px;gap:12px;align-items:stretch;min-height:620px">
           <!-- 左栏：跟进节奏队列 -->
           <div class="card" style="display:flex;flex-direction:column;overflow:hidden">
             <div style="padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
@@ -32,10 +32,10 @@
                   <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
                   <input class="input" id="salesSearchInput" type="search" placeholder="搜客户、公司、窗口…">
                 </label>
-                <button class="btn icon small" id="salesRefreshBtn" type="button" title="刷新会话" aria-label="刷新会话"><svg class="i"><use href="#i-refresh"/></svg></button>
+                <button class="btn icon small" id="salesRefreshBtn" type="button" title="刷新列表" aria-label="刷新列表"><svg class="i"><use href="#i-refresh"/></svg></button>
               </div>
               <div id="salesRhythmPills" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
-                <button type="button" class="btn small active" data-rhythm="" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>全部会话</span><span id="srCntAll" class="mono">0</span></button>
+                <button type="button" class="btn small active" data-rhythm="" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>全部客户</span><span id="srCntAll" class="mono">0</span></button>
                 <button type="button" class="btn small" data-rhythm="needs_reply" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>待回复</span><span id="srCntReply" class="mono" style="color:#dc2626;font-weight:700">0</span></button>
                 <button type="button" class="btn small" data-rhythm="followup_48h" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>48h 未回</span><span id="srCnt48h" class="mono" style="color:#d97706;font-weight:700">0</span></button>
                 <button type="button" class="btn small" data-rhythm="pending_icebreak" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>待破冰</span><span id="srCntIce" class="mono" style="color:#16a34a;font-weight:700">0</span></button>
@@ -56,15 +56,15 @@
                 </select>
               </div>
             </div>
-            <div id="salesChatList" style="flex:1;overflow-y:auto;max-height:520px;display:flex;flex-direction:column"></div>
+            <div id="salesChatList" style="flex:1;overflow-y:auto;max-height:530px;display:flex;flex-direction:column"></div>
           </div>
 
-          <!-- 中栏：真正对话流 + 同步原窗 + AI 3风格接话 + 实时翻译 -->
+          <!-- 中栏：三合一实战主舞台（真实指纹窗口 / 窗口终端 / 客户信息与记录） -->
           <div class="card" style="display:flex;flex-direction:column;overflow:hidden;min-width:0">
             <div id="salesChatEmpty" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 24px;text-align:center;gap:10px">
-              <div style="font-size:15px;font-weight:600">还没有选中的客户对话</div>
-              <div class="muted" style="font-size:12.5px;max-width:420px;line-height:1.6">
-                去「社媒找客雷达」搜一波高净值客户，或在左侧点选任意会话，即可在这里直接同步原指纹窗口聊天记录并用 AI 接话。
+              <div style="font-size:15px;font-weight:600">请选择左侧客户进入实战工作台</div>
+              <div class="muted" style="font-size:12.5px;max-width:440px;line-height:1.6">
+                选中任意客户后，可在这里直接操控 TA 绑定的真实指纹浏览器窗口、使用窗口命令行终端，或维护客户档案与跟进记录。
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
                 <button type="button" class="btn primary small" id="salesEmptyGoRadarBtn">去社媒找客雷达</button>
@@ -73,75 +73,178 @@
             </div>
 
             <div id="salesChatActive" hidden style="flex:1;display:flex;flex-direction:column;min-height:0">
-              <!-- 对话头部 -->
-              <div style="padding:11px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-                <div style="min-width:0;flex:1">
-                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                    <strong id="scName" style="font-size:14.5px"></strong>
-                    <span id="scTierTag" class="tag" style="margin:0"></span>
-                    <span id="scChannelTag" class="tag" style="margin:0"></span>
-                    <span id="scWindowTag" class="tag ellipsis" style="margin:0;max-width:170px"></span>
-                  </div>
-                  <div id="scSubMeta" class="muted ellipsis" style="font-size:11.5px;margin-top:2px"></div>
+              <!-- 主舞台顶部栏：客户身份 + 三模式切换（真实窗口 / 窗口终端 / 客户信息记录） -->
+              <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <strong id="scName" style="font-size:14px"></strong>
+                  <span id="scTierTag" class="tag" style="margin:0"></span>
+                  <span id="scChannelTag" class="tag" style="margin:0"></span>
+                  <span id="scWindowTag" class="tag ellipsis" style="margin:0;max-width:155px"></span>
                 </div>
-                <div style="display:flex;gap:6px;flex-shrink:0">
-                  <button type="button" class="btn small" id="scSyncWindowBtn" title="从绑定指纹窗口安全读取最新聊天内容">同步原窗聊天</button>
-                  <button type="button" class="btn small primary" id="scOpenWindowBtn">切到原窗</button>
+                <div class="seg" id="scStageModeTabs" role="tablist" aria-label="中间工作区模式">
+                  <button type="button" class="active" data-stage-mode="live">实时指纹窗口</button>
+                  <button type="button" data-stage-mode="terminal">窗口终端</button>
+                  <button type="button" data-stage-mode="record">客户信息与记录</button>
                 </div>
               </div>
 
-              <!-- 节奏提醒横条（待回复 / 48h 未回 / 撞号预警） -->
-              <div id="scRhythmBanner" hidden style="padding:8px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+              <!-- 节奏提醒横条（仅在待回复 / 48h 未回 / 待破冰时显示） -->
+              <div id="scRhythmBanner" hidden style="padding:6px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px">
                 <span id="scRhythmText"></span>
-                <button type="button" class="btn small" id="scBannerActionBtn" style="height:24px;padding:0 9px;font-size:11px;flex-shrink:0">一键生成回温话术</button>
+                <button type="button" class="btn small" id="scBannerActionBtn" style="height:24px;padding:0 8px;font-size:11px;flex-shrink:0">AI 生成话术</button>
               </div>
 
-              <!-- 气泡消息流 -->
-              <div id="scMessages" style="flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--panel-2);min-height:240px;max-height:330px"></div>
+              <!-- ===== 模式 1：真实交互式内嵌指纹浏览器视口 ===== -->
+              <div id="scModeLive" style="flex:1;display:flex;flex-direction:column;min-height:0">
+                <!-- 真实浏览器导航栏 + 标签栏 -->
+                <div style="padding:7px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;background:var(--panel-2)">
+                  <button type="button" class="btn icon small" id="scLiveBackBtn" title="后退" aria-label="后退" style="width:26px;height:26px">←</button>
+                  <button type="button" class="btn icon small" id="scLiveFwdBtn" title="前进" aria-label="前进" style="width:26px;height:26px">→</button>
+                  <button type="button" class="btn icon small" id="scLiveReloadBtn" title="刷新页面" aria-label="刷新页面" style="width:26px;height:26px">⟳</button>
+                  <input class="input mono" id="scLiveUrlInput" type="text" dir="ltr" style="flex:1;min-width:120px;height:26px;font-size:11.5px" placeholder="输入网址回车跳转，如 https://www.linkedin.com/messaging/">
+                  <span id="scLiveStatusPill" class="tag" style="margin:0;font-size:10.5px;flex-shrink:0">未连接</span>
+                  <button type="button" class="btn small primary" id="scLiveLaunchBtn" style="height:26px;font-size:11px;padding:0 9px;flex-shrink:0">启动并直达</button>
+                  <button type="button" class="btn small" id="scOpenWindowBtn" style="height:26px;font-size:11px;padding:0 8px;flex-shrink:0" title="将外部桌面指纹窗口置顶弹出">外部窗</button>
+                </div>
+                <div id="scLiveTabsBar" hidden style="padding:4px 10px;border-bottom:1px solid var(--border);display:flex;gap:5px;overflow-x:auto;background:var(--panel)"></div>
 
-              <!-- 底部 AI 接话与回复工作栏 -->
-              <div style="padding:10px 12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;background:var(--panel)">
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <select class="select" id="scAiScenario" style="width:auto;height:28px;font-size:11.5px" aria-label="AI 话术场景">
-                    <option value="inquiry_reply">接话 / 推进需求</option>
-                    <option value="icebreaker">首次破冰</option>
-                    <option value="followup_warmup">48h 未回温催</option>
-                    <option value="quote_offer">报价与样品方案</option>
-                    <option value="book_call">转 WhatsApp / 约语音</option>
-                  </select>
-                  <select class="select" id="scAiLang" style="width:auto;height:28px;font-size:11.5px" aria-label="目标语言">
-                    <option value="en">English</option>
-                    <option value="zh">简体中文</option>
-                    <option value="ja">日本語</option>
-                    <option value="es">Español</option>
-                    <option value="de">Deutsch</option>
-                    <option value="fr">Français</option>
-                    <option value="ar">العربية</option>
-                  </select>
-                  <button type="button" class="btn small" id="scGenOptionsBtn" style="height:28px;font-size:11.5px">AI 生成 3 版回复</button>
-                  <button type="button" class="btn small" id="scTranslateBtn" style="height:28px;font-size:11.5px">翻译成目标语</button>
-                  <span id="scAiProviderHint" class="muted" style="font-size:11px;margin-left:auto"></span>
+                <!-- 真实 WebSocket 画面区域 -->
+                <div id="scLiveStage" style="position:relative;flex:1;min-height:310px;background:#0f172a;display:flex;align-items:center;justify-content:center;overflow:hidden">
+                  <canvas id="scLiveCanvas" tabindex="0" style="width:100%;height:100%;object-fit:contain;display:block;outline:none;cursor:default"></canvas>
+                  <textarea id="scLiveIme" aria-hidden="true" tabindex="-1" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0"></textarea>
+
+                  <!-- 未启动 / 连接中引导遮罩 -->
+                  <div id="scLiveOverlay" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:rgba(15,23,42,0.88);color:#f8fafc">
+                    <div id="scLiveOverlayTitle" style="font-size:14.5px;font-weight:600">绑定指纹窗口尚未启动</div>
+                    <div id="scLiveOverlaySub" style="font-size:12px;color:#cbd5e1;max-width:390px;line-height:1.6">
+                      点击下方按钮直接启动对应独立指纹浏览器并跳转到该客户的社媒主页/私信页，画面将实时投屏到这里，可直接鼠标点击、滚轮翻页和打字聊天。
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
+                      <button type="button" class="btn primary small" id="scLiveOverlayStartBtn">启动真实指纹窗口并直达客户页</button>
+                      <button type="button" class="btn small" id="scLiveGoTermBtn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22)">打开窗口终端</button>
+                      <button type="button" class="btn small" id="scLiveGoRecBtn" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.22)">查看客户档案与记录</button>
+                    </div>
+                  </div>
                 </div>
 
-                <!-- AI 3 风格候选气泡条（点击直接填入下方输入框） -->
-                <div id="scAiOptionsBox" hidden style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px"></div>
+                <!-- 紧贴真窗口底部的 AI 话术起草与直输条 -->
+                <div style="padding:8px 10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;background:var(--panel)">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <select class="select" id="scAiScenario" style="width:auto;height:26px;font-size:11.5px" aria-label="AI 话术场景">
+                      <option value="inquiry_reply">接话 / 推进需求</option>
+                      <option value="icebreaker">首次破冰</option>
+                      <option value="followup_warmup">48h 未回温催</option>
+                      <option value="quote_offer">报价与样品方案</option>
+                      <option value="book_call">转 WhatsApp / 约语音</option>
+                    </select>
+                    <select class="select" id="scAiLang" style="width:auto;height:26px;font-size:11.5px" aria-label="目标语言">
+                      <option value="en">English</option>
+                      <option value="zh">简体中文</option>
+                      <option value="ja">日本語</option>
+                      <option value="es">Español</option>
+                      <option value="de">Deutsch</option>
+                      <option value="fr">Français</option>
+                      <option value="ar">العربية</option>
+                    </select>
+                    <button type="button" class="btn small" id="scGenOptionsBtn" style="height:26px;font-size:11px">AI 3 版话术</button>
+                    <button type="button" class="btn small" id="scTranslateBtn" style="height:26px;font-size:11px">翻译</button>
+                    <span id="scAiProviderHint" class="muted" style="font-size:10.5px;margin-left:auto"></span>
+                  </div>
+                  <div id="scAiOptionsBox" hidden style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px"></div>
+                  <div style="display:flex;gap:6px;align-items:stretch">
+                    <textarea class="input" id="scComposer" rows="2" style="flex:1;box-sizing:border-box;resize:vertical;font-size:12px" placeholder="起草或点上方 AI 话术，再点右侧直接键入到上方真实浏览器窗口的聊天输入框…"></textarea>
+                    <div style="display:flex;flex-direction:column;gap:5px;flex-shrink:0">
+                      <button type="button" class="btn small primary" id="scInsertLiveBtn" style="height:26px;font-size:11px" title="直接把文本键入到上方实时窗口当前焦点（不自动发送）">键入上方窗口</button>
+                      <div style="display:flex;gap:4px">
+                        <button type="button" class="btn small" id="scCopyBtn" style="height:24px;font-size:10.5px;padding:0 7px">复制</button>
+                        <button type="button" class="btn small" id="scLogSentQuickBtn" style="height:24px;font-size:10.5px;padding:0 7px" title="将此句写入客户跟进记录并设 48h 提醒">记入档案</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-                <textarea class="input" id="scComposer" rows="3" style="width:100%;box-sizing:border-box;resize:vertical;font-size:12.5px" placeholder="直接输入回复（中文可点「翻译成目标语」，或点上方 AI 话术一键填入）…"></textarea>
+              <!-- ===== 模式 2：真实窗口命令行终端 ===== -->
+              <div id="scModeTerminal" hidden style="flex:1;display:flex;flex-direction:column;min-height:0;background:#0b1120;color:#e2e8f0">
+                <div style="padding:7px 10px;border-bottom:1px solid #1e293b;display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:#0f172a">
+                  <span style="font-size:11px;color:#94a3b8;margin-right:2px">快捷命令：</span>
+                  <button type="button" class="btn small" data-term-cmd="status" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#e2e8f0;border-color:#334155">status</button>
+                  <button type="button" class="btn small" data-term-cmd="launch" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#e2e8f0;border-color:#334155">launch</button>
+                  <button type="button" class="btn small" data-term-cmd="tabs" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#e2e8f0;border-color:#334155">tabs</button>
+                  <button type="button" class="btn small" data-term-cmd="snap" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#38bdf8;border-color:#334155">snap</button>
+                  <button type="button" class="btn small" data-term-cmd="scroll down" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#e2e8f0;border-color:#334155">scroll down</button>
+                  <button type="button" class="btn small" data-term-cmd="grab --save" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#4ade80;border-color:#334155">grab --save</button>
+                  <button type="button" class="btn small" data-term-cmd="ai 破冰" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#fbbf24;border-color:#334155">ai 破冰</button>
+                  <button type="button" class="btn small" data-term-cmd="help" style="height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#94a3b8;border-color:#334155">help</button>
+                  <button type="button" class="btn small" id="scTermClearBtn" style="margin-left:auto;height:23px;padding:0 7px;font-size:11px;background:#1e293b;color:#94a3b8;border-color:#334155">清屏</button>
+                </div>
 
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                  <button type="button" class="btn small" id="scCopyBtn">复制</button>
-                  <button type="button" class="btn small" id="scLogInboundBtn" title="把客户刚发来的一句话记进左边气泡">记为客户回复</button>
-                  <button type="button" class="btn small" id="scFillOnlyBtn" style="margin-left:auto">仅填入原窗（审核发送）</button>
-                  <button type="button" class="btn small primary" id="scFillAndLogBtn">填入原窗并记已发</button>
+                <div id="scTermLog" class="mono" style="flex:1;overflow-y:auto;padding:12px 14px;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;min-height:380px;max-height:450px"></div>
+
+                <div style="padding:8px 10px;border-top:1px solid #1e293b;display:flex;align-items:center;gap:8px;background:#0f172a">
+                  <span class="mono" id="scTermPrompt" style="font-size:12px;color:#4ade80;flex-shrink:0">moltskin&gt;</span>
+                  <input id="scTermInput" class="mono" type="text" autocomplete="off" spellcheck="false" style="flex:1;background:transparent;border:0;outline:none;color:#f8fafc;font-size:12.5px" placeholder="输入窗口命令：snap / click @1 / fill @2 你好 / goto https://... / grab --save / note ...">
+                  <button type="button" class="btn small primary" id="scTermRunBtn" style="height:26px;font-size:11px">执行</button>
+                </div>
+              </div>
+
+              <!-- ===== 模式 3：真实客户信息档案与跟进记录 ===== -->
+              <div id="scModeRecord" hidden style="flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:14px;max-height:540px">
+                <!-- 可编辑客户基础档案 -->
+                <div style="padding:12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:10px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <strong style="font-size:13px">客户完整信息档案</strong>
+                    <button type="button" class="btn small primary" id="scRecSaveProfileBtn" style="height:26px;font-size:11px">保存客户信息</button>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+                    <div class="field"><label for="recName" style="font-size:11px">客户姓名</label><input class="input" id="recName" type="text" style="height:30px;font-size:12px"></div>
+                    <div class="field"><label for="recCompany" style="font-size:11px">公司 / 品牌</label><input class="input" id="recCompany" type="text" style="height:30px;font-size:12px"></div>
+                    <div class="field"><label for="recRole" style="font-size:11px">职位 / 身份</label><input class="input" id="recRole" type="text" style="height:30px;font-size:12px"></div>
+                    <div class="field"><label for="recEmail" style="font-size:11px">邮箱</label><input class="input mono" id="recEmail" type="email" dir="ltr" style="height:30px;font-size:12px"></div>
+                    <div class="field"><label for="recWhatsapp" style="font-size:11px">WhatsApp / 电话</label><input class="input mono" id="recWhatsapp" type="text" dir="ltr" style="height:30px;font-size:12px"></div>
+                    <div class="field"><label for="recEstValue" style="font-size:11px">预估客单 (USD)</label><input class="input mono" id="recEstValue" type="number" min="0" step="100" style="height:30px;font-size:12px"></div>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 140px;gap:8px">
+                    <div class="field"><label for="recConvUrl" style="font-size:11px">主页 / 私信直达链接</label><input class="input mono" id="recConvUrl" type="url" dir="ltr" style="height:30px;font-size:12px"></div>
+                    <div class="field"><label for="recFollowers" style="font-size:11px">粉丝量</label><input class="input mono" id="recFollowers" type="number" min="0" style="height:30px;font-size:12px"></div>
+                  </div>
+                  <div class="field">
+                    <label for="recNotes" style="font-size:11px">客户背景 / 原帖需求 / 报价备忘</label>
+                    <textarea class="input" id="recNotes" rows="3" style="width:100%;box-sizing:border-box;font-size:12px"></textarea>
+                  </div>
+                </div>
+
+                <!-- 真实跟进记录时间线 -->
+                <div style="display:flex;flex-direction:column;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                    <strong style="font-size:13px">跟进记录日志</strong>
+                    <button type="button" class="btn small" id="scSyncWindowBtn" style="height:26px;font-size:11px" title="从绑定指纹窗口安全提取当前页面聊天摘要">从实时窗口抓聊天摘要</button>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <select class="select" id="recLogKind" style="width:auto;height:30px;font-size:11.5px">
+                      <option value="dm">社媒私信</option>
+                      <option value="quote">报价/样品</option>
+                      <option value="email">邮件往来</option>
+                      <option value="call">语音/视频</option>
+                      <option value="note">跟进备忘</option>
+                    </select>
+                    <select class="select" id="recLogDir" style="width:auto;height:30px;font-size:11.5px">
+                      <option value="outbound">我方跟进</option>
+                      <option value="inbound">客户反馈</option>
+                    </select>
+                    <input class="input" id="recLogInput" type="text" style="flex:1;min-width:160px;height:30px;font-size:12px" placeholder="记录这次沟通要点、价格反馈或下一步计划，按回车保存…">
+                    <button type="button" class="btn small primary" id="recLogAddBtn" style="height:30px;font-size:11.5px">写入记录</button>
+                  </div>
+                  <div id="scRecordList" style="display:flex;flex-direction:column;gap:6px"></div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- 右栏：极简高净值客户画像（不堆表单） -->
-          <div class="card" id="salesRightCard" style="padding:12px;display:flex;flex-direction:column;gap:12px;overflow-y:auto">
-            <div id="scRightEmpty" class="muted" style="font-size:12px;padding:18px 6px;text-align:center">选择会话后展示客户高净值信号与防撞号状态</div>
-            <div id="scRightBody" hidden style="display:flex;flex-direction:column;gap:12px">
+          <!-- 右栏：极简高净值客户侧卡 -->
+          <div class="card" id="salesRightCard" style="padding:12px;display:flex;flex-direction:column;gap:11px;overflow-y:auto">
+            <div id="scRightEmpty" class="muted" style="font-size:12px;padding:18px 6px;text-align:center">选择客户后展示高净值信号、防撞号提醒与指纹窗口绑定</div>
+            <div id="scRightBody" hidden style="display:flex;flex-direction:column;gap:11px">
               <div id="scConflictCard" hidden style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:11.5px;line-height:1.5"></div>
 
               <div>
@@ -152,7 +255,7 @@
 
               <div>
                 <div class="muted" style="font-size:11px;margin-bottom:4px">原帖 / 发现上下文</div>
-                <div id="scOriginContext" style="font-size:11.5px;line-height:1.55;padding:8px;border-radius:8px;background:var(--panel-2);border:1px solid var(--border);max-height:105px;overflow-y:auto;white-space:pre-wrap"></div>
+                <div id="scOriginContext" style="font-size:11.5px;line-height:1.55;padding:8px;border-radius:8px;background:var(--panel-2);border:1px solid var(--border);max-height:98px;overflow-y:auto;white-space:pre-wrap"></div>
               </div>
 
               <div style="display:flex;flex-direction:column;gap:7px">
@@ -210,13 +313,11 @@
               </div>
             </div>
 
-            <!-- 快捷模板胶囊 -->
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <span class="muted" style="font-size:11.5px">常用打法一键填：</span>
               <div id="radarPresetsBar" style="display:flex;gap:6px;flex-wrap:wrap"></div>
             </div>
 
-            <!-- 雷达核心参数 -->
             <div style="display:grid;grid-template-columns:130px 1fr 1fr 190px;gap:8px;align-items:end">
               <div class="field">
                 <label for="radarChannel">目标社媒平台</label>
@@ -228,8 +329,6 @@
                   <option value="youtube">YouTube</option>
                 </select>
               </div>
-
-              <!-- 模式 A 字段 -->
               <div class="field" id="radarFieldKeywords">
                 <label for="radarKeywords">高意向关键词（帖子 / 问价评论）</label>
                 <input class="input" id="radarKeywords" type="text" placeholder="例如：looking for OEM supplier OR MOQ">
@@ -238,8 +337,6 @@
                 <label for="radarTargetUrl">或粘贴竞品 / 大V 帖子链接（优先直达）</label>
                 <input class="input mono" id="radarTargetUrl" type="url" dir="ltr" placeholder="https://x.com/... 或 https://www.linkedin.com/posts/...">
               </div>
-
-              <!-- 模式 B 字段 -->
               <div class="field" id="radarFieldRole" hidden>
                 <label for="radarRole">目标决策人身份</label>
                 <input class="input" id="radarRole" type="text" placeholder="例如：Founder OR Head of Procurement">
@@ -248,7 +345,6 @@
                 <label for="radarIndustry">目标行业 / 垂类品类</label>
                 <input class="input" id="radarIndustry" type="text" placeholder="例如：DTC skincare / smart home brand">
               </div>
-
               <div class="field">
                 <label for="radarProfileSelect">执行找客的社媒指纹窗口</label>
                 <select class="select" id="radarProfileSelect"></select>
@@ -272,7 +368,6 @@
             </div>
           </div>
 
-          <!-- 候选流顶部条 -->
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div style="display:flex;align-items:center;gap:8px">
               <strong style="font-size:13.5px">高净值候选流（审核入队列）</strong>
@@ -281,7 +376,6 @@
             <button type="button" class="btn small primary" id="radarAcceptBatchBtn">一键将所有 S/A 级加入破冰队列</button>
           </div>
 
-          <!-- 候选卡片列表 -->
           <div id="radarCandidateList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(370px,1fr));gap:10px"></div>
         </div>
 
@@ -296,7 +390,6 @@
           </div>
 
           <div id="outreachActive" hidden style="display:flex;flex-direction:column;gap:12px">
-            <!-- 进度栏 -->
             <div class="card" style="padding:11px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div style="display:flex;align-items:center;gap:10px">
                 <strong id="oqProgressText" style="font-size:14px">待破冰第 1 / 1 位</strong>
@@ -308,9 +401,7 @@
               </div>
             </div>
 
-            <!-- 双栏沉浸式聚焦卡片 -->
             <div style="display:grid;grid-template-columns:340px minmax(0,1fr);gap:12px;align-items:stretch">
-              <!-- 左：高净值客户档案 -->
               <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                   <strong id="oqName" style="font-size:16px"></strong>
@@ -333,7 +424,6 @@
                 </div>
               </div>
 
-              <!-- 右：AI 个性化破冰私信审核台 -->
               <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   <strong style="font-size:14px">AI 个性化首条破冰私信</strong>
