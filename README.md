@@ -449,6 +449,8 @@ Moltskin/
 
 ## Community & User Group
 
+Moltskin warmly welcomes contributors and collaborative development via Pull Requests and Issues — the project is gradually transitioning toward **community-driven development and maintenance**.
+
 Welcome to join the **Moltskin Browser WeChat User Group** to share fingerprint configurations, multi-account / AI agent workflows, and feature feedback (if the QR code has expired, please open a [GitHub Issue](https://github.com/yushui2022/Moltskin-Browser/issues) for the latest invite):
 
 <p align="center">
