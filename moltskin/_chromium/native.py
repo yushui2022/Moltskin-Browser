@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 import re
 import subprocess
@@ -83,11 +84,38 @@ class InstalledBuild(NamedTuple):
     capabilities: frozenset[str]
 
 
-def _read_build(path: Path) -> InstalledBuild:
+def _probe_build(path: Path) -> InstalledBuild:
     build = InstalledBuild(*probe_capabilities(path))
     if not re.fullmatch(VERSION_PATTERN, build.version):
         raise ValueError("开发包没有报告有效的 Chromium 版本号")
     return build
+
+
+@lru_cache(maxsize=16)
+def _cached_build(binary: Path, stamp: tuple[tuple[int, ...], ...]) -> InstalledBuild:
+    # Only successful, version-validated results are retained. Explicit probes
+    # (install verification and diagnostics) always run against the actual file.
+    return _probe_build(binary)
+
+
+def _read_build(path: Path) -> InstalledBuild:
+    binary = host_platform.resolve_chromium_binary(path.expanduser().resolve())
+    try:
+        # Wrapper scripts can dispatch to a different build based on the
+        # environment even when the script itself hasn't changed.
+        with binary.open("rb") as stream:
+            dynamic = stream.read(2) == b"#!" or binary.suffix.lower() in (".cmd", ".bat")
+        # Chromium creates temporary hard links to its executable on macOS.
+        # They change ctime on every launch without changing the executable.
+        stamp = tuple(
+            (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns)
+            for s in (part.stat() for part in host_platform.chromium_build_files(binary))
+        )
+    except OSError:
+        return _probe_build(binary)
+    if dynamic:
+        return _probe_build(binary)
+    return _cached_build(binary, stamp)
 
 
 def build_catalog() -> tuple[dict[str, InstalledBuild], str | None, str | None]:

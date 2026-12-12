@@ -425,8 +425,8 @@ class CDPBrowserSession:
         return remote.get("description")
 
 
-def list_pages(profile_dir: str | Path) -> list[dict[str, Any]]:
-    with CDPBrowserSession(profile_dir) as session:
+def list_pages(profile_dir: str | Path, *, timeout: float = 30.0) -> list[dict[str, Any]]:
+    with CDPBrowserSession(profile_dir, timeout=timeout) as session:
         return cdp_ops.run_sync(session, cdp_ops.list_pages_op())
 
 

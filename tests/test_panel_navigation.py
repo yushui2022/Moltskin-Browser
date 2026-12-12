@@ -386,6 +386,26 @@ def test_nested_dialog_keyboard_and_mobile_navigation(panel):
     expect(page.locator("#viewTable")).to_have_attribute("aria-pressed", "true")
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_profile_launch_refreshes_once_before_opening_monitor(panel, live):
+    panel.route("**/profiles/*/launch", lambda route: route.fulfill(json={"data": {"state": "running"}}))
+    result = panel.evaluate("""async live => {
+        const {id} = await api("/profiles", {method: "POST", body: JSON.stringify({name: "Test window"})});
+        await refresh();
+        const events = [];
+        const original = refresh;
+        window.refresh = async (options) => {
+            await original(options);
+            events.push("refreshed");
+        };
+        window.openLiveViewport = () => events.push("live");
+        window.dockWindowInRightMonitor = () => events.push("dock");
+        await startProfile(id, {openLive: live});
+        return {events, busy: state.busy.has(id), visible: $("launchMask").open};
+    }""", live)
+    assert result == {"events": ["refreshed", "live" if live else "dock"], "busy": False, "visible": False}
+
+
 def test_open_progress_background_and_failure(panel):
     for name in ("Window A", "Window B"):
         panel.evaluate("name => api('/profiles', {method: 'POST', body: JSON.stringify({name, engine: 'chromium'})})", name)

@@ -34,6 +34,10 @@ class PlatformAdapter(ABC):
     def resolve_chromium_binary(self, path: Path) -> Path:
         raise NotImplementedError
 
+    def chromium_build_files(self, binary: Path) -> tuple[Path, ...]:
+        """Files whose replacement changes the capabilities of an installed build."""
+        return (binary,)
+
     @abstractmethod
     def chromium_catalog_glob(self) -> str:
         raise NotImplementedError

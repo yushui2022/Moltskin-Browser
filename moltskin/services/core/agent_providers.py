@@ -158,15 +158,18 @@ def _load_provider_vault() -> dict[str, dict[str, str]]:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
-def _load_provider_api_key(provider_id: str) -> str:
-    vault = _load_provider_vault()
-    entry = vault.get(provider_id) or {}
+def _provider_key(provider_id: str, entry: dict[str, Any], legacy_key: str) -> str:
     key = _decrypt_safe(str(entry.get("api_key") or ""))
-    if key:
-        return key
-    if provider_id == "deepseek":
-        return _decrypt_safe(str(db.get_setting(SETTING_API_KEY, "") or ""))
-    return ""
+    if not key and provider_id == "deepseek":
+        return _decrypt_safe(legacy_key)
+    return key
+
+
+def _load_provider_api_key(provider_id: str) -> str:
+    settings = db.get_settings({SETTING_PROVIDER_VAULT: {}, SETTING_API_KEY: ""})
+    vault = settings[SETTING_PROVIDER_VAULT]
+    entry = vault.get(provider_id) if isinstance(vault, dict) else None
+    return _provider_key(provider_id, entry or {}, str(settings[SETTING_API_KEY] or ""))
 
 
 def _load_decrypted_api_key() -> str:
@@ -207,20 +210,37 @@ def _provider_models_with_custom(
     return models
 
 
-def get_agent_config() -> dict[str, Any]:
-    vault = _load_provider_vault()
-    provider_id = str(db.get_setting(SETTING_PROVIDER, "deepseek") or "deepseek")
+def _active_provider(settings: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    provider_id = str(settings[SETTING_PROVIDER] or "deepseek")
     if provider_id not in AGENT_PROVIDERS:
         provider_id = "deepseek"
+    vault = settings[SETTING_PROVIDER_VAULT]
+    return provider_id, vault if isinstance(vault, dict) else {}
 
-    mode = str(db.get_setting(SETTING_MODE, "confirm_account") or "confirm_account")
+
+def active_provider_base_url() -> str:
+    """Resolve the redaction boundary without decrypting unrelated model credentials."""
+    provider_id, vault = _active_provider(db.get_settings({SETTING_PROVIDER: "deepseek", SETTING_PROVIDER_VAULT: {}}))
+    entry = vault.get(provider_id) or {}
+    return str(entry.get("base_url") or "").strip() or AGENT_PROVIDERS[provider_id]["default_base_url"]
+
+
+def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
+    settings = db.get_settings({
+        SETTING_PROVIDER_VAULT: {}, SETTING_PROVIDER: "deepseek", SETTING_MODE: "confirm_account",
+        SETTING_MODEL: "deepseek-chat", SETTING_API_KEY: "",
+    })
+    provider_id, vault = _active_provider(settings)
+    mode = str(settings[SETTING_MODE] or "confirm_account")
     if mode not in AGENT_MODES:
         mode = "confirm_account"
 
     providers_out: list[dict[str, Any]] = []
+    keys: dict[str, str] = {}
     for pid, meta in AGENT_PROVIDERS.items():
         v_entry = vault.get(pid) or {}
-        p_key = _load_provider_api_key(pid)
+        p_key = _provider_key(pid, v_entry, str(settings[SETTING_API_KEY] or ""))
+        keys[pid] = p_key
         custom_url = str(v_entry.get("base_url") or "").strip()
         eff_url = custom_url or meta["default_base_url"]
         raw_fetched = v_entry.get("fetched_models")
@@ -232,7 +252,7 @@ def get_agent_config() -> dict[str, Any]:
         )
         saved_m = str(v_entry.get("model") or "").strip()
         if pid == "deepseek" and not saved_m:
-            legacy_m = str(db.get_setting(SETTING_MODEL, "deepseek-chat") or "deepseek-chat")
+            legacy_m = str(settings[SETTING_MODEL] or "deepseek-chat")
             saved_m = legacy_m if legacy_m in DEEPSEEK_MODELS else "deepseek-chat"
         sel_m = saved_m or default_m
         merged_models = _provider_models_with_custom(pid, sel_m, fetched_list)
@@ -273,7 +293,12 @@ def get_agent_config() -> dict[str, Any]:
         "model_label": active_label,
         "mode": mode,
         "providers": providers_out,
-    }
+    }, keys
+
+
+def get_agent_config() -> dict[str, Any]:
+    public_config, _ = _read_agent_config()
+    return public_config
 
 
 def resolve_model_target(
@@ -284,7 +309,7 @@ def resolve_model_target(
     fallback_api_key: str = "",
 ) -> dict[str, str]:
     """Resolve `(provider, protocol, base_url, model, api_key, provider_name)` from spec or active config."""
-    cfg = get_agent_config()
+    cfg, keys = _read_agent_config()
     raw_spec = (model_spec or "").strip()
     prov_id = (provider_override or "").strip()
     mod_id = raw_spec
@@ -322,7 +347,7 @@ def resolve_model_target(
     final_base = (base_url_override or "").strip() or p_info["base_url"]
     final_key = (fallback_api_key or "").strip() if prov_id == cfg["provider"] and fallback_api_key else ""
     if not final_key:
-        final_key = _load_provider_api_key(prov_id) or (fallback_api_key or "").strip()
+        final_key = keys[prov_id] or (fallback_api_key or "").strip()
 
     return {
         "provider": prov_id,

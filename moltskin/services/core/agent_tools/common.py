@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .. import cdp, config, db, launcher
-from ..agent_providers import AgentError, get_agent_config
+from ..agent_providers import AgentError, active_provider_base_url
 
 _PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:sk|msk|ghp|gho|xoxb|xoxp|AKIA)[-_A-Za-z0-9]{12,}\b"), "[REDACTED_SECRET]"),
@@ -48,8 +48,7 @@ def redact_pii_for_cloud_llm(obj: Any) -> Any:
 
 def _is_cloud_llm_active() -> bool:
     try:
-        cfg = get_agent_config()
-        return not is_local_llm_url(str(cfg.get("base_url") or ""))
+        return not is_local_llm_url(active_provider_base_url())
     except Exception:  # noqa: BLE001
         return True
 
@@ -111,7 +110,7 @@ _PUBLISH_HINT_RE = re.compile(
 
 
 def _running_profile_dir(profile_id: str) -> Path:
-    launcher.reap_stale()
+    launcher.reap_stale(profile_ids=[profile_id])
     with db.session() as conn:
         row = conn.execute(
             "SELECT id, name, status, user_data_dir FROM profiles WHERE id=?", (profile_id,)

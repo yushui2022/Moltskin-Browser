@@ -140,10 +140,13 @@ def chromium_fingerprint_preview(row: sqlite3.Row | dict[str, Any]) -> dict[str,
     return _preview_from_fields(dict(row))
 
 
-def serialize_profile(row: sqlite3.Row) -> dict[str, Any]:
+def serialize_profile(
+    row: sqlite3.Row, *, plat_accounts: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     raw_sp = row["social_platform"] if "social_platform" in row.keys() else ""
     plats = social_accounts.parse_platforms(raw_sp)
-    plat_accounts = secret_vault.profile_platform_accounts_summary(row)
+    if plat_accounts is None:
+        plat_accounts = secret_vault.profile_platform_accounts_summary(row)
     missing_pw_plats = [pk for pk in plats if not (plat_accounts.get(pk) or {}).get("has_password")]
     row_has_pw = bool(row["account_password"]) if "account_password" in row.keys() else False
     row_has_totp = bool(row["totp_secret"]) if "totp_secret" in row.keys() else False

@@ -437,8 +437,8 @@ class AsyncCDPBrowserSession:
 # ---------------------------------------------------------------------------
 
 
-async def list_pages(profile_dir: str | Path) -> list[dict[str, Any]]:
-    async with AsyncCDPBrowserSession(profile_dir) as session:
+async def list_pages(profile_dir: str | Path, *, timeout: float = 30.0) -> list[dict[str, Any]]:
+    async with AsyncCDPBrowserSession(profile_dir, timeout=timeout) as session:
         return await cdp_ops.run_async(session, cdp_ops.list_pages_op())
 
 

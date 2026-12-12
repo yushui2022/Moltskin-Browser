@@ -158,10 +158,16 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
             listing + f" ORDER BY {sort_sql} {order_sql}, p.name ASC LIMIT ? OFFSET ?",
             (*params, page_size, offset),
         ).fetchall()
+        if not (identity_only or status_only):
+            accounts = secret_vault.profile_platform_accounts_summaries(conn, rows)
 
+    if identity_only or status_only:
+        items = [dict(row) for row in rows]
+    else:
+        items = [serialize_profile(row, plat_accounts=accounts[row["id"]]) for row in rows]
     return {
         "data": {
-            "items": [dict(row) for row in rows] if identity_only or status_only else [serialize_profile(row) for row in rows],
+            "items": items,
             "page": page,
             "page_size": page_size,
             "total": total,

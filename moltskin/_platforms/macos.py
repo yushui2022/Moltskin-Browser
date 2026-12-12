@@ -43,6 +43,14 @@ class MacOSPlatform(PosixPlatformAdapter):
             return path / "Contents" / "MacOS" / "Chromium"
         return path
 
+    def chromium_build_files(self, binary: Path) -> tuple[Path, ...]:
+        # Incremental builds often replace only the framework, leaving the small
+        # executable in Contents/MacOS unchanged.
+        if binary.parent.name != "MacOS":
+            return (binary,)
+        frameworks = binary.parent.parent / "Frameworks"
+        return (binary, *(p / p.stem for p in sorted(frameworks.glob("*.framework"))))
+
     def chromium_catalog_glob(self) -> str:
         return "*/Chromium.app/Contents/MacOS/Chromium"
 

@@ -121,6 +121,65 @@ def test_agent_threads_smart_summary_rename_and_pin(api):
     assert after[0]["pinned"] is True
 
 
+def test_history_reads_full_messages_only_for_incomplete_previews(data_dir, monkeypatch):
+    # Before pinning was introduced there was no pinned column to index.
+    with db.session() as conn:
+        conn.execute("""CREATE TABLE agent_threads(
+            id TEXT PRIMARY KEY, title TEXT, scope_profiles TEXT, messages_json TEXT,
+            ui_events_json TEXT, created_at TEXT, updated_at TEXT)""")
+        messages = json.dumps([{"role": "user", "content": "old request"}, {"role": "assistant", "content": "old reply"}])
+        conn.executemany(
+            "INSERT INTO agent_threads VALUES (?, '新对话', '[]', ?, ?, '1', ?)",
+            [
+                ("old", messages, "[]", "1"),
+                ("incomplete", messages, '[{"type":"user","text":"new request"}]', "3"),
+                ("complete", messages, '[{"type":"user","text":"check"},{"type":"bot_text","text":"done"}]', "2"),
+            ],
+        )
+    db.init_db()
+    reads = []
+    connect = db.connect
+
+    def trace():
+        conn = connect()
+        conn.set_trace_callback(lambda q: reads.append(q) if "FROM agent_threads" in q else None)
+        return conn
+
+    monkeypatch.setattr(db, "connect", trace)
+    rows = side_agent.list_agent_threads()
+    assert [(r["id"], r["title"], r["preview"]) for r in rows] == [
+        ("incomplete", "new request", "old reply"), ("complete", "check", "done"),
+        ("old", "old request", "old reply"),
+    ]
+    assert len(reads) == 2 and "messages_json" not in reads[0]
+    assert '"complete"' not in reads[1] and '"old"' in reads[1] and '"incomplete"' in reads[1]
+    with db.session() as conn:
+        conn.execute("UPDATE agent_threads SET pinned=1 WHERE id='complete'")
+    reads.clear()
+    assert side_agent.list_agent_threads(limit=1)[0]["id"] == "complete"
+    assert len(reads) == 1
+
+
+def test_session_cache_drops_streamed_previews_but_keeps_chat_and_history(data_dir):
+    db.init_db()
+    owner = side_agent.AgentOrchestrator()
+    session = owner.get_or_create_session("history-cache")
+    session.messages = [{"role": "user", "content": str(i)} for i in range(90)]
+    session.ui_events = [
+        {"type": "step", "preview_image": "live", "window_frames": ["frame"],
+         "card": {"items": [{"title": str(i), "preview_image": "preview"}]}}
+        for i in range(90)
+    ]
+    last_card = session.ui_events[-1]["card"]
+    owner._persist_session(session)
+    assert len(session.messages) == 90
+    assert last_card["items"][0]["preview_image"] == "preview"
+    assert session.ui_events == side_agent.get_agent_thread("history-cache")["ui_events"]
+    assert session.ui_events == [
+        {"type": "step", "card": {"items": [{"title": str(i)}]}} for i in range(10, 90)
+    ]
+
+
 def test_preview_merges_label_only_heading_with_body():
     from moltskin.services.core.agent import _clean_markdown_snippet
 

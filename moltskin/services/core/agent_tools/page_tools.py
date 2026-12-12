@@ -29,8 +29,8 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
     time.sleep(0.35)
     final_url = res.get("url", url)
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
-    _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"访问页面 {final_url}", last_url=final_url)
-    prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
+    mem = _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"访问页面 {final_url}", last_url=final_url)
+    prof_pub = mem["profile"] if mem else _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": {"url": final_url, "title": res.get("title", "")},
         "summary": f"已进入 {res.get('title') or final_url}",
@@ -47,9 +47,10 @@ def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
     res = cdp.snapshot(pdir, max_elements=60, target_id=args.get("target_id", ""), text_offset=args.get("text_offset", 0),
                        requested_fields=args.get("requested_fields"))
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid, target_id=res["target_id"])
+    mem = None
     if res.get("url"):
-        _hook("upsert_window_memory", upsert_window_memory)(pid, last_url=str(res["url"]))
-    prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
+        mem = _hook("upsert_window_memory", upsert_window_memory)(pid, last_url=str(res["url"]))
+    prof_pub = mem["profile"] if mem else _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     if isinstance(res, dict):
         try:
             pii_redaction_enabled = bool(db.get_setting("agent_cloud_pii_redaction", True))

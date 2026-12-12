@@ -16,6 +16,40 @@ from moltskin.services.core.security import get_token
 from platforms import current as host_platform
 
 
+def test_build_cache_tracks_executable_and_shared_library(tmp_path, monkeypatch):
+    binary = tmp_path / "browser"
+    library = tmp_path / "engine"
+    binary.write_bytes(b"launch")
+    library.write_bytes(b"one")
+    calls = []
+
+    def probe(path):
+        calls.append(path)
+        if not library.stat().st_size:
+            raise ValueError("incomplete update")
+        return path, f"159.0.1.{len(calls)}", frozenset({chromium_native.CAPABILITY})
+
+    monkeypatch.setattr(chromium_native, "probe_capabilities", probe)
+    monkeypatch.setattr(chromium_native.host_platform, "chromium_build_files", lambda exe: (exe, library))
+    first = chromium_native._read_build(binary)
+    assert chromium_native._read_build(binary) == first
+    assert len(calls) == 1
+    library.write_bytes(b"two changes")
+    assert chromium_native._read_build(binary) != first
+    replacement = tmp_path / "updated"
+    replacement.write_bytes(b"launch")
+    replacement.replace(binary)
+    assert chromium_native._read_build(binary).version == "159.0.1.3"
+    library.write_bytes(b"")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="incomplete update"):
+            chromium_native._read_build(binary)
+    assert len(calls) == 5
+    library.write_bytes(b"valid")
+    binary.write_bytes(b"#!/bin/sh\n")
+    assert chromium_native._read_build(binary) != chromium_native._read_build(binary)
+
+
 def _make_fake_kernel_tar(tmp_path: Path, filename: str = "kernel.tar.gz") -> tuple[Path, str]:
     """Create a valid minimal tar.gz matching the host platform's chromium_catalog_glob()."""
     archive = tmp_path / filename

@@ -190,6 +190,9 @@ class LiveViewportRelay:
 
         self._clients_lock = threading.Lock()
         self._ws_clients: set[_ServerWebSocketConn] = set()
+        # Owned by LiveViewportManager under its lock. Allow one grace period
+        # for the first viewer and another whenever the UI requests a session.
+        self._ws_attach_pending = True
 
         self._reader_thread = threading.Thread(
             target=self._reader_loop,
@@ -1151,6 +1154,7 @@ class LiveViewportManager:
                 self._tokens.pop(k, None)
             tok = secrets.token_urlsafe(32)
             self._tokens[tok] = (profile_id, now + 3600.0)
+            relay._ws_attach_pending = True
         return {
             "ws_url": f"ws://127.0.0.1:{srv.port}/ws/{tok}",
             "profile_id": profile_id,
@@ -1209,7 +1213,13 @@ class LiveViewportManager:
             relay = self.get_or_create(profile_id, profile_dir, passive=True)
         except Exception:
             return None
-        if wait_client_ms > 0 and not relay.has_ws_clients:
+        if wait_client_ms <= 0:
+            return relay
+        with self._lock:
+            if not relay._ws_attach_pending:
+                return relay
+            relay._ws_attach_pending = False
+        if not relay.has_ws_clients:
             deadline = time.monotonic() + (wait_client_ms / 1000.0)
             while time.monotonic() < deadline:
                 if relay.has_ws_clients or not relay.is_alive:

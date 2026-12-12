@@ -414,11 +414,13 @@ def stats():
     launcher.reap_stale()
     today_start = db.today_start_utc()
     with db.session() as conn:
-        total = conn.execute("SELECT COUNT(*) AS n FROM profiles").fetchone()["n"]
-        running = conn.execute("SELECT COUNT(*) AS n FROM profiles WHERE status='running'").fetchone()["n"]
-        crashed = conn.execute("SELECT COUNT(*) AS n FROM profiles WHERE status='crashed'").fetchone()["n"]
+        total, running, crashed, opened = conn.execute(
+            """SELECT COUNT(*), COUNT(CASE WHEN status='running' THEN 1 END),
+                      COUNT(CASE WHEN status='crashed' THEN 1 END), COUNT(last_opened_at)
+               FROM profiles"""
+        ).fetchone()
+        limits = db.get_settings({"max_concurrent": 10, "profile_limit": 200, "daily_open_limit": 20000}, conn=conn)
         today_opened = db.count_launches_since(conn, today_start)
-        opened = conn.execute("SELECT COUNT(*) AS n FROM profiles WHERE last_opened_at IS NOT NULL").fetchone()["n"]
         proxy_rows = conn.execute("SELECT status, COUNT(*) AS n FROM proxies GROUP BY status").fetchall()
         groups = conn.execute("SELECT COUNT(*) AS n FROM groups").fetchone()["n"]
         tags = conn.execute("SELECT COUNT(DISTINCT value) AS n FROM profiles, json_each(profiles.tags)").fetchone()["n"]
@@ -436,9 +438,7 @@ def stats():
             "profiles_opened": opened,
             "trashed_total": trashed,
             "today_opened": today_opened,
-            "max_concurrent": db.get_setting("max_concurrent", 10),
-            "profile_limit": db.get_setting("profile_limit", 200),
-            "daily_open_limit": db.get_setting("daily_open_limit", 20000),
+            **limits,
             "groups_total": groups,
             "tags_total": tags,
             "proxies_total": proxy_total,

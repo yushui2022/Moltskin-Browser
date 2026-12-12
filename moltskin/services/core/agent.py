@@ -23,9 +23,9 @@ from . import (
 
 from .agent_memory import (  # noqa: F401
     _GENERIC_GREETINGS,
+    _advance_window_sop,
     _clean_auto_title,
     _clean_markdown_snippet,
-    _ensure_window_memory_schema,
     _local_hhmm,
     _ordered_profiles_with_seq,
     _profile_brief,
@@ -165,9 +165,12 @@ def build_scoped_llm_messages(
         if pid and pid not in relevant_ids:
             relevant_ids.append(pid)
 
-    # Also include any profile that has stored persona/facts (up to 12) so the Agent always knows user personas
-    if len(relevant_ids) < 12:
-        for mem_item in list_window_memories():
+    # One consistent read per model round. Keep discovery for unbound requests,
+    # but don't pad a pinned task with unrelated profiles and their histories.
+    memories = list_window_memories(profile_ids=relevant_ids if pinned_profile_ids else None)
+    by_id = {memory["profile_id"]: memory for memory in memories}
+    if not pinned_profile_ids and len(relevant_ids) < 12:
+        for mem_item in memories:
             if mem_item["has_memory"] and mem_item["profile_id"] not in relevant_ids:
                 relevant_ids.append(mem_item["profile_id"])
                 if len(relevant_ids) >= 12:
@@ -206,7 +209,7 @@ def build_scoped_llm_messages(
     if pinned_profile_ids:
         pinned_labels = []
         for pid in pinned_profile_ids:
-            p = _profile_brief(pid)
+            p = by_id[pid]["profile"] if pid in by_id else None
             if p:
                 pinned_labels.append(
                     f"- 序号 #{p['seq']} `{p['id']}` 「{p['name']}」 ({p['social_platform'] or 'web'} {p['account_username']} · 状态:{p['status']})"
@@ -216,11 +219,13 @@ def build_scoped_llm_messages(
 
     mem_lines: list[str] = []
     for pid in relevant_ids:
-        mem = get_window_memory(pid)
+        mem = by_id.get(pid)
+        if mem is None:
+            continue
         prof = mem["profile"]
         if not prof:
             continue
-        if not (mem["persona"] or mem["sop_playbook"] or mem["facts"] or mem["recent"] or pid in pinned_profile_ids):
+        if not (mem["has_memory"] or pid in pinned_profile_ids):
             continue
         header = f"### [窗口 #{prof['seq']} `{pid}` · {prof['name']} · {prof['social_platform'].upper() or 'WEB'} {prof['account_username']}]"
         parts = [header]
@@ -230,8 +235,12 @@ def build_scoped_llm_messages(
             indented_sop = "\n  ".join(line.strip() for line in mem["sop_playbook"].splitlines() if line.strip())
             parts.append(f"- 标准操作流程 (SOP)：\n  {indented_sop}")
         if mem["facts"]:
-            facts_str = "；".join(f"{f['key']}={f['value']}" for f in mem["facts"][:10])
+            facts = mem["facts"]
+            shown = facts if pid in pinned_profile_ids or pid in touched_profile_ids else facts[:10]
+            facts_str = "；".join(f"{f['key']}={f['value']}" for f in shown)
             parts.append(f"- 独立记忆规则：{facts_str}")
+            if len(shown) < len(facts):
+                parts.append("- 其余规则请用 read_window_memory 查询：" + "、".join(f["key"] for f in facts[10:]))
         if mem["last_url"]:
             parts.append(f"- 上次停留页面：{mem['last_url']}")
         if mem["recent"]:
@@ -902,7 +911,7 @@ def maybe_schedule_post_turn_sop_distill(
         if not traces:
             return []
 
-        candidates: list[tuple[str, dict[str, Any], list[str], str]] = []
+        candidates: list[tuple[dict[str, Any], list[str]]] = []
         for pid, raw_steps in traces.items():
             # Require >= 3 successful browser RPA steps and >= 2 distinct action kinds (skip pure scroll/snapshot)
             kinds = {k for k, _ in raw_steps}
@@ -923,46 +932,42 @@ def maybe_schedule_post_turn_sop_distill(
                 if runs_now >= SOP_COOLDOWN_RUNS or _sop_cooldown_elapsed(str(mem.get("sop_updated_at") or "")):
                     should_run = True
                 else:
-                    upsert_window_memory(pid, sop_runs_since=runs_now)
+                    _advance_window_sop(mem)
                     should_run = False
 
             if should_run:
                 step_lines = [desc for _, desc in raw_steps[:16]]
-                candidates.append((pid, prof, step_lines, existing_sop))
+                candidates.append((mem, step_lines))
                 if len(candidates) >= 2:
                     break
 
         if not candidates:
             return []
 
-        def _worker(items: list[tuple[str, dict[str, Any], list[str], str]]) -> None:
-            for pid, prof, step_lines, existing_sop in items:
+        def _worker(items: list[tuple[dict[str, Any], list[str]]]) -> None:
+            for memory, step_lines in items:
+                pid = memory["profile_id"]
                 with _SOP_DISTILL_LOCK:
                     if pid in _ACTIVE_SOP_DISTILL_PIDS:
                         continue
                     _ACTIVE_SOP_DISTILL_PIDS.add(pid)
                 try:
                     new_sop = eff_distill(
-                        profile=prof,
+                        profile=memory["profile"],
                         user_goal=user_goal,
                         step_lines=step_lines,
-                        existing_sop=existing_sop,
+                        existing_sop=memory["sop_playbook"],
                         api_key=api_key,
                     )
                     if new_sop and new_sop.strip() and new_sop.strip().upper() != "SKIP":
-                        upsert_window_memory(
-                            pid,
-                            sop_playbook=new_sop.strip(),
-                            sop_updated_at=db.now(),
-                            sop_runs_since=0,
-                        )
+                        _advance_window_sop(memory, new_sop)
                 except Exception:  # noqa: BLE001
                     pass
                 finally:
                     with _SOP_DISTILL_LOCK:
                         _ACTIVE_SOP_DISTILL_PIDS.discard(pid)
 
-        scheduled_pids = [it[0] for it in candidates]
+        scheduled_pids = [memory["profile_id"] for memory, _ in candidates]
         if run_async:
             threading.Thread(target=_worker, args=(candidates,), name="moltskin-sop-distill", daemon=True).start()
         else:
@@ -1095,6 +1100,9 @@ class AgentOrchestrator:
                     "items": [{ik: iv for ik, iv in it.items() if ik != "preview_image"} for it in copy_ev["card"]["items"]],
                 }
             slim_ui.append(copy_ev)
+        # Live previews have already been streamed. Keep only the same UI history
+        # that can be restored from disk, without trimming the model conversation.
+        sess.ui_events = slim_ui
         trimmed_msgs = _trim_messages_preserving_turns(sess.messages, limit=60)
         if sess.pending is None:
             trimmed_msgs = _sanitize_tool_call_history(trimmed_msgs)
@@ -1176,7 +1184,11 @@ class AgentOrchestrator:
             sess.approved_profiles_in_turn.clear()
 
             if pinned_profile_ids is not None:
-                sess.pinned_profile_ids = [str(x).strip() for x in pinned_profile_ids if str(x).strip()]
+                pins = [str(x).strip() for x in pinned_profile_ids if str(x).strip()]
+                if pins and pins != sess.pinned_profile_ids:
+                    # A new explicit selection supersedes previous turns' implicit scope.
+                    sess.touched_profile_ids.clear()
+                sess.pinned_profile_ids = pins
                 sess.touched_profile_ids.update(sess.pinned_profile_ids)
 
             if sess.pending is not None:
@@ -1208,10 +1220,12 @@ class AgentOrchestrator:
                 if derived and derived != "新对话":
                     sess.title = derived
 
-            cfg = get_agent_config()
-            eff_mode = mode if mode in AGENT_MODES else cfg["mode"]
+            settings = db.get_settings({SETTING_MODE: "confirm_account", "agent_local_only": False})
+            eff_mode = mode if mode in AGENT_MODES else settings[SETTING_MODE]
+            if eff_mode not in AGENT_MODES:
+                eff_mode = "confirm_account"
             resolved = resolve_model_target(model)
-            local_only = bool(db.get_setting("agent_local_only", False)) or os.environ.get("MOLTSKIN_AGENT_LOCAL_ONLY", "").strip() == "1"
+            local_only = bool(settings["agent_local_only"]) or os.environ.get("MOLTSKIN_AGENT_LOCAL_ONLY", "").strip() == "1"
             if local_only and not is_local_llm_url(str(resolved.get("base_url") or "")):
                 raise AgentError(
                     "已开启「禁止上云」本地安全模式，当前模型接口为远程云端地址，已阻止发送数据。请切换至本地 Ollama / LM Studio 或关闭禁止上云开关。"

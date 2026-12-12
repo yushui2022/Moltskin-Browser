@@ -238,17 +238,10 @@ async function startProfile(id, opts = {}) {
       method: "POST",
       body: JSON.stringify({ background: Boolean(opts.background) }),
     });
-    if (opts.openLive) {
-      closeModal("launchMask");
-      await refresh({ silent: true });
-      openLiveViewport(id);
-      return;
-    }
     if (visible()) closeModal("launchMask");
-    toast(result?.state === "running" ? `「${profile.name}」已启动` : `「${profile.name}」已提交启动请求`);
-    await refresh({ silent: true });
-    dockWindowInRightMonitor(id, { expandDock: true, silent: true });
-    return;
+    if (!opts.openLive) {
+      toast(result?.state === "running" ? `「${profile.name}」已启动` : `「${profile.name}」已提交启动请求`);
+    }
   } catch (err) {
     if (visible()) {
       $("launchTitle").textContent = "启动失败";
@@ -259,10 +252,13 @@ async function startProfile(id, opts = {}) {
     } else {
       toast(`「${profile.name}」启动失败：${err.message}`, true);
     }
+    return;
   } finally {
     state.busy.delete(id);
     await refresh();
   }
+  if (opts.openLive) openLiveViewport(id);
+  else dockWindowInRightMonitor(id, { expandDock: true, silent: true });
 }
 async function stopProfile(id) {
   state.busy.add(id); renderList();

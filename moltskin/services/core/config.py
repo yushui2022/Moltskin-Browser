@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path, PureWindowsPath
+import stat
 from typing import Literal, get_args
 from urllib.parse import urlsplit
 from zoneinfo import available_timezones
@@ -229,6 +230,9 @@ def validate_chromium_user_agent(value: str) -> str:
     return value
 
 
+MAX_STARTUP_URLS = 10
+
+
 def validate_startup_urls(value: list[str]) -> list[str]:
     if not isinstance(value, list):
         raise ValueError("自定义启动网址必须是列表。")
@@ -246,8 +250,8 @@ def validate_startup_urls(value: list[str]) -> list[str]:
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("启动网址必须以 http:// 或 https:// 开头并包含有效域名。")
         cleaned.append(url)
-    if len(cleaned) > 10:
-        raise ValueError("自定义启动网址最多支持 10 个标签页。")
+    if len(cleaned) > MAX_STARTUP_URLS:
+        raise ValueError(f"自定义启动网址最多支持 {MAX_STARTUP_URLS} 个标签页。")
     return cleaned
 
 
@@ -280,6 +284,14 @@ def ensure_dirs() -> None:
     startup; a directory owned by another account is left untouched.
     """
     for path in (DATA_DIR, PROFILES_DIR, RUN_DIR, LOG_DIR, SELFTEST_DIR):
+        # This runs on every SQLite connection. Avoid changing directory
+        # metadata on reads while still repairing missing or loosened paths.
+        try:
+            mode = path.stat().st_mode
+            if stat.S_ISDIR(mode) and stat.S_IMODE(mode) == 0o700:
+                continue
+        except FileNotFoundError:
+            pass
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             path.chmod(0o700)

@@ -601,7 +601,11 @@ def _launch_impl(
 
     session_id = f"ss_{os.urandom(6).hex()}"
     log_path = config.RUN_DIR / f"{session_id}.log"
-    headless = config.FORCE_HEADLESS or bool(profile["headless"]) or bool(db.get_setting("headless", False))
+    launch_settings = db.get_settings({
+        "headless": False, "open_manager_on_launch": True,
+        "port_scan_protection": True, "port_scan_allowlist": "",
+    })
+    headless = config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
 
     bridge = None
     try:
@@ -657,24 +661,32 @@ def _launch_impl(
             webrtc_public_ip = candidate_ip
     startup_urls = json.loads(profile["startup_urls"] or "[]")
     hibernated_tabs_raw = json.loads(profile["hibernated_tabs"] or "[]") if profile["hibernated_at"] else []
-    restored_hib_urls = [
-        str(t.get("url")).strip()
-        for t in hibernated_tabs_raw
-        if isinstance(t, dict) and str(t.get("url") or "").strip().startswith(("http://", "https://"))
-    ]
+    restored_hib_urls = []
+    for tab in hibernated_tabs_raw:
+        if not isinstance(tab, dict):
+            continue
+        try:
+            restored_hib_urls.extend(config.validate_startup_urls([tab.get("url")]))
+        except ValueError:
+            # One unsupported tab must not make the entire profile unlaunchable.
+            continue
     effective_custom_urls = (
         startup_urls
         if profile["startup_page"] == "custom"
         else restored_hib_urls
     )
     pending_session_cookies = cookie_store.read_pending_session_cookies(profile_dir)
-    deferred_startup_urls = (
-        list(effective_custom_urls)
-        if (effective_custom_urls and pending_session_cookies)
-        else []
+    # Chromium rejects multiple command-line targets in headless mode. Reuse
+    # the existing post-connect path for these and for larger saved tab sets.
+    needs_tab_restore = profile["startup_page"] != "restore" and (
+        (headless and len(effective_custom_urls) > 1) or len(effective_custom_urls) > config.MAX_STARTUP_URLS
     )
+    deferred_startup_urls = list(effective_custom_urls) if pending_session_cookies or needs_tab_restore else []
+    restoring_saved_tabs = bool(deferred_startup_urls and restored_hib_urls and profile["startup_page"] != "custom")
 
     try:
+        if deferred_startup_urls and profile["startup_page"] == "custom":
+            deferred_startup_urls = config.validate_startup_urls(deferred_startup_urls)
         front_pid = capture_frontmost_pid() if (background and not headless) else 0
         process_env = chromium.launch_environment(effective_timezone)
         store_gate_active = (
@@ -688,7 +700,7 @@ def _launch_impl(
             and not restored_hib_urls
             and config.OPEN_MANAGER
             and profile["startup_page"] == "default"
-            and db.get_setting("open_manager_on_launch", True)
+            and launch_settings["open_manager_on_launch"]
         )
         workbench_button_url = chromium.workbench_url(session_id)
         eff_dock_badge, eff_toolbar_label, eff_badge_color = derive_profile_badges(profile, window_seq)
@@ -735,8 +747,8 @@ def _launch_impl(
             dock_badge=eff_dock_badge,
             profile_label=eff_toolbar_label,
             badge_color=eff_badge_color,
-            port_scan_protection=bool(db.get_setting("port_scan_protection", True)),
-            port_scan_allowlist=str(db.get_setting("port_scan_allowlist", "") or ""),
+            port_scan_protection=bool(launch_settings["port_scan_protection"]),
+            port_scan_allowlist=str(launch_settings["port_scan_allowlist"] or ""),
         )
     except BlockingIOError as exc:
         _close_bridge(session_id)
@@ -801,7 +813,8 @@ def _launch_impl(
         active_count = conn.execute(
             "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting','running','stopping')"
         ).fetchone()["n"]
-        max_concurrent = int(db.get_setting("max_concurrent", 10))
+        limits = db.get_settings({"max_concurrent": 10, "daily_open_limit": 20000}, conn=conn)
+        max_concurrent = int(limits["max_concurrent"])
         if active_count >= max_concurrent:
             _close_bridge(session_id)
             raise LaunchError(
@@ -810,7 +823,7 @@ def _launch_impl(
                 429,
             )
 
-        daily_limit = int(db.get_setting("daily_open_limit", 20000))
+        daily_limit = int(limits["daily_open_limit"])
         if daily_limit > 0:
             opened_today = db.count_launches_since(conn, db.today_start_utc())
             if opened_today >= daily_limit:
@@ -899,7 +912,12 @@ def _launch_impl(
             "UPDATE sessions SET state='running', browser_version=? WHERE id=? AND state='starting'",
             (browser_version, session_id),
         ).rowcount
-        if started:
+        if started and restoring_saved_tabs:
+            conn.execute(
+                "UPDATE profiles SET browser_version=? WHERE id=? AND last_session_id=?",
+                (browser_version, profile_id, session_id),
+            )
+        elif started:
             conn.execute(
                 "UPDATE profiles SET browser_version=?, hibernated_at=NULL, hibernated_tabs='[]' WHERE id=? AND last_session_id=?",
                 (browser_version, profile_id, session_id),
@@ -942,7 +960,7 @@ def _launch_impl(
 
         Thread(target=_bring_to_foreground, args=(profile_dir, proc.pid), daemon=True).start()
 
-    if pending_session_cookies:
+    if pending_session_cookies or deferred_startup_urls:
         try:
             cdp.apply_session_cookies_and_open(
                 profile_dir,
@@ -950,7 +968,14 @@ def _launch_impl(
                 deferred_startup_urls,
                 timeout=8.0,
             )
-            cookie_store.clear_pending_session_cookies(profile_dir)
+            if pending_session_cookies:
+                cookie_store.clear_pending_session_cookies(profile_dir)
+            if restoring_saved_tabs:
+                with db.session() as conn:
+                    conn.execute(
+                        "UPDATE profiles SET hibernated_at=NULL, hibernated_tabs='[]' WHERE id=? AND last_session_id=?",
+                        (profile_id, session_id),
+                    )
         except Exception:  # noqa: BLE001 - fake test binaries without CDP still start cleanly
             pass
 
@@ -990,7 +1015,20 @@ def stop_profile(profile_id: str, actor: str = "local") -> dict:
     return stop(row["id"], actor=actor)
 
 
-def stop(session_id: str, actor: str = "local") -> dict:
+def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> None:
+    # Hibernation gets a second chance on failure, never two successful writes.
+    for _ in range(2 if retry else 1):
+        try:
+            live = cdp.export_live_cookies(profile_dir)
+            if live:
+                persistent = [item for item in live if item.get("expires", -1) != -1]
+                cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
+            return
+        except Exception:  # noqa: BLE001 - shutdown must still work when CDP is gone
+            continue
+
+
+def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False) -> dict:
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         session = conn.execute(
@@ -1015,15 +1053,7 @@ def stop(session_id: str, actor: str = "local") -> dict:
     if not alive:
         _recover_exit(session, "PROCESS_GONE", "进程已退出")
     elif _session_alive(session):
-        try:
-            live_cookies = cdp.export_live_cookies(Path(session["user_data_dir"]))
-            if live_cookies:
-                persistent_live = [c for c in live_cookies if c.get("expires", -1) != -1]
-                cookie_store.save_portable_chromium_cookies(
-                    Path(session["user_data_dir"]), persistent_live
-                )
-        except Exception:  # noqa: BLE001 - best-effort portable cookie snapshot
-            pass
+        _save_portable_snapshot(Path(session["user_data_dir"]), retry=retry_snapshot)
         # CDP Browser.close is graceful on every platform and is the only
         # graceful option for headless profiles, which have no window to close.
         cdp.close_browser(Path(session["user_data_dir"]))
@@ -1135,9 +1165,16 @@ def cleanup_browser_orphans() -> int:
     return cleaned
 
 
-def _reap_missing(code: str, message: str) -> int:
+def _reap_missing(code: str, message: str, profile_ids: list[str] | None = None) -> int:
+    query = SESSION_QUERY + "WHERE s.state IN ('starting','running','stopping')"
+    params = ()
+    if profile_ids is not None:
+        if not profile_ids:
+            return 0
+        query += " AND s.profile_id IN (SELECT value FROM json_each(?))"
+        params = (json.dumps(profile_ids),)
     with db.session() as conn:
-        rows = conn.execute(SESSION_QUERY + "WHERE s.state IN ('starting','running','stopping')").fetchall()
+        rows = conn.execute(query, params).fetchall()
     cleaned = 0
     for row in rows:
         if not _session_alive(row):
@@ -1214,9 +1251,9 @@ def check_closed_macos_windows(*, force_platform: bool = False) -> list[str]:
     return closed_ids
 
 
-def reap_stale() -> int:
-    """回收失效会话；保留新启动的会话及其环境状态。"""
-    return _reap_missing("PROCESS_GONE", "进程已退出")
+def reap_stale(*, profile_ids: list[str] | None = None) -> int:
+    """Check only the requested windows on targeted reads. Lifecycle sweeps still check all."""
+    return _reap_missing("PROCESS_GONE", "进程已退出", profile_ids)
 
 
 def cleanup_orphans() -> int:

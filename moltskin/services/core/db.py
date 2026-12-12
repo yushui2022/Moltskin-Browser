@@ -270,7 +270,6 @@ CREATE TABLE IF NOT EXISTS agent_threads (
   updated_at      TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_agent_threads_updated ON agent_threads(updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS ops_calendar_tasks (
   id                 TEXT PRIMARY KEY,
@@ -1642,6 +1641,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if thread_columns and name not in thread_columns:
             conn.execute(f"ALTER TABLE agent_threads ADD COLUMN {name} {ddl}")
+    # Old databases have no pinned column until the migration above.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_threads_pinned_updated ON agent_threads(pinned DESC, updated_at DESC)"
+    )
 
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(profiles)")}
     additions = {
@@ -1946,15 +1949,26 @@ def _migrate(conn: sqlite3.Connection) -> None:
     )
 
 
+def get_settings(defaults: dict[str, Any], *, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """Read a group of settings in one statement, without caching across requests."""
+    if not defaults:
+        return {}
+    if conn is None:
+        with session() as owned:
+            return get_settings(defaults, conn=owned)
+    result = {key: config.DEFAULTS.get(key, default) for key, default in defaults.items()}
+    placeholders = ",".join("?" for _ in defaults)
+    for row in conn.execute(f"SELECT key, value FROM settings WHERE key IN ({placeholders})", tuple(defaults)):
+        key = row["key"]
+        try:
+            result[key] = json.loads(row["value"])
+        except json.JSONDecodeError:
+            result[key] = defaults[key]
+    return result
+
+
 def get_setting(key: str, default: Any = None) -> Any:
-    with session() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    if row is None:
-        return config.DEFAULTS.get(key, default)
-    try:
-        return json.loads(row["value"])
-    except json.JSONDecodeError:
-        return default
+    return get_settings({key: default})[key]
 
 
 def set_setting(key: str, value: Any) -> None:

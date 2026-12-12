@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 from threading import Thread
 import time
@@ -11,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from chromium import native as chromium_native
-from moltskin.services.core import cdp, chromium, chromium_presets, config, db, launcher, main
+from moltskin.services.core import cdp, chromium, chromium_presets, config, db, launcher, main, memory_governor
 from moltskin.services.core.security import get_token
 
 
@@ -150,6 +151,49 @@ class _QuietHandler(BaseHTTPRequestHandler):
 
     def log_message(self, *_args):
         return
+
+
+@pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="requires native Chromium")
+@pytest.mark.parametrize("tab_count", [2, 12])
+def test_headless_tabs_survive_hibernation(api, tab_count):
+    profile = api.post(
+        "/api/v1/profiles", json={"name": "restore tabs", "headless": True, "startup_page": "blank"},
+    ).raise_for_status().json()["data"]
+    pid = profile["id"]
+    directory = config.stored_profile_directory(pid, profile["user_data_dir"])
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _QuietHandler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    urls = [f"http://127.0.0.1:{server.server_port}/{i}" for i in range(tab_count)]
+
+    def wait_for_tabs(expected):
+        deadline = time.monotonic() + 8
+        actual = []
+        while time.monotonic() < deadline:
+            actual = [p["url"] for p in cdp.list_pages(directory) if p["url"].startswith("http")]
+            if sorted(actual) == sorted(expected):
+                return
+            time.sleep(0.05)
+        assert sorted(actual) == sorted(expected)
+
+    session = None
+    try:
+        session = launcher.launch(pid, background=True)
+        cdp.navigate(directory, urls[0], wait_until="load")
+        for url in urls[1:]:
+            cdp.new_page(directory, url)
+        cdp.new_page(directory, urls[0])
+        wait_for_tabs([*urls, urls[0]])
+        hibernated = memory_governor.hibernate_profile(pid, reason="idle_timeout")
+        assert sorted(tab["url"] for tab in hibernated["saved_tabs"]) == sorted(urls)
+        session = launcher.launch(pid, background=True)
+        wait_for_tabs(urls)
+        with db.session() as conn:
+            assert conn.execute("SELECT hibernated_at FROM profiles WHERE id=?", (pid,)).fetchone()[0] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        if session is not None:
+            launcher.stop(session["session_id"])
 
 
 @pytest.mark.skipif(

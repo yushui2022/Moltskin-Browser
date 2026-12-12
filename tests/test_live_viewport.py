@@ -11,6 +11,33 @@ from moltskin.services.core.security import get_token
 pytestmark = pytest.mark.usefixtures("data_dir")
 
 
+def test_passive_viewer_grace_period_is_per_attachment(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    manager = live_view.LiveViewportManager()
+    relay = SimpleNamespace(
+        _ws_attach_pending=True, is_alive=True, has_ws_clients=False, snapshot_state=lambda: {},
+    )
+    monkeypatch.setattr(manager, "get_or_create", lambda *args, **kwargs: relay)
+    monkeypatch.setattr(manager, "_ensure_ws_server", lambda: SimpleNamespace(port=1))
+    waits = []
+
+    def attach(delay):
+        waits.append(delay)
+        relay.has_ws_clients = True
+
+    monkeypatch.setattr(live_view.time, "sleep", attach)
+    manager.ensure_passive_ready("one", tmp_path)
+    assert len(waits) == 1
+    relay.has_ws_clients = False
+    for _ in range(4):
+        assert manager.ensure_passive_ready("one", tmp_path) is relay
+    assert len(waits) == 1
+    manager.create_ws_session("one", tmp_path, passive=True)
+    manager.ensure_passive_ready("one", tmp_path)
+    assert len(waits) == 2
+
+
 def test_live_view_normalize_url():
     assert live_view._normalize_url("x.com") == "https://x.com"
     assert live_view._normalize_url("https://facebook.com") == "https://facebook.com"

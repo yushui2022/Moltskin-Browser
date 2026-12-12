@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import secrets
+import sqlite3
 import string
 import uuid
 from typing import Any
@@ -407,19 +409,39 @@ def sync_profile_platform_credentials(
 
 def profile_platform_accounts_summary(row: Any) -> dict[str, dict[str, Any]]:
     """Return `{platform_key: {platform, username, has_password, has_totp}}` for a profile row."""
+    with db.session() as conn:
+        return profile_platform_accounts_summaries(conn, [row])[row["id"]]
+
+
+def profile_platform_accounts_summaries(
+    conn: sqlite3.Connection, rows: list[sqlite3.Row],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Read only the requested page, preserving newest-per-platform and legacy fallbacks."""
+    if not rows:
+        return {}
+    grouped: dict[str, list[sqlite3.Row]] = {row["id"]: [] for row in rows}
+    try:
+        _ensure_table(conn)
+        items = conn.execute(
+            """SELECT profile_id, platform, site_url, username,
+                      password_enc != '' AS has_password, totp_secret_enc != '' AS has_totp
+               FROM vault_items
+               WHERE profile_id IN (SELECT value FROM json_each(?))
+               ORDER BY updated_at DESC""",
+            (json.dumps(list(grouped)),),
+        ).fetchall()
+    except sqlite3.Error:
+        # A legacy or unavailable vault must not prevent listing the profiles.
+        items = []
+    for item in items:
+        grouped[item["profile_id"]].append(item)
+    return {row["id"]: _platform_accounts_summary(row, grouped[row["id"]]) for row in rows}
+
+
+def _platform_accounts_summary(row: Any, vrows: list[sqlite3.Row]) -> dict[str, dict[str, Any]]:
     raw_sp = row["social_platform"] if "social_platform" in row.keys() else ""
     plats = social_accounts.parse_platforms(raw_sp)
     out: dict[str, dict[str, Any]] = {}
-    with db.session() as conn:
-        try:
-            _ensure_table(conn)
-            vrows = conn.execute(
-                "SELECT platform, site_url, username, password_enc, totp_secret_enc FROM vault_items "
-                "WHERE profile_id = ? ORDER BY updated_at DESC",
-                (row["id"],),
-            ).fetchall()
-        except Exception:  # noqa: BLE001
-            vrows = []
 
     for vr in vrows:
         try:
@@ -434,8 +456,8 @@ def profile_platform_accounts_summary(row: Any) -> dict[str, dict[str, Any]]:
                 "platform": pk,
                 "site_url": vr["site_url"] or "",
                 "username": vr["username"] or "",
-                "has_password": bool(vr["password_enc"]),
-                "has_totp": bool(vr["totp_secret_enc"]),
+                "has_password": bool(vr["has_password"]),
+                "has_totp": bool(vr["has_totp"]),
             }
 
     row_user = (row["account_username"] or "") if "account_username" in row.keys() else ""

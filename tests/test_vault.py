@@ -98,3 +98,49 @@ def test_vault_crud_encryption_totp_and_profile_import(api):
     # 8. Delete works
     assert api.delete(f"/api/v1/vault/{vid}").status_code == 200
     assert api.post(f"/api/v1/vault/{vid}/reveal").status_code == 404
+
+
+def test_profile_listing_batches_only_visible_vault_rows(api, monkeypatch):
+    ids = [
+        api.post("/api/v1/profiles", json={"name": name}).raise_for_status().json()["data"]["id"]
+        for name in ("A alpha", "B beta", "C gamma", "D delta")
+    ]
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE profiles SET social_platform='x,tiktok', account_username='legacy', "
+            "account_password='opaque' WHERE id=?", (ids[0],),
+        )
+        conn.executemany(
+            "INSERT INTO vault_items(id,title,platform,username,profile_id,password_enc,totp_secret_enc,"
+            "created_at,updated_at) VALUES (?,'test',?,?,?,?,?,'2026',?)",
+            [
+                ("old", "x", "obsolete", ids[0], "opaque", "", "2026-01"),
+                ("new", "x", "", ids[0], "", "opaque", "2026-03"),
+                ("other", "tiktok", "other", ids[0], "opaque", "", "2026-02"),
+                ("off-page", "x", "hidden", ids[-1], "opaque", "", "2026-01"),
+            ],
+        )
+    expected = [api.get(f"/api/v1/profiles/{pid}").raise_for_status().json()["data"] for pid in ids[:3]]
+    reads = []
+    connect = db.connect
+
+    def traced():
+        conn = connect()
+        conn.set_trace_callback(lambda q: reads.append(q) if "FROM vault_items" in q else None)
+        return conn
+
+    monkeypatch.setattr(db, "connect", traced)
+    url = "/api/v1/profiles?sort=name&order=asc&page_size=3"
+    response = api.get(url).raise_for_status()
+    items = response.json()["data"]["items"]
+    assert len(reads) == 1 and ids[-1] not in reads[0]
+    assert items == expected
+    assert "opaque" not in response.text and "obsolete" not in response.text
+    first = items[0]
+    assert first["has_account_password"] and first["has_totp"]
+    assert first["platform_accounts"]["x"]["username"] == "legacy"
+    assert first["platform_accounts"]["tiktok"]["username"] == "other"
+    assert items[1]["platform_accounts"] == {}
+    for option in ("status_only=true", "identity_only=true", "page=99"):
+        api.get(f"{url}&{option}").raise_for_status()
+    assert len(reads) == 1

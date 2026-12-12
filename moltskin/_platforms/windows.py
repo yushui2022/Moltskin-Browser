@@ -382,6 +382,12 @@ class WindowsPlatform(PlatformAdapter):
             return path / "chrome.exe"
         return path
 
+    def chromium_build_files(self, binary: Path) -> tuple[Path, ...]:
+        dll = binary.with_name("chrome.dll")
+        if dll.is_file():
+            return (binary, dll)
+        return (binary, *sorted(binary.parent.glob("[0-9]*/chrome.dll")))
+
     def chromium_catalog_glob(self) -> str:
         return "*/chrome.exe"
 

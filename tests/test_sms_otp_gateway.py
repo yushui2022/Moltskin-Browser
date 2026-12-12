@@ -219,8 +219,9 @@ def test_live_chromium159_sms_otp_segmented_autofill(api, monkeypatch):
         json={"phone": "+14155550777", "content": "您的手机短信登录验证码为 904618，5分钟内有效。"},
     )
 
+    session = None
     try:
-        launcher.launch(pid, background=True)
+        session = launcher.launch(pid, background=True)
         pdir = str(launcher._chromium_directory(main.get_profile_row(pid)))
         cdp.wait_for(pdir, selector="#c5", timeout=10.0)
 
@@ -235,8 +236,8 @@ def test_live_chromium159_sms_otp_segmented_autofill(api, monkeypatch):
         assert joined == "904618"
     finally:
         try:
-            launcher.stop(pid)
-        except Exception:
-            pass
-        srv.shutdown()
-        srv.server_close()
+            if session is not None:
+                launcher.stop(session["session_id"])
+        finally:
+            srv.shutdown()
+            srv.server_close()

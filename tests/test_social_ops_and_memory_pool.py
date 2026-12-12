@@ -21,6 +21,71 @@ def api(data_dir):
         yield client
 
 
+def test_timeout_skips_automatic_hibernation_and_keeps_previous_tabs(api, monkeypatch, tmp_path):
+    pid = api.post("/api/v1/profiles", json={"name": "Active"}).json()["data"]["id"]
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO sessions(id,profile_id,state,started_at) VALUES ('test',?,'running',?)", (pid, db.now())
+        )
+        conn.execute("UPDATE profiles SET hibernated_tabs=? WHERE id=?", ('[{"url":"https://old.test/"}]', pid))
+
+    def timeout(path, *, timeout):
+        assert timeout == 1.8
+        raise TimeoutError()
+
+    monkeypatch.setattr(memory_governor.cdp, "list_pages", timeout)
+    monkeypatch.setattr(launcher, "stop", lambda *args, **kwargs: pytest.fail("must keep window open"))
+    with pytest.raises(launcher.LaunchError) as exc:
+        memory_governor.hibernate_profile(pid, reason="idle_timeout")
+    assert exc.value.code == "TAB_CAPTURE_FAILED"
+    with db.session() as conn:
+        row = conn.execute("SELECT hibernated_tabs, hibernated_at FROM profiles WHERE id=?", (pid,)).fetchone()
+    assert "old.test" in row["hibernated_tabs"]
+    assert row["hibernated_at"] is None
+    monkeypatch.setattr(memory_governor.cdp, "list_pages", lambda *args, **kwargs: [])
+    assert memory_governor.capture_open_tabs(tmp_path) == []
+
+
+@pytest.mark.parametrize("transient_failure", [False, True])
+def test_hibernate_snapshot_retries_only_on_failure(monkeypatch, tmp_path, transient_failure):
+    attempts = []
+    writes = []
+
+    def snapshot(path):
+        attempts.append(path)
+        if transient_failure and len(attempts) == 1:
+            raise TimeoutError
+        return [{"expires": -1}, {"expires": 2000000000}]
+
+    monkeypatch.setattr(launcher.cdp, "export_live_cookies", snapshot)
+    monkeypatch.setattr(launcher.cookie_store, "save_portable_chromium_cookies", lambda path, batch: writes.append(batch))
+    launcher._save_portable_snapshot(tmp_path, retry=True)
+    assert attempts == [tmp_path] * (2 if transient_failure else 1)
+    assert writes == [[{"expires": 2000000000}]]
+
+
+def test_restart_during_hibernation_does_not_close_new_session(api, monkeypatch):
+    pid = api.post("/api/v1/profiles", json={"name": "Restarted"}).json()["data"]["id"]
+    with db.session() as conn:
+        conn.execute("INSERT INTO sessions(id,profile_id,state,started_at) VALUES ('old',?,'running',?)", (pid, db.now()))
+        conn.execute("UPDATE profiles SET status='running', last_session_id='old' WHERE id=?", (pid,))
+
+    def restart(path):
+        with db.session() as conn:
+            conn.execute("UPDATE sessions SET state='stopped' WHERE id='old'")
+            conn.execute("INSERT INTO sessions(id,profile_id,state,started_at) VALUES ('new',?,'running',?)", (pid, db.now()))
+            conn.execute("UPDATE profiles SET last_session_id='new' WHERE id=?", (pid,))
+        return [{"url": "https://old.test/"}]
+
+    monkeypatch.setattr(memory_governor, "capture_open_tabs", restart)
+    with pytest.raises(launcher.LaunchError) as exc:
+        memory_governor.hibernate_profile(pid)
+    assert exc.value.code == "SESSION_CHANGED"
+    with db.session() as conn:
+        assert conn.execute("SELECT state FROM sessions WHERE id='new'").fetchone()[0] == "running"
+        assert conn.execute("SELECT hibernated_at FROM profiles WHERE id=?", (pid,)).fetchone()[0] is None
+
+
 def test_memory_pool_pin_hibernate_and_lru_eviction(api, monkeypatch):
     p1 = api.post("/api/v1/profiles", json={"name": "Win-1-Main", "social_platform": "TikTok"}).json()["data"]
     p2 = api.post("/api/v1/profiles", json={"name": "Win-2-Idle", "social_platform": "X"}).json()["data"]
@@ -49,7 +114,7 @@ def test_memory_pool_pin_hibernate_and_lru_eviction(api, monkeypatch):
         memory_governor._last_activity[p1["id"]] = time.time() - 300
         memory_governor._last_activity[p2["id"]] = time.time() - 120
 
-    # Mock capture_open_tabs & launcher.stop_profile so hibernate works without real OS PIDs
+    # Mock capture_open_tabs & launcher.stop so hibernate works without real OS PIDs
     monkeypatch.setattr(
         memory_governor,
         "capture_open_tabs",
@@ -59,13 +124,15 @@ def test_memory_pool_pin_hibernate_and_lru_eviction(api, monkeypatch):
         ],
     )
 
-    def _fake_stop(pid: str, actor: str = "local"):
+    def _fake_stop(session_id: str, actor: str = "local", *, retry_snapshot=False):
+        assert retry_snapshot and session_id == "ss_mock_2"
         with db.session() as conn:
+            pid = conn.execute("SELECT profile_id FROM sessions WHERE id=?", (session_id,)).fetchone()[0]
             conn.execute("UPDATE sessions SET state='stopped', ended_at=? WHERE profile_id=?", (db.now(), pid))
             conn.execute("UPDATE profiles SET status='ready' WHERE id=?", (pid,))
         return {"profile_id": pid, "state": "stopped"}
 
-    monkeypatch.setattr(launcher, "stop_profile", _fake_stop)
+    monkeypatch.setattr(launcher, "stop", _fake_stop)
     monkeypatch.setattr(launcher, "reap_stale", lambda: 0)
 
     # Cap max_concurrent to 2 -> launching p3 should automatically swap out unpinned p2 (and spare pinned p1!)

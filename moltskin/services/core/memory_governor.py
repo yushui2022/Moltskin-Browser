@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any
 
-from . import cdp, config, cookies as cookie_store, db
+from . import cdp, config, db
 
 TICK_INTERVAL_SEC = 15.0
 MIN_EVICT_IDLE_SEC = 20.0
@@ -255,10 +255,7 @@ def measure_running_memory_mb(session_rows: list[dict[str, Any]]) -> dict[str, i
 def capture_open_tabs(profile_dir: Path) -> list[dict[str, str]]:
     """Snapshot open HTTP/HTTPS tabs via stealth CDP before hibernating."""
     tabs: list[dict[str, str]] = []
-    try:
-        pages = cdp.list_pages(profile_dir, timeout=1.8)
-    except Exception:  # noqa: BLE001
-        return []
+    pages = cdp.list_pages(profile_dir, timeout=1.8)
     seen_urls: set[str] = set()
     for p in pages:
         url = str(p.get("url") or "").strip()
@@ -309,23 +306,26 @@ def hibernate_profile(
             raise launcher.LaunchError("WINDOW_PROTECTED", f"该窗口当前不可自动休眠：{prot}", 409)
 
     profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
-    tabs = capture_open_tabs(profile_dir)
-
     try:
-        live_cookies = cdp.export_live_cookies(profile_dir)
-        if live_cookies:
-            persistent_live = [c for c in live_cookies if c.get("expires", -1) != -1]
-            cookie_store.save_portable_chromium_cookies(profile_dir, persistent_live)
-    except Exception:  # noqa: BLE001
-        pass
+        tabs = capture_open_tabs(profile_dir)
+    except (cdp.CDPError, OSError) as exc:
+        # An unavailable browser is different from one with no restorable tabs.
+        if not force:
+            raise launcher.LaunchError("TAB_CAPTURE_FAILED", "暂时无法读取标签页，已跳过本次休眠", 409) from exc
+        tabs = json.loads(prof["hibernated_tabs"] or "[]")
 
-    launcher.stop_profile(profile_id, actor="memory_governor")
+    # A restart while reading tabs must not close or mark the replacement browser.
+    stopped = launcher.stop(sess["id"], actor="memory_governor", retry_snapshot=True)
+    if stopped["state"] in launcher.ACTIVE_STATES:
+        raise launcher.LaunchError("PROFILE_STOPPING", "窗口还在关闭中，暂未休眠", 409)
     hib_time = db.now()
     with db.session() as conn:
-        conn.execute(
-            "UPDATE profiles SET hibernated_tabs=?, hibernated_at=?, updated_at=? WHERE id=?",
-            (json.dumps(tabs, ensure_ascii=False), hib_time, hib_time, profile_id),
-        )
+        saved = conn.execute(
+            "UPDATE profiles SET hibernated_tabs=?, hibernated_at=?, updated_at=? WHERE id=? AND last_session_id=?",
+            (json.dumps(tabs, ensure_ascii=False), hib_time, hib_time, profile_id, sess["id"]),
+        ).rowcount
+        if not saved:
+            raise launcher.LaunchError("SESSION_CHANGED", "窗口已切换会话，已跳过本次休眠", 409)
 
     with _lock:
         _stats["total_hibernations"] += 1
@@ -372,14 +372,13 @@ def ensure_capacity_for_launch(
     force_evict_idle: bool = False,
 ) -> str | None:
     """If resident windows reached `max_concurrent`, swap out the longest-idle unpinned window."""
-    if not force_evict_idle:
-        if not bool(db.get_setting("memory_governor_enabled", True)):
-            return None
-        if not bool(db.get_setting("auto_swap_on_cap", True)):
-            return None
-
-    max_conc = max(1, int(db.get_setting("max_concurrent", 10)))
     with db.session() as conn:
+        settings = db.get_settings({
+            "memory_governor_enabled": True, "auto_swap_on_cap": True, "max_concurrent": 10,
+        }, conn=conn)
+        if not force_evict_idle and not (settings["memory_governor_enabled"] and settings["auto_swap_on_cap"]):
+            return None
+        max_conc = max(1, int(settings["max_concurrent"]))
         active_rows = conn.execute(
             "SELECT s.profile_id, s.started_at, p.* FROM sessions s "
             "JOIN profiles p ON p.id = s.profile_id "
@@ -458,13 +457,16 @@ def reclaim_all_idle(*, min_idle_sec: float = 0.0) -> dict[str, Any]:
 
 def pool_status() -> dict[str, Any]:
     """Return full telemetry for the Global Memory Pool & Time-Slice Governor UI."""
-    max_conc = max(1, int(db.get_setting("max_concurrent", 10)))
-    gov_enabled = bool(db.get_setting("memory_governor_enabled", True))
-    idle_min = int(db.get_setting("idle_hibernate_minutes", 20))
-    auto_swap = bool(db.get_setting("auto_swap_on_cap", True))
-    slice_conc = max(1, int(db.get_setting("timeslice_concurrency", 3)))
-
     with db.session() as conn:
+        settings = db.get_settings({
+            "max_concurrent": 10, "memory_governor_enabled": True, "idle_hibernate_minutes": 20,
+            "auto_swap_on_cap": True, "timeslice_concurrency": 3,
+        }, conn=conn)
+        max_conc = max(1, int(settings["max_concurrent"]))
+        gov_enabled = bool(settings["memory_governor_enabled"])
+        idle_min = int(settings["idle_hibernate_minutes"])
+        auto_swap = bool(settings["auto_swap_on_cap"])
+        slice_conc = max(1, int(settings["timeslice_concurrency"]))
         running_rows = conn.execute(
             "SELECT s.id AS session_id, s.profile_id, s.pid, s.started_at, "
             "p.name, p.social_platform, p.account_username, p.pinned_resident "
@@ -556,8 +558,9 @@ def pool_status() -> dict[str, Any]:
 def tick_once() -> dict[str, Any]:
     """Single governor cycle: sweep idle windows + trigger due time-slice tasks."""
     reclaimed_ids: list[str] = []
-    if bool(db.get_setting("memory_governor_enabled", True)):
-        idle_min = int(db.get_setting("idle_hibernate_minutes", 20))
+    settings = db.get_settings({"memory_governor_enabled": True, "idle_hibernate_minutes": 20})
+    if settings["memory_governor_enabled"]:
+        idle_min = int(settings["idle_hibernate_minutes"])
         if idle_min > 0:
             threshold_s = idle_min * 60.0
             with db.session() as conn:
