@@ -28,7 +28,8 @@
   <a href="#核心一可审计的-chromium-1590815459-内核补丁">Chromium 内核补丁</a> ·
   <a href="#核心二本地优先环境管理与自动化控制">本地控制与 MCP</a> ·
   <a href="../../SECURITY.md">安全说明</a> ·
-  <a href="../API.md">API 文档</a>
+  <a href="../API.md">API 文档</a> ·
+  <a href="#用户交流群">用户交流群</a>
 </p>
 
 </div>
@@ -440,6 +441,16 @@ Moltskin/
 ├── web/                      # 零构建控制台前端（index.html）、20 语言 i18n 与起始页
 └── tests/                    # 离线单元/API/安全边界测试与原生 Chromium 回归测试
 ```
+
+## 用户交流群
+
+欢迎扫码加入 **Moltskin 浏览器交流群**，交流指纹配置、多账号防关联经验、AI Agent 自动化玩法及反馈建议（如二维码过期，可在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群二维码）：
+
+<p align="center">
+  <img src="../wechat-group-qr.png" width="240" alt="Moltskin 浏览器微信交流群二维码">
+</p>
+
+---
 
 ## 开源协议
 

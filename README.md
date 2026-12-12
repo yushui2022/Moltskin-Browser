@@ -28,7 +28,8 @@
   <a href="#core-1-patched-chromium-1590815459-kernel">Chromium Patches</a> ·
   <a href="#core-2-local-first-control-plane--automation">Local Control &amp; MCP</a> ·
   <a href="SECURITY.md">Security</a> ·
-  <a href="docs/API.md">API Reference</a>
+  <a href="docs/API.md">API Reference</a> ·
+  <a href="#community--user-group">User Community</a>
 </p>
 
 </div>
@@ -445,6 +446,16 @@ Moltskin/
 ├── web/                      # Zero-build panel UI (index.html), 20-language i18n & start page
 └── tests/                    # Offline unit/API/security tests & native Chromium regression tests
 ```
+
+## Community & User Group
+
+Welcome to join the **Moltskin Browser WeChat User Group** to share fingerprint configurations, multi-account / AI agent workflows, and feature feedback (if the QR code has expired, please open a [GitHub Issue](https://github.com/yushui2022/Moltskin-Browser/issues) for the latest invite):
+
+<p align="center">
+  <img src="docs/wechat-group-qr.png" width="240" alt="Moltskin Browser WeChat User Group QR Code">
+</p>
+
+---
 
 ## License
 
