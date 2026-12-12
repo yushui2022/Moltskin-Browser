@@ -403,21 +403,21 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 
 Measured on the same macOS arm64 machine against `ego-browser 0.6.4.33` (Chromium `158`) using the repeatable loopback fixture ([`scripts/agent_form_bench.py`](scripts/agent_form_bench.py) — full protocol in [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md)). Each round navigates, snapshots, fills two fields, selects a `<select>` option, toggles a checkbox, clicks save, verifies `1|Case|Oslo|de|true` (catching missed inputs or duplicate clicks), then clicks a `140 ms` async details trigger and waits for the result.
 
-> **Auto Dual-Mode Fairness Note**: Moltskin defaults to **`--mode auto`** — automatically using **`fast`** on normal forms/docs/localhost and **`human`** biometrics on social & high-risk platforms. Below shows **before vs. after optimization** in `fast` mode alongside `ego-browser 0.6.4.33` and Moltskin's intentionally unaccelerated `human` biometric reference. Note that the two tools run different Chromium builds (`159` vs. `158`) and window modes; `ego-browser` remains slightly faster on isolated single-step typing/select calls, while Moltskin leads on end-to-end batch pipelines, viewport snapshots, event-driven waits, and multi-window parallelism.
+> **Auto Dual-Mode Fairness Note**: Moltskin defaults to **`--mode auto`** — automatically using **`fast`** on normal forms/docs/localhost and **`human`** biometrics on social & high-risk platforms. Below shows Moltskin in `fast` mode alongside `ego-browser 0.6.4.33` and Moltskin's intentionally unaccelerated `human` biometric reference. Note that the two tools run different Chromium builds (`159` vs. `158`) and window modes; `ego-browser` remains slightly faster on isolated single-step typing/select calls, while Moltskin leads on end-to-end batch pipelines, viewport snapshots, event-driven waits, and multi-window parallelism.
 
-| Benchmark Metric (25-Round Median unless noted) | Moltskin (Before) | Moltskin (Current · `fast`) | `ego-browser 0.6.4.33` | Improvement / Notes |
-| :--- | :---: | :---: | :---: | :--- |
-| **Form fill + select + save + verify (Headless)** | `186 ms` | **`119 ms`** | — | **~36% faster** (`mousemove → mousedown → mouseup → click` & hover-alert safety preserved) |
-| **Full form + `140 ms` async wait (Headless)** | `384 ms` | **`284 ms`** | `~455 ms` | **~26% faster** (~38% faster than `ego-browser` on this fixture) |
-| **Form fill + select + save + verify (Headed)** | `249 ms` | **`152 ms`** | — | **~39% faster** in visible desktop window |
-| **Full form + `140 ms` async wait (Headed)** | `453 ms` | **`328 ms`** (`P95: 372 ms`) | `~455 ms` | **~28% faster** (`P95` cut from `468 ms` → `372 ms`) |
-| **Cross-process CLI attach + snapshot (15 rounds)** | — | **`175 ms`** | `360 ms` | **~2.0× faster** per standalone CLI turn |
-| **4-window parallel snapshot (12 rounds)** | `37 ms` | **`12 ms`** | — | **~3.1× faster** with per-window isolation verified |
-| **Per-action process ownership check (100 runs)** | `3.04 ms` (`ps`) | **`0.017 ms`** (`psutil`) | — | **~180× faster** live PID verification (keeps `ps` fallback) |
-| **Removed/replaced `@ref` fail-fast** | `1,150 ms` | **`48 ms`** | — | **~24× faster**, prevents silent renumbering & mis-clicks |
-| **3,001-button page bottom viewport snapshot (12 rounds)** | Empty list | **`8.5 ms`** | — | `scope="viewport"` filters before `max_elements` truncation |
-| **Tab closed during `wait_for`** | Wait timeout | **`~140 ms`** error | — | Detects closed target immediately without following another tab |
-| **Biometric `human` mode reference (`--paced`, 5 rounds)** | `~5.7 s` | `~5.7 s` | N/A | Intentionally preserves realistic Fitts/Bézier & digraph timings on social/high-risk sites |
+| Benchmark Metric (25-Round Median unless noted) | Moltskin (`fast`) | `ego-browser 0.6.4.33` | Notes |
+| :--- | :---: | :---: | :--- |
+| **Form fill + select + save + verify (Headless)** | **`119 ms`** | — | Preserves `mousemove → mousedown → mouseup → click` order & hover-alert safety |
+| **Full form + `140 ms` async wait (Headless)** | **`284 ms`** | `~455 ms` | ~38% faster than `ego-browser` on this fixture |
+| **Form fill + select + save + verify (Headed)** | **`152 ms`** | — | Visible desktop window |
+| **Full form + `140 ms` async wait (Headed)** | **`328 ms`** (`P95: 372 ms`) | `~455 ms` | ~28% faster than `ego-browser` in visible window |
+| **Cross-process CLI attach + snapshot (15 rounds)** | **`175 ms`** | `360 ms` | ~2.0× faster per standalone CLI turn |
+| **4-window parallel snapshot (12 rounds)** | **`12 ms`** | — | Per-window isolation verified across 4 concurrent tabs |
+| **Per-action process ownership check (100 runs)** | **`0.017 ms`** (`psutil`) | — | Live PID verification on every action (keeps `ps` fallback) |
+| **Removed/replaced `@ref` fail-fast** | **`48 ms`** | — | Prevents silent ref renumbering & accidental mis-clicks |
+| **3,001-button page bottom viewport snapshot (12 rounds)** | **`8.5 ms`** | — | `scope="viewport"` filters visible controls before `max_elements` truncation |
+| **Tab closed during `wait_for`** | **`~140 ms`** error | — | Fails fast with explicit error instead of waiting to timeout or switching tabs |
+| **Biometric `human` mode reference (`--paced`, 5 rounds)** | `~5.7 s` | N/A | Intentionally preserves realistic Fitts/Bézier & digraph timings on social/high-risk sites |
 
 Reproduce locally against any running Moltskin profile:
 
