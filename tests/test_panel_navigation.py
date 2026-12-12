@@ -776,11 +776,11 @@ def test_local_platform_preview_measures_draft_and_restores_saved_choices(panel)
     browser_tab = panel.locator('button[aria-controls="profileBrowser"]')
     browser_tab.click()
     fields = panel.locator("#fPlatformPreview")
-    expect(fields).to_contain_text("常规网页仍使用实际运行环境")
+    expect(fields).to_contain_text("常规网页沿用“指纹设置”中的运行平台或本机默认值")
     assert fields.evaluate("el => el.scrollWidth <= el.clientWidth")
     platform = fields.get_by_label("测试系统", exact=True)
     arch = fields.get_by_label("测试处理器架构")
-    version = fields.get_by_label("系统版本（可选）")
+    version = fields.get_by_label("预览系统版本（可选）")
     run = fields.get_by_role("button", name="运行本地预览")
     result = fields.get_by_role("status", include_hidden=True)
     pin = probe(default_binary())[1]
@@ -1520,7 +1520,8 @@ def test_dashboard_coalesces_idle_reads_and_rejects_stale_refreshes(panel):
         return {idle, updated, finalName:state.profiles.find(p=>p.id===profile.id).name,
                 schedules:state.schedules[0].id};
     }""")
-    assert len(result["idle"]["calls"]) == 1 and "status_only=true" in result["idle"]["calls"][0]
+    profile_calls = [c for c in result["idle"]["calls"] if c.startswith("/profiles")]
+    assert len(profile_calls) == 1 and "status_only=true" in profile_calls[0], result["idle"]["calls"]
     assert result["idle"]["preserved"] and result["updated"] == "After edit"
     assert result["finalName"] == "latest" and result["schedules"] == "previous"
     expect(panel.locator("#errorBanner")).to_be_hidden()

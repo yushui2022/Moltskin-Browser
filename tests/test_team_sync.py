@@ -252,6 +252,9 @@ def test_s3_sigv4_signing_and_webdav_storage_against_local_server():
             self.end_headers()
 
         def do_PROPFIND(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
             req_dir = unquote(self.path).strip("/")
             items_xml = []
             seen_dirs = set()
