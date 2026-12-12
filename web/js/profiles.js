@@ -41,7 +41,12 @@ function regionLabel(value) {
   }
   if (/^(windows|macos|linux|android|ios):/.test(value)) {
     const [os, version, arch] = value.split(":");
-    const name = {windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iOS"}[os] || os;
+    if (os === "windows") {
+      const major = Number(String(version || "").split(".")[0]);
+      const winLabel = major >= 13 ? `Windows 11 (${version})` : `Windows 10 (${version})`;
+      return `${winLabel} · ${arch}`;
+    }
+    const name = {macos: "macOS", linux: "Linux", android: "Android", ios: "iOS"}[os] || os;
     return `${name} ${version} · ${arch}`;
   }
   return regionNames[value] ? regionNames[value] + " · " + value : value;
@@ -57,26 +62,10 @@ function chromiumConfigSummary(p) {
     .filter(Boolean).join(" · ") || "浏览器默认";
 }
 
-function presetScreenSize(preview) {
-  const size = preview?.screen;
-  return typeof size === "string" && /^[1-9]\d*[x×][1-9]\d*$/.test(size) ? size : null;
-}
-
-
 /* ---------------- 创建 / 编辑 ---------------- */
 const editor = $("profileMask");
 const editorNav = editor.querySelector(".editor-nav");
 let profileForm = null;
-
-function newPresetDraftId() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  // LAN dashboards served over HTTP still have getRandomValues.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
-}
 
 function canPreviewPreset() {
   return Boolean(profileForm && !profileForm.id);
@@ -95,7 +84,7 @@ function renderPresetAction() {
 
 $("previewPreset").onclick = async () => {
   if (!canPreviewPreset() || profileForm.saving || profileForm.generatingPreset) return;
-  await applyGeneratedChromiumPreset();
+  if (!await applyGeneratedChromiumPreset()) return;
   showEditorSection("profileBrowser");
   $("fPresetInfo").scrollIntoView({ block: "nearest" });
 };
@@ -155,57 +144,97 @@ function parseStartupUrlsInput(prefix) {
   return raw;
 }
 
+// Share this mapping with batch creation. Only form fields belong in a save request.
+const presetFields = [
+  ...chromiumProfileFields,
+  ...chromiumResourceFields.filter(field => ["HardwareConcurrency", "DeviceMemory"].includes(field.control)),
+  {control: "UserAgent", key: "chromium_user_agent"},
+  {control: "CanvasNoise", key: "chromium_canvas_noise"},
+  {control: "AudioNoise", key: "chromium_audio_noise"},
+  {control: "Geolocation", key: "geolocation"},
+  {control: "WebrtcPolicy", key: "webrtc_policy"},
+];
+
+function selectedBuild(prefix) {
+  const info = state.engine?.chromium;
+  const pin = $(prefix + "ChromiumVersion").value;
+  return pin ? info?.installed_versions?.find(build => build.version === pin) : info;
+}
+
+function presetControls(prefix) {
+  const build = selectedBuild(prefix);
+  return presetFields.filter(field => {
+    const control = $(prefix + field.control);
+    if (control.disabled || (build?.version && build["supports_" + field.key] === false)) return false;
+    if (field.key === "geolocation") return !control.querySelector('[value="auto"]')?.disabled;
+    if (field.key === "webrtc_policy") return !control.querySelector('[value="proxy"]')?.disabled;
+    return true;
+  });
+}
+
+function readEditorPreset() {
+  const values = {};
+  for (const field of presetFields) {
+    const control = $("f" + field.control);
+    values[field.key] = control.type === "checkbox" ? control.checked :
+      field.unit ? Number(control.value) : control.value;
+  }
+  return values;
+}
+
 async function applyGeneratedChromiumPreset(osFamily = null) {
-  const family = osFamily || $("fPresetOsFamily").value || "auto";
-  const btn = $("fGenerateChromiumPreset");
-  const locked = $("fLocalFonts").disabled;
-  if (locked) return;
-  if (profileForm) profileForm.generatingPreset = true;
-  btn.disabled = true;
+  const form = profileForm;
+  if (!form || form.saving || form.generatingPreset || $("fLocalFonts").disabled) return false;
+  const selection = () => JSON.stringify([
+    $("fPresetOsFamily").value, $("fChromiumVersion").value, $("fProxy").value, readEditorPreset(),
+  ]);
+  const before = selection();
+  form.generatingPreset = true;
+  $("fGenerateChromiumPreset").disabled = true;
   renderPresetAction();
   try {
     const preset = await api("/chromium/fingerprint-preset", {
       method: "POST",
       body: JSON.stringify({
-        os_family: family,
+        os_family: osFamily || $("fPresetOsFamily").value || "auto",
         chromium_version: $("fChromiumVersion").value || "",
-        proxy_id: $("fProxy")?.value || null,
+        proxy_id: $("fProxy").value || null,
       }),
     });
-    $("fUserAgent").value = preset.chromium_user_agent || "";
+    if (profileForm !== form || $("fLocalFonts").disabled) return false;
+    if (selection() !== before) {
+      toast("生成期间设置已变更，已保留你的编辑。请按需重新生成。");
+      return false;
+    }
+    const fields = presetControls("f");
+    for (const field of fields) {
+      const control = $("f" + field.control);
+      const value = preset[field.key];
+      if (value == null) continue;
+      // Valid IANA zones may be absent from the short list of common choices.
+      if (field.key === "browser_timezone" && value && !Array.from(control.options).some(o => o.value === value)) {
+        control.add(new Option(regionLabel(value), value));
+      }
+      if (control.type === "checkbox") control.checked = Boolean(value);
+      else control.value = String(value);
+    }
     validateUserAgent("f");
-    if (!$("fChromiumPlatform").disabled) $("fChromiumPlatform").value = preset.chromium_platform || "";
-    if (!$("fChromiumWebgl").disabled) $("fChromiumWebgl").value = preset.chromium_webgl || "";
-    if (!$("fChromiumScreen").disabled) $("fChromiumScreen").value = preset.chromium_screen || "";
-    if (!$("fBrowserWindowSize").disabled) $("fBrowserWindowSize").value = preset.browser_window_size || "";
-    if (!$("fBrowserLanguage").disabled && preset.browser_language) {
-      $("fBrowserLanguage").value = preset.browser_language;
-    }
-    if (!$("fBrowserTimezone").disabled && preset.browser_timezone) {
-      $("fBrowserTimezone").value = preset.browser_timezone;
-    }
-    if (!$("fHardwareConcurrency").disabled) $("fHardwareConcurrency").value = String(preset.chromium_hardware_concurrency || 0);
-    if (!$("fDeviceMemory").disabled) $("fDeviceMemory").value = String(preset.chromium_device_memory || 0);
-    if (!$("fCanvasNoise").disabled) $("fCanvasNoise").checked = Boolean(preset.chromium_canvas_noise);
-    if (!$("fAudioNoise").disabled) $("fAudioNoise").checked = Boolean(preset.chromium_audio_noise);
-    if (!$("fGeolocation").disabled && !$("fGeolocation").querySelector('[value="auto"]')?.disabled) {
-      $("fGeolocation").value = preset.geolocation || "auto";
-      toggleGeoCustomFields("f");
-    }
-    if (!$("fWebrtcPolicy").disabled && !$("fWebrtcPolicy").querySelector('[value="proxy"]')?.disabled) {
-      $("fWebrtcPolicy").value = preset.webrtc_policy || "proxy";
-    }
-    if (profileForm) profileForm.generatedBundle = preset;
-    const modeTag = preset.cross_os_simulated ? "跨系统兼容模拟（高风控建议选跟随本机原生系统）" : "原生同宿主真机规格";
-    $("fChromiumPresetLabel").textContent = `已套用：${preset.template_label} · ${modeTag}`;
-    renderEditorPreset(preset);
+    toggleGeoCustomFields("f");
+    form.generatedBundle = preset;
+    form.generatedVersion = $("fChromiumVersion").value;
+    form.generatedProxy = $("fProxy").value;
+    form.partialPreset = fields.length !== presetFields.length;
     renderEditorSettings();
+    return true;
   } catch (err) {
-    toast(err.message, true);
+    if (profileForm === form) toast(err.message, true);
+    return false;
   } finally {
-    if (profileForm) profileForm.generatingPreset = false;
-    btn.disabled = $("fLocalFonts").disabled;
-    renderPresetAction();
+    if (profileForm === form) {
+      form.generatingPreset = false;
+      $("fGenerateChromiumPreset").disabled = $("fLocalFonts").disabled;
+      renderPresetAction();
+    }
   }
 }
 
@@ -230,6 +259,8 @@ function renderEditorSettings() {
     .filter(control => Number(control.value)).map(control => control.selectedOptions[0].text);
   if ($("fHardwareReporting").value === "limited") hardwareSummary.unshift("硬件读数受限");
   $("fHardwareSummary").textContent = hardwareSummary.join(" · ") || "由 Chromium 分配";
+  renderPresetHints("f");
+  renderEditorPreset();
 }
 function generateRandomProfileName(platforms = []) {
   const existing = new Set((state.profiles || []).map(p => String(p.name || "").trim().toLowerCase()));
@@ -265,24 +296,82 @@ function reportNameError(message) {
 $("fName").addEventListener("input", updateEditorName);
 editor.addEventListener("change", renderEditorSettings);
 
-function renderEditorPreset(bundle) {
-  const items = bundle ? [
-    ["画像机型", bundle.template_label],
-    ["运行平台", bundle.chromium_platform ? regionLabel(bundle.chromium_platform) : (bundle.platform || bundle.os)],
-    ["显卡渲染", bundle.chromium_webgl ? webglLabel(bundle.chromium_webgl) : bundle.webgl_renderer],
-    ["屏幕 / 窗口", [bundle.chromium_screen && regionLabel(bundle.chromium_screen), bundle.browser_window_size && ("窗口 " + regionLabel(bundle.browser_window_size)), presetScreenSize(bundle)].filter(Boolean).join(" · ")],
-    ["CPU / 内存", [bundle.chromium_hardware_concurrency && `${bundle.chromium_hardware_concurrency} 核`, bundle.chromium_device_memory && `${bundle.chromium_device_memory} GiB`].filter(Boolean).join(" · ")],
-    ["User-Agent", bundle.chromium_user_agent || bundle.user_agent],
-  ].filter(([, value]) => value) : [];
-  $("fPresetCaption").textContent = profileForm?.id ? "已保存的环境指纹摘要" : "本次创建将使用的自洽指纹配置";
-  $("fPresetValues").replaceChildren();
-  $("fPresetInfo").hidden = !items.length;
+function presetCompatibilityMessage(platform, webgl, hardwareConcurrency = 0) {
+  const pairError = state.engine?.chromium?.incompatible_presets?.find(rule =>
+    rule.platform === platform && rule.webgl === webgl)?.message || "";
+  if (pairError) return pairError;
+  if (webgl && hardwareConcurrency) {
+    const chip = webglLabel(webgl);
+    const validCores = state.engine?.chromium?.apple_silicon_valid_cores?.[chip];
+    if (Array.isArray(validCores) && validCores.length && !validCores.includes(Number(hardwareConcurrency))) {
+      return `${chip} 机型规格为 ${validCores.map(c => `${c} 核`).join(" / ")}，不能搭配 ${hardwareConcurrency} 核逻辑处理器。`;
+    }
+  }
+  return "";
+}
+
+function renderPresetHints(prefix) {
+  const platform = $(prefix + "ChromiumPlatform").value;
+  const webgl = $(prefix + "ChromiumWebgl").value;
+  const hwControl = $(prefix + "HardwareConcurrency");
+  const hwCores = hwControl ? Number(hwControl.value || 0) : 0;
+  const warning = presetCompatibilityMessage(platform, webgl, hwCores);
+  const hint = $(prefix + "ChromiumWebglHint");
+  const build = selectedBuild(prefix);
+  const chip = webglLabel(webgl);
+  const validCores = chip ? state.engine?.chromium?.apple_silicon_valid_cores?.[chip] : null;
+  const coreTip = (!warning && Array.isArray(validCores) && validCores.length && !hwCores)
+    ? `；建议同步将逻辑处理器设为 ${validCores.map(c => `${c} 核`).join(" / ")} 以匹配 ${chip}，避免与宿主机核数冲突。`
+    : "。";
+  hint.classList.toggle("field-error", Boolean(warning));
+  hint.textContent = warning ||
+    (build?.version && build.supports_chromium_webgl === false ? "所选内核不支持显卡预设，请选择跟随系统。" :
+    $(prefix + "WebglDebugInfo").value === "blocked" ? "已限制网页读取显卡调试信息，3D 渲染仍使用本机图形能力。" :
+    !webgl ? "跟随系统使用本机图形设备。" :
+    `覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位${coreTip}`);
+  const platformHint = $(prefix + "ChromiumPlatformHint");
+  platformHint.textContent = "同步 navigator.platform、UA-CH 与 platformVersion（Windows 11 为 15.0.0/19.0.0，UA 保持标准 Windows NT 10.0）。";
+}
+
+function renderEditorPreset() {
+  if (!profileForm) return;
+  const current = readEditorPreset();
+  const preset = profileForm.generatedBundle;
+  const matches = preset && !profileForm.partialPreset &&
+    profileForm.generatedVersion === $("fChromiumVersion").value &&
+    profileForm.generatedProxy === $("fProxy").value &&
+    presetFields.every(({key}) => current[key] === preset[key]);
+  $("fChromiumPresetLabel").textContent = matches ?
+    `已套用 ${preset.template_label} · ${preset.fidelity_note || "仅供兼容性测试"}` :
+    profileForm.partialPreset ? "部分设置无法应用，请核对当前表单。" :
+    preset ? "已调整预设，以下设置以当前表单为准。" : "按所选平台生成一组可编辑的浏览器设置。";
+  const values = $("fPresetValues");
+  values.replaceChildren();
+  const visible = Boolean(preset || current.chromium_platform || current.chromium_webgl ||
+    current.chromium_screen || current.browser_window_size || current.chromium_user_agent ||
+    current.chromium_hardware_concurrency || current.chromium_device_memory);
+  $("fPresetInfo").hidden = !visible;
+  if (!visible) return;
+  $("fPresetCaption").textContent = $("fLocalFonts").disabled ? "已保存的窗口配置" :
+    profileForm.partialPreset ? "部分预设未应用，请核对以下设置" : "当前表单配置 · 保存后生效";
+  const items = [
+    ["预设机型", matches && preset.template_label],
+    ["运行平台", regionLabel(current.chromium_platform) || "跟随系统"],
+    ["显卡渲染", webglLabel(current.chromium_webgl) || "跟随系统"],
+    ["屏幕 / 窗口", [regionLabel(current.chromium_screen), current.browser_window_size && ("窗口 " + regionLabel(current.browser_window_size))].filter(Boolean).join(" · ")],
+    ["网页硬件设置", [current.chromium_hardware_concurrency && `${current.chromium_hardware_concurrency} 个逻辑处理器`,
+      current.chromium_device_memory && `近似内存 ${current.chromium_device_memory} GiB`].filter(Boolean).join(" · ")],
+    ["语言 / 时区", [regionLabel(current.browser_language), regionLabel(current.browser_timezone)].filter(Boolean).join(" · ")],
+    ["User-Agent", current.chromium_user_agent || "跟随内核默认"],
+    ["配置提示", presetCompatibilityMessage(current.chromium_platform, current.chromium_webgl, current.chromium_hardware_concurrency)],
+  ];
   for (const [label, value] of items) {
+    if (!value) continue;
     const term = document.createElement("dt");
     const description = document.createElement("dd");
     term.textContent = label;
     description.textContent = value;
-    $("fPresetValues").append(term, description);
+    values.append(term, description);
   }
 }
 
@@ -535,8 +624,9 @@ function setEngineFields(prefix, saved = null) {
   }
   if (prefix === "f") {
     $("fPresetOsFamily").disabled = locked;
-    $("fGenerateChromiumPreset").disabled = locked;
+    $("fGenerateChromiumPreset").disabled = locked || Boolean(profileForm?.generatingPreset);
   }
+  if (prefix === "b") renderPresetHints(prefix);
   hint.textContent = chromium && unavailable ? "本机 Chromium 暂不可用，可先保存环境配置。" : "";
   if (chromium && locked) {
     hint.textContent += "关闭此窗口后可修改指纹设置。";
@@ -602,16 +692,19 @@ function engineSettings(prefix, creating) {
 $("fEngine").onchange = () => { clearPlatformPreview(); setEngineFields("f"); toggleGeoCustomFields("f"); renderPresetAction(); };
 $("fGeolocation").onchange = () => toggleGeoCustomFields("f");
 $("bGeolocation").onchange = () => toggleGeoCustomFields("b");
+for (const field of ["ChromiumPlatform", "ChromiumWebgl", "WebglDebugInfo"]) {
+  $("b" + field).addEventListener("change", () => renderPresetHints("b"));
+}
 $("fStartupPage").onchange = () => renderStartupHint("f");
 $("fGenerateChromiumPreset").onclick = () => applyGeneratedChromiumPreset();
 $("bEngine").onchange = () => { setEngineFields("b"); toggleGeoCustomFields("b"); renderStartupHint("b"); };
 $("bHeadless").onchange = $("bStartupPage").onchange = () => renderStartupHint("b");
 for (const prefix of ["f", "b"]) {
   $(prefix + "PlatformPreview").insertAdjacentHTML("beforeend", `<div class="preview-fields">
-    <p class="preview-note">这些设置仅用于本地测试页的 UA-CH 读数。常规网页仍使用实际运行环境，操作系统和 CPU 指令集均由本机提供。</p>
+    <p class="preview-note">这些设置仅用于本地测试页的 UA-CH 读数。常规网页沿用“指纹设置”中的运行平台或本机默认值。</p>
     <div class="field"><label for="${prefix}PreviewPlatform">测试系统</label><select class="select" id="${prefix}PreviewPlatform"><option value="">跟随本机系统</option></select></div>
     <div class="field"><label for="${prefix}PreviewArchitecture">测试处理器架构</label><select class="select" id="${prefix}PreviewArchitecture"><option value="">跟随本机架构</option></select></div>
-    <div class="field full"><label for="${prefix}PreviewPlatformVersion">系统版本（可选）</label>
+    <div class="field full"><label for="${prefix}PreviewPlatformVersion">预览系统版本（可选）</label>
       <input class="input" id="${prefix}PreviewPlatformVersion" pattern="[0-9]{1,5}([.][0-9]{1,5}){0,2}" placeholder="例如 15.4.1" dir="ltr" spellcheck="false" aria-describedby="${prefix}PreviewVersionHint ${prefix}PreviewVersionError">
       <span class="hint" id="${prefix}PreviewVersionHint">UA-CH 的 platformVersion。留空时，同一系统沿用本机读数，跨系统则留空。</span>
       <span class="hint field-error" id="${prefix}PreviewVersionError" aria-live="polite" hidden>请输入 1 至 3 段数字，每段 1 至 5 位，以英文句点分隔。</span>
@@ -638,10 +731,14 @@ for (const prefix of ["f", "b"]) {
     setEngineFields(prefix);
   };
   const ua = $(prefix + "UserAgent");
-  ua.oninput = () => validateUserAgent(prefix);
+  ua.oninput = () => {
+    validateUserAgent(prefix);
+    if (prefix === "f") renderEditorPreset();
+  };
   $(prefix + "ResetUserAgent").onclick = () => {
     ua.value = "";
     validateUserAgent(prefix);
+    if (prefix === "f") renderEditorPreset();
     ua.focus();
   };
 }
@@ -708,7 +805,6 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
   $("fMediaCapture").value = p?.media_capture || "standard";
   $("fGeolocation").value = p?.geolocation || "standard";
   $("fWebrtcPolicy").value = p?.webrtc_policy || "standard";
-  $("fChromiumPresetLabel").textContent = "自动匹配 OS、UA、显卡 ANGLE 后端、屏幕尺寸、CPU/内存、微噪声、代理定位与 WebRTC IP。";
   setEngineFields("f", p || {});
   if (!isEdit && p?.chromium_user_agent) {
     $("fUserAgent").value = p.chromium_user_agent;
@@ -733,11 +829,11 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
   $("fNextLaunch").hidden = !isEdit;
   resetInlineCustomProxyFields();
   renderDirectIpHints();
-  renderEditorPreset(p?.fingerprint_preview || null);
   renderPresetAction();
   renderEditorSettings();
   if (!isEdit && autoPreset) {
     await applyGeneratedChromiumPreset("auto");
+    if (profileForm !== form) return;
   }
   $(section).open = true;
   openModal("profileMask", section === "profileBasics" ? $("fName") : $(section).querySelector("summary"));
@@ -780,6 +876,7 @@ $("fAlignProxy").onclick = async () => {
     const data = await api(`/profiles/${state.editingId}/align-proxy`, { method: "POST" });
     $("fBrowserTimezone").value = data.browser_timezone || "";
     $("fBrowserLanguage").value = data.browser_language || "";
+    renderEditorSettings();
     const hint = $("fAlignProxyHint");
     hint.hidden = false;
     hint.textContent = `已按出口 ${data.country || "未知"}（${data.exit_ip || "?"}）对齐：${data.browser_timezone} · ${data.browser_language}。保存后生效。`;

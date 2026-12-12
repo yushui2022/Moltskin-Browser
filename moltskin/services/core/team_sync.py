@@ -24,7 +24,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from moltskin._platforms import current as host_platform
 
-from . import backup, config, cookies as cookie_store, db, sync_storage, vault as secret_vault
+from . import backup, chromium_presets, config, cookies as cookie_store, db, sync_storage, vault as secret_vault
 from .secret_store import decrypt, encrypt
 
 BUNDLE_MAGIC = b"MSKIN1\x00\x00"
@@ -714,6 +714,13 @@ def _upsert_profile_from_manifest(
         )
 
     pfields = manifest["profile"]
+    if error := chromium_presets.compatibility_error(
+        str(pfields.get("chromium_platform") or ""),
+        str(pfields.get("chromium_webgl") or ""),
+        hardware_concurrency=int(pfields.get("chromium_hardware_concurrency") or 0),
+        user_agent=str(pfields.get("chromium_user_agent") or ""),
+    ):
+        raise TeamSyncError("INCOMPATIBLE_PRESET", error, 422)
     orig_id = str(manifest.get("profile_id") or "").strip()
     ts = db.now()
 

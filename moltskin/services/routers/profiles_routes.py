@@ -10,6 +10,7 @@ import re
 import shutil
 import sqlite3
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
@@ -43,6 +44,7 @@ from ..core.profile_helpers import (
 from ..core.schemas import (
     BatchRequest,
     ChromiumPresetRequest,
+    ChromiumWindowSettings,
     NewProfile,
     PresetPreviewRequest,
     ProfileReorderRequest,
@@ -185,21 +187,32 @@ def preview_profile_preset(payload: PresetPreviewRequest):
     key = (str(payload.draft_id), resolved_os)
     with db.session() as conn:
         conn.execute("DELETE FROM profile_preset_drafts WHERE created_at < ?", (_draft_cutoff(),))
-        row = conn.execute("SELECT preset FROM profile_preset_drafts WHERE id=? AND os=?", key).fetchone()
-        if row:
-            preset = json.loads(row["preset"])
-        else:
+        row = conn.execute("SELECT * FROM profile_preset_drafts WHERE id=? AND os=?", key).fetchone()
+        preset = json.loads(row["preset"]) if row else {}
+        # The requested build is part of the snapshot. Old drafts without a
+        # recorded version are regenerated when the user explicitly previews.
+        if preset.get("chromium_version") != payload.chromium_version:
             preset = chromium_presets.generate_chromium_preset(
                 resolved_os, chromium_version=payload.chromium_version
             )
+            preset["chromium_version"] = payload.chromium_version
             conn.execute(
-                "INSERT INTO profile_preset_drafts(id, os, preset, created_at) VALUES (?, ?, ?, ?)",
+                "INSERT INTO profile_preset_drafts(id, os, preset, created_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(id, os) DO UPDATE SET preset=excluded.preset, created_at=excluded.created_at",
                 (*key, json.dumps(preset, ensure_ascii=False), db.now()),
             )
+            row = None
+        # Selecting a cached platform must also make it current. Keep the
+        # original expiry time and let clients guard against a stale tab.
+        selection_id = (row and row["selection_id"]) or str(uuid4())
+        conn.execute(
+            "UPDATE profile_preset_drafts SET selection_id=CASE WHEN os=? THEN ? END WHERE id=?",
+            (resolved_os, selection_id, key[0]),
+        )
     return {
         "data": {
             "draft_id": key[0],
-            "preset": preset,
+            "preset": {**preset, "preset_selection_id": selection_id},
             "preview": _preview_from_fields(preset),
         }
     }
@@ -230,8 +243,8 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
 
 @router.post("/api/v1/profiles", status_code=201)
 def create_profile(payload: NewProfile):
-    if payload.startup_page == "custom" and not payload.startup_urls:
-        raise HTTPException(422, detail={"code": "INVALID_STARTUP_URLS", "message": "自定义启动页模式请至少填写一个网址"})
+    if payload.preset_selection_id and not payload.preset_draft_id:
+        raise HTTPException(422, detail={"code": "ENGINE_OPTIONS", "message": "预览选择必须提供对应的草稿编号"})
     if "os" in payload.model_fields_set and payload.os != "native":
         raise HTTPException(422, detail={"code": "ENGINE_OPTIONS", "message": "Chromium 使用本机操作系统"})
     if payload.preset_draft_id and payload.fingerprint:
@@ -249,30 +262,30 @@ def create_profile(payload: NewProfile):
             conn.execute("BEGIN IMMEDIATE")
             if payload.preset_draft_id:
                 draft_id = str(payload.preset_draft_id)
-                draft_row = conn.execute(
-                    "SELECT preset FROM profile_preset_drafts WHERE id=? AND created_at>=? ORDER BY created_at DESC LIMIT 1",
+                drafts = conn.execute(
+                    "SELECT preset, selection_id FROM profile_preset_drafts WHERE id=? AND created_at>=?",
                     (draft_id, _draft_cutoff()),
-                ).fetchone()
-                if draft_row is None:
+                ).fetchall()
+                if not drafts:
                     raise HTTPException(409, detail={
                         "code": "PRESET_DRAFT_EXPIRED", "message": "这份预览已失效，请重新生成配置。",
                     })
+                selected = [draft for draft in drafts if draft["selection_id"]]
+                if len(selected) != 1 or (
+                    payload.preset_selection_id and str(payload.preset_selection_id) != selected[0]["selection_id"]
+                ):
+                    raise HTTPException(409, detail={
+                        "code": "PRESET_DRAFT_CHANGED", "message": "已选预览发生变化，请重新预览后再保存。",
+                    })
+                draft_row = selected[0]
                 draft_bundle = json.loads(draft_row["preset"])
+                if "chromium_version" in payload.model_fields_set and payload.chromium_version != draft_bundle["chromium_version"]:
+                    raise HTTPException(409, detail={
+                        "code": "PRESET_DRAFT_CHANGED", "message": "内核版本与预览不一致，请重新预览。",
+                    })
                 preset_updates = {
                     k: draft_bundle[k]
-                    for k in (
-                        "chromium_platform",
-                        "chromium_user_agent",
-                        "chromium_webgl",
-                        "chromium_screen",
-                        "browser_window_size",
-                        "chromium_hardware_concurrency",
-                        "chromium_device_memory",
-                        "chromium_canvas_noise",
-                        "chromium_audio_noise",
-                        "geolocation",
-                        "webrtc_policy",
-                    )
+                    for k in (*chromium_presets.PRESET_FIELDS, "chromium_version")
                     if k in draft_bundle and k not in payload.model_fields_set
                 }
                 effective = payload.model_copy(update=preset_updates)
@@ -281,6 +294,8 @@ def create_profile(payload: NewProfile):
             global_defs = profile_defaults.get_profile_defaults()
             effective, global_defs = profile_defaults.apply_defaults_to_new_profile(effective, global_defs)
 
+            if effective.startup_page == "custom" and not effective.startup_urls:
+                raise HTTPException(422, detail={"code": "INVALID_STARTUP_URLS", "message": "自定义启动页模式请至少填写一个网址"})
             _check_engine_options(effective.engine, effective.local_fonts, effective.fingerprint, effective)
             if effective.proxy_id:
                 _check_chromium_proxy(conn, effective.proxy_id)
@@ -391,20 +406,26 @@ def get_profile(profile_id: str):
     return {"data": serialize_profile(get_profile_row(profile_id))}
 
 
+_RUNTIME_FIELDS = (*ChromiumWindowSettings.model_fields, "local_fonts")
+
+
+def _check_merged_window(row: sqlite3.Row, changes: dict[str, Any], fingerprint: Any = None) -> None:
+    # PATCH inputs have already passed Pydantic validation. SQLite stores
+    # boolean fields as integers, so keep the existing values as read.
+    window = ChromiumWindowSettings.model_construct(**{
+        key: changes.get(key, row[key]) for key in ChromiumWindowSettings.model_fields
+    })
+    _check_engine_options(
+        row["engine"], changes.get("local_fonts", row["local_fonts"]), fingerprint, window, previous=row,
+    )
+
+
 @router.patch("/api/v1/profiles/{profile_id}")
 def update_profile(profile_id: str, payload: ProfileUpdate):
     row = get_profile_row(profile_id)
     provided = payload.model_dump(exclude_unset=True)
     if "engine" in provided and provided["engine"] != row["engine"]:
         raise HTTPException(409, detail={"code": "ENGINE_IMMUTABLE", "message": "环境创建后不能更换内核"})
-    policy_fields = (
-        "chromium_version", "media_capture", "geolocation", "geolocation_latitude",
-        "geolocation_longitude", "geolocation_accuracy", "webrtc_policy",
-        "webgl_debug_info", "canvas_readback", "hardware_reporting",
-    )
-    window = payload
-    if provided.keys() & set(policy_fields):
-        window = payload.model_copy(update={key: row[key] for key in policy_fields if key not in provided})
     effective_startup_page = provided.get("startup_page", row["startup_page"])
     effective_startup_urls = (
         provided["startup_urls"]
@@ -413,19 +434,10 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
     )
     if effective_startup_page == "custom" and not effective_startup_urls:
         raise HTTPException(422, detail={"code": "INVALID_STARTUP_URLS", "message": "自定义启动页模式请至少填写一个网址"})
-    _check_engine_options(row["engine"], provided.get("local_fonts", row["local_fonts"]),
-                          provided.get("fingerprint"), window)
     if "os" in provided and provided["os"] != "native":
         raise HTTPException(422, detail={"code": "ENGINE_OPTIONS", "message": "Chromium 使用本机操作系统"})
     fields: dict[str, Any] = {}
-    runtime_fields = ("chromium_version", "chromium_user_agent", "chromium_js_heap_mb", "chromium_mute_audio", "chromium_renderer_limit",
-                      "chromium_hardware_concurrency", "chromium_device_memory",
-                      "local_fonts", "media_capture", "geolocation", "geolocation_latitude", "geolocation_longitude", "geolocation_accuracy", "webrtc_policy",
-                      "canvas_readback", "webgl_debug_info", "hardware_reporting",
-                      "browser_language", "browser_timezone", "browser_window_size", "chromium_screen", "chromium_platform", "chromium_webgl",
-                      "chromium_canvas_noise", "chromium_audio_noise",
-                      "preview_platform", "preview_platform_version", "preview_architecture")
-    for key in runtime_fields:
+    for key in _RUNTIME_FIELDS:
         if key in provided and provided[key] != row[key]:
             fields[key] = provided[key]
     for key in ("name", "group_id", "proxy_id", "remark", "os", "headless", "startup_page", "block_images"):
@@ -457,6 +469,9 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
         else:
             fields["browser_timezone"] = ""
             fields["browser_language"] = ""
+    runtime_changed = bool(fields.keys() & _RUNTIME_FIELDS)
+    if runtime_changed or payload.fingerprint:
+        _check_merged_window(row, fields, payload.fingerprint)
     if ("social_platforms" in provided and provided["social_platforms"] is not None) or (
         "social_platform" in provided and provided["social_platform"] is not None
     ):
@@ -514,21 +529,16 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
         ("modules" in provided and provided["modules"] is not None)
         or ("module" in provided and provided["module"] is not None)
     )
-    if module_changed:
-        with db.session() as conn:
-            _set_profile_module(conn, profile_id, _normalize_modules(provided.get("modules"), provided.get("module")))
-    if not fields and not has_plat_creds:
-        if module_changed:
-            db.log("profile.update", profile_id, {"fields": ["module"]})
+    if not fields and not module_changed and not has_plat_creds:
         return {"data": serialize_profile(get_profile_row(profile_id))}
 
-    if fields:
+    if fields or module_changed:
         fields["updated_at"] = db.now()
         assignments = ", ".join(f"{key}=?" for key in fields)
         try:
             with db.session() as conn:
                 conn.execute("BEGIN IMMEDIATE")
-                needs_stopped_profile = bool(fields.keys() & set(runtime_fields))
+                needs_stopped_profile = runtime_changed
                 if "proxy_id" in fields:
                     if fields["proxy_id"]:
                         _check_chromium_proxy(conn, fields["proxy_id"])
@@ -539,16 +549,20 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
                     raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭环境再修改内核设置"})
                 where = "id=?"
                 expected = [profile_id]
-                if fields.keys() & set(policy_fields):
-                    for key in policy_fields:
-                        if row[key] is None:
-                            where += f" AND {key} IS NULL"
-                        else:
-                            where += f" AND {key}=?"
-                            expected.append(row[key])
+                if runtime_changed or "proxy_id" in fields:
+                    # A second PATCH must not invalidate the combination just
+                    # checked. IS handles nullable coordinates as well.
+                    for key in (*_RUNTIME_FIELDS, "proxy_id", "locale_auto"):
+                        where += f" AND {key} IS ?"
+                        expected.append(row[key])
+                if "startup_page" in fields or "startup_urls" in fields:
+                    where += " AND startup_page IS ? AND startup_urls IS ?"
+                    expected.extend((row["startup_page"], row["startup_urls"]))
                 if conn.execute(f"UPDATE profiles SET {assignments} WHERE {where}",
                                 (*fields.values(), *expected)).rowcount == 0:
                     raise HTTPException(409, detail={"code": "PROFILE_CHANGED", "message": "环境设置已变更，请刷新后重试。"})
+                if module_changed:
+                    _set_profile_module(conn, profile_id, _normalize_modules(provided.get("modules"), provided.get("module")))
         except sqlite3.IntegrityError:
             raise HTTPException(409, detail={"code": "PROFILE_NAME_EXISTS", "message": "环境名称已存在"})
 
@@ -586,35 +600,19 @@ def randomize_chromium_profile(
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
+    changes = {k: preset[k] for k in chromium_presets.PRESET_FIELDS}
+    _check_merged_window(row, changes)
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if row["status"] == "running" or launcher._active_session(conn, profile_id):
             raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭环境再重新生成画像"})
-        next_locale_auto = 1 if (px_country or px_timezone) else 0
-        conn.execute(
-            "UPDATE profiles SET chromium_platform=?, chromium_user_agent=?, chromium_webgl=?, "
-            "chromium_screen=?, browser_window_size=?, browser_language=?, browser_timezone=?, locale_auto=?, "
-            "chromium_hardware_concurrency=?, chromium_device_memory=?, chromium_canvas_noise=?, "
-            "chromium_audio_noise=?, geolocation=?, webrtc_policy=?, updated_at=? WHERE id=?",
-            (
-                preset["chromium_platform"],
-                preset["chromium_user_agent"],
-                preset["chromium_webgl"],
-                preset["chromium_screen"],
-                preset["browser_window_size"],
-                preset["browser_language"],
-                preset["browser_timezone"],
-                next_locale_auto,
-                preset["chromium_hardware_concurrency"],
-                preset["chromium_device_memory"],
-                int(preset["chromium_canvas_noise"]),
-                int(preset["chromium_audio_noise"]),
-                preset["geolocation"],
-                preset["webrtc_policy"],
-                db.now(),
-                profile_id,
-            ),
-        )
+        changes.update(locale_auto=int(bool(px_country or px_timezone)), updated_at=db.now())
+        assignments = ", ".join(f"{key}=?" for key in changes)
+        if conn.execute(
+            f"UPDATE profiles SET {assignments} WHERE id=? AND updated_at=?",
+            (*changes.values(), profile_id, row["updated_at"]),
+        ).rowcount == 0:
+            raise HTTPException(409, detail={"code": "PROFILE_CHANGED", "message": "环境设置已变更，请刷新后重试。"})
     db.log("profile.randomize_chromium", profile_id, {"template": preset["template_label"]})
     return {"data": serialize_profile(get_profile_row(profile_id))}
 
@@ -696,6 +694,13 @@ def duplicate_profile(profile_id: str):
             row = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
             if row is None:
                 raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
+            if error := chromium_presets.compatibility_error(
+                row["chromium_platform"],
+                row["chromium_webgl"],
+                hardware_concurrency=int(row["chromium_hardware_concurrency"] or 0),
+                user_agent=row["chromium_user_agent"] or "",
+            ):
+                raise HTTPException(422, detail={"code": "INCOMPATIBLE_PRESET", "message": error})
             name = db.available_profile_name(conn, row["name"], " 副本")
             conn.execute(
                 "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, "

@@ -4870,7 +4870,20 @@
     "空行": "Linhas vazias",
     "超过 3000 行，未处理": "Não processadas após 3.000 linhas",
     "电话尾号相同，已保留": "Mantidas com finais de telefone iguais",
-    "请核对当前会话标签页": "Confira a guia da conversa atual"
+    "请核对当前会话标签页": "Confira a guia da conversa atual",
+    "Linux 桌面": "Desktop Linux",
+    "Windows 10/11（桌面画像）": "Windows 10/11 (perfil desktop)",
+    "为每个新窗口生成浏览器预设，保留手动选择": "Gerar uma predefinição de navegador para cada nova janela mantendo seleções manuais",
+    "受限时禁止 local-fonts 枚举，并同步将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集，屏蔽用户自装字体。": "Quando restrito, bloqueia a enumeração local-fonts e limita fontes visíveis em Canvas/CSS ao conjunto padrão do sistema alvo.",
+    "受限时禁止 local-fonts 枚举，并将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集（屏蔽用户自装字体）。": "Bloqueia local-fonts e limita fontes visíveis em Canvas/CSS ao conjunto padrão de fábrica do sistema alvo (oculta fontes do usuário).",
+    "受限时禁止 local-fonts 枚举，并将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集（屏蔽用户自装字体，保留系统 CJK 与网页字体）。": "Bloqueia local-fonts e limita fontes Canvas/CSS ao conjunto padrão do SO (oculta fontes do usuário, mantendo CJK e fontes web).",
+    "受限（标准系统字体集）": "Restrito (fontes padrão do sistema)",
+    "同步 navigator.platform、UA-CH 与 platformVersion（Windows 11 为 15.0.0/19.0.0）。": "Sincroniza navigator.platform, UA-CH e platformVersion (Windows 11 usa 15.0.0/19.0.0).",
+    "当前表单配置 · 保存后生效": "Configuração atual · Aplicada após salvar",
+    "网页近似设备内存": "Memória aproximada do dispositivo (Web)",
+    "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Alinha automaticamente versão do SO por chip, UA, parâmetros/extensões WebGL, núcleos/tela, microrruído, geolocalização proxy e IP WebRTC.",
+    "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Substitui WEBGL_debug_renderer_info e sincroniza parâmetros WebGL, extensões e níveis WebGPU da família de hardware.",
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Substitui fabricante/modelo WebGL e sincroniza parâmetros, extensões e níveis WebGPU da família de hardware."
   },
   "tpl": [
     [

@@ -6,7 +6,7 @@ Subject: [PATCH] Navigator, UA-CH, screen metrics, hardware reporting & mobile e
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
-index 833293873f..9bfcb01957 100644
+index 833293873f..de2e350d7f 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
 @@ -29,6 +29,8 @@
@@ -33,7 +33,7 @@ index 833293873f..9bfcb01957 100644
      product.insert(0, "Headless");
    }
  
-@@ -456,6 +464,25 @@ std::string GetUserAgentInternal() {
+@@ -456,6 +464,36 @@ std::string GetUserAgentInternal() {
    }
  #endif
  
@@ -41,14 +41,25 @@ index 833293873f..9bfcb01957 100644
 +          blink::GetMoltskinPlatform()) {
 +    std::string os_info;
 +    if (platform->platform == "windows") {
-+      os_info = "Windows NT " + platform->platform_version +
++      // Chrome freezes desktop Windows UA at Windows NT 10.0 across Windows 10
++      // and Windows 11; OS generation (10.0.0 vs 15.0.0 / 19.0.0) is reported
++      // strictly through Sec-CH-UA-Platform-Version.
++      os_info = std::string("Windows NT 10.0") +
 +                (platform->architecture == "arm64" ? "; ARM64" : "; Win64; x64");
 +    } else if (platform->platform == "macos") {
 +      os_info = "Macintosh; Intel Mac OS X 10_15_7";
 +    } else if (platform->platform == "android") {
 +      os_info = "Linux; Android 10; K";
 +    } else if (platform->platform == "ios") {
-+      os_info = "iPhone; CPU iPhone OS 18_2 like Mac OS X";
++      std::string ios_ver = platform->platform_version.empty()
++                                ? "18_2"
++                                : platform->platform_version;
++      for (char& ch : ios_ver) {
++        if (ch == '.') {
++          ch = '_';
++        }
++      }
++      os_info = "iPhone; CPU iPhone OS " + ios_ver + " like Mac OS X";
 +    } else {
 +      os_info = platform->architecture == "arm64" ? "X11; Linux aarch64"
 +                                                  : "X11; Linux x86_64";
@@ -59,7 +70,7 @@ index 833293873f..9bfcb01957 100644
    return ShouldSendUserAgentUnifiedPlatform()
               ? BuildUnifiedPlatformUserAgentFromProduct(product)
               : BuildUserAgentFromProduct(product);
-@@ -632,14 +659,45 @@ std::string GetPlatformForUAMetadata() {
+@@ -632,14 +670,45 @@ std::string GetPlatformForUAMetadata() {
  #endif
  }
  
@@ -107,7 +118,7 @@ index 833293873f..9bfcb01957 100644
  
    // For users providing a valid user-agent override via the command line:
    // If kUACHOverrideBlank is enabled, set user-agent metadata with the
-@@ -648,7 +706,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -648,7 +717,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    // Notes: Sending low entropy hints with empty values may cause requests being
    // blocked by web application firewall software, etc.
    std::optional<std::string> custom_ua = GetUserAgentFromCommandLine();
@@ -116,7 +127,7 @@ index 833293873f..9bfcb01957 100644
      return base::FeatureList::IsEnabled(blink::features::kUACHOverrideBlank)
                 ? blink::UserAgentMetadata()
                 : metadata;
-@@ -662,12 +720,30 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -662,12 +731,30 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    metadata.brand_full_version_list =
        GetUserAgentBrandFullVersionListInternal(std::nullopt);
    metadata.full_version = std::string(version_info::GetVersionNumber());

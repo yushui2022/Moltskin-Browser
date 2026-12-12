@@ -17,6 +17,8 @@ from moltskin._platforms import current as host_platform
 
 from . import (
     cdp,
+    chromium,
+    chromium_presets,
     config,
     db,
     launcher,
@@ -72,6 +74,9 @@ def _js_platform_for_preset(chromium_platform: str) -> tuple[str | None, str | N
         return "macos", "MacIntel"
     if family == "linux":
         return "linux", ("Linux aarch64" if arch == "arm64" else "Linux x86_64")
+    if family in ("android", "ios"):
+        # The selected mobile OS is known, the JS platform has not been measured.
+        return family, None
     return None, None
 
 
@@ -96,14 +101,7 @@ def _parse_chromium_webgl(spec: str) -> tuple[str | None, str | None]:
 
 
 def _ua_os(user_agent: str) -> str | None:
-    ua = user_agent or ""
-    if "Windows" in ua:
-        return "windows"
-    if "Macintosh" in ua or "Mac OS X" in ua:
-        return "macos"
-    if "Linux" in ua or "X11" in ua:
-        return "linux"
-    return None
+    return chromium_presets.infer_os_family(user_agent) or None
 
 
 def _preview_from_fields(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -183,6 +181,12 @@ def serialize_profile(
         "chromium_screen": row["chromium_screen"],
         "chromium_platform": row["chromium_platform"],
         "chromium_webgl": row["chromium_webgl"],
+        "configuration_warning": chromium_presets.compatibility_error(
+            row["chromium_platform"],
+            row["chromium_webgl"],
+            hardware_concurrency=int(row["chromium_hardware_concurrency"] or 0),
+            user_agent=row["chromium_user_agent"] or "",
+        ),
         "chromium_canvas_noise": bool(row["chromium_canvas_noise"]),
         "chromium_audio_noise": bool(row["chromium_audio_noise"]),
         "startup_page": row["startup_page"],
@@ -377,7 +381,31 @@ def _check_chromium_proxy(conn: sqlite3.Connection, proxy_id: str) -> None:
         raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
 
 
-def _check_engine_options(engine: str, local_fonts: str, fingerprint: Any, window: ChromiumWindowSettings) -> None:
+def _check_engine_options(
+    engine: str, local_fonts: str, fingerprint: Any, window: ChromiumWindowSettings,
+    *, previous: sqlite3.Row | None = None,
+) -> None:
+    # Existing windows may be renamed, backed up or repaired without silently
+    # changing the user's platform and graphics settings.
+    coherence_fields_changed = previous is None or (
+        window.chromium_platform,
+        window.chromium_webgl,
+        window.chromium_hardware_concurrency,
+        window.chromium_user_agent,
+    ) != (
+        previous["chromium_platform"],
+        previous["chromium_webgl"],
+        int(previous["chromium_hardware_concurrency"] or 0),
+        previous["chromium_user_agent"] or "",
+    )
+    if coherence_fields_changed:
+        if error := chromium_presets.compatibility_error(
+            window.chromium_platform,
+            window.chromium_webgl,
+            hardware_concurrency=window.chromium_hardware_concurrency,
+            user_agent=window.chromium_user_agent,
+        ):
+            raise HTTPException(422, detail={"code": "INCOMPATIBLE_PRESET", "message": error})
     if engine != "chromium" or local_fonts not in ("standard", "restricted"):
         message = "不支持的浏览器内核或字体访问设置"
     elif window.geolocation_latitude is not None and (
@@ -425,19 +453,9 @@ def _check_engine_options(engine: str, local_fonts: str, fingerprint: Any, windo
                 build.capabilities, window.media_capture, window.geolocation, window.webgl_debug_info, window.canvas_readback,
                 window.hardware_reporting, window.webrtc_policy,
             )
-            if window.chromium_screen and chromium_native.SCREEN_METRICS_CAPABILITY not in build.capabilities:
-                raise ValueError("当前内核缺少 moltskin-screen-metrics 补丁，请更新内核以使用屏幕预设")
-            if window.chromium_platform and chromium_native.PLATFORM_CAPABILITY not in build.capabilities:
-                raise ValueError("当前内核缺少 moltskin-platform 补丁，请更新内核以使用平台预设")
-            if window.chromium_webgl and chromium_native.WEBGL_INFO_CAPABILITY not in build.capabilities:
-                raise ValueError("当前内核缺少 moltskin-webgl-info 补丁，请更新内核以使用显卡预设")
-            if window.chromium_canvas_noise and chromium_native.CANVAS_NOISE_CAPABILITY not in build.capabilities:
-                raise ValueError("当前内核缺少 moltskin-canvas-noise 补丁，请更新内核以使用像素噪声")
-            if window.chromium_audio_noise and chromium_native.AUDIO_NOISE_CAPABILITY not in build.capabilities:
-                raise ValueError("当前内核缺少 moltskin-audio-noise 补丁，请更新内核以使用音频噪声")
-            if ((window.chromium_hardware_concurrency or window.chromium_device_memory)
-                    and chromium_native.HARDWARE_PROFILE_CAPABILITY not in build.capabilities):
-                raise ValueError("当前内核缺少 moltskin-hardware-profile 补丁，请更新内核以配置硬件参数")
+            chromium.check_preset_capabilities(
+                build.capabilities, **{k: getattr(window, k) for k in chromium.PRESET_CAPABILITIES},
+            )
         except ValueError as exc:
             message = str(exc)
         else:

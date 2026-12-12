@@ -24,7 +24,7 @@ from moltskin import __version__
 from moltskin._platforms import current as host_platform
 
 from ..core import agent as side_agent
-from ..core import config, db, launcher, profile_defaults
+from ..core import chromium, chromium_presets, config, db, launcher, profile_defaults
 from ..core.proxy_settings import chromium_proxy_server
 from ..core.security import (
     VALID_SCOPES,
@@ -454,6 +454,10 @@ def _host_os_label() -> str:
 
 def _chromium_policy_support(capabilities: frozenset[str]) -> dict[str, bool]:
     return {
+        **{
+            f"supports_{key}": flag in capabilities
+            for key, (flag, _) in chromium.PRESET_CAPABILITIES.items()
+        },
         "supports_media_capture_policy": chromium_native.MEDIA_CAPTURE_CAPABILITY in capabilities,
         "supports_geolocation_policy": chromium_native.GEOLOCATION_CAPABILITY in capabilities,
         "supports_geolocation_spoof_policy": chromium_native.GEOLOCATION_SPOOF_CAPABILITY in capabilities,
@@ -493,12 +497,27 @@ def engine():
                 "chromium_device_memory_values": config.CHROMIUM_DEVICE_MEMORY_VALUES,
                 "browser_languages": config.CHROMIUM_BROWSER_LANGUAGES,
                 "host_os": _host_os_label(),
+                "host_os_family": host_platform.family,
                 "host_arch": host_platform.host_arch(),
                 "browser_timezones": config.CHROMIUM_BROWSER_TIMEZONES,
                 "browser_window_sizes": config.CHROMIUM_BROWSER_WINDOW_SIZES,
                 "chromium_screen_presets": config.CHROMIUM_SCREEN_PRESETS,
                 "chromium_platform_presets": config.CHROMIUM_PLATFORM_PRESETS,
                 "chromium_webgl_presets": config.CHROMIUM_WEBGL_PRESETS,
+                "incompatible_presets": [
+                    {"platform": platform, "webgl": webgl, "message": reason}
+                    for platform in config.CHROMIUM_PLATFORM_PRESETS
+                    for webgl in config.CHROMIUM_WEBGL_PRESETS
+                    if (reason := chromium_presets.compatibility_error(platform, webgl))
+                ],
+                "apple_silicon_valid_cores": {
+                    chip: list(cores)
+                    for chip, cores in chromium_presets.APPLE_SILICON_VALID_CORES.items()
+                },
+                "apple_silicon_min_macos": {
+                    chip: ".".join(str(x) for x in ver)
+                    for chip, ver in chromium_presets.APPLE_SILICON_MIN_MACOS.items()
+                },
                 **_chromium_policy_support(default_capabilities),
             },
         }
@@ -535,16 +554,25 @@ def _sync_background_resident_flag(enabled: bool) -> None:
 
 @router.put("/api/v1/settings")
 def put_settings(payload: dict[str, Any]):
+    # Validate before writing any other setting in the same request. Reading a
+    # legacy template remains lossless so the user can still open and fix it.
+    if "profile_defaults" in payload:
+        try:
+            defaults = profile_defaults.normalize_profile_defaults(payload["profile_defaults"])
+            if error := chromium_presets.compatibility_error(
+                defaults["chromium_platform"],
+                defaults["chromium_webgl"],
+                user_agent=defaults.get("chromium_user_agent", ""),
+            ):
+                raise ValueError(error)
+            if defaults["startup_page"] == "custom" and not defaults["startup_urls"]:
+                raise ValueError("自定义启动页模式请至少填写一个网址")
+            payload["profile_defaults"] = defaults
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_PROFILE_DEFAULTS", "message": str(exc)}) from exc
     allowed = set(config.DEFAULTS)
     for key, value in payload.items():
         if key in allowed:
-            if key == "profile_defaults":
-                try:
-                    value = profile_defaults.normalize_profile_defaults(value)
-                except ValueError as exc:
-                    raise HTTPException(
-                        422, detail={"code": "INVALID_PROFILE_DEFAULTS", "message": str(exc)}
-                    ) from exc
             if key == "quit_on_last_window_close":
                 value = bool(value)
             db.set_setting(key, value)

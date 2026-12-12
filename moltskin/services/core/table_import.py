@@ -1427,24 +1427,6 @@ def _parse_tags_cell(raw: str) -> list[str]:
     return out[:20]
 
 
-def _normalize_os_family(raw: str) -> str:
-    tok = (raw or "").strip().lower()
-    if not tok:
-        return ""
-    # Check mobile tokens before desktop tokens (iPhone UAs contain "like Mac OS X", Android UAs contain "Linux").
-    if any(k in tok for k in ("ios", "iphone", "ipad")):
-        return "ios"
-    if "android" in tok:
-        return "android"
-    if any(k in tok for k in ("win", "windows nt")):
-        return "windows"
-    if any(k in tok for k in ("mac", "darwin", "osx", "os x")):
-        return "macos"
-    if any(k in tok for k in ("linux", "ubuntu", "x11")):
-        return "linux"
-    return ""
-
-
 def _parse_resolution_cell(raw: str, os_family: str = "") -> tuple[str, str]:
     """Map AdsPower/CSV resolution (e.g. '1920_1080' or '1440x900') to (chromium_screen, browser_window_size)."""
     text = (raw or "").strip()
@@ -1618,14 +1600,14 @@ def _analyze_rows(
         item.account_username = raw_user[:160]
         item.account_password = raw_pass[:512]
         item.remark = raw_remark
-        item.os_family = _normalize_os_family(raw_os_family)
+        item.os_family = chromium_presets.infer_os_family(raw_os_family)
         if raw_user_agent:
             try:
                 item.user_agent = config.validate_chromium_user_agent(raw_user_agent)
             except ValueError:
                 item.warnings.append("自定义 User-Agent 含非法字符，已忽略并改用自动指纹 UA")
         if not item.os_family and item.user_agent:
-            item.os_family = _normalize_os_family(item.user_agent)
+            item.os_family = chromium_presets.infer_os_family(item.user_agent)
         if raw_resolution:
             scr, win = _parse_resolution_cell(raw_resolution, item.os_family)
             item.chromium_screen = scr
@@ -1937,6 +1919,27 @@ def commit_table(
 
             ts = db.now()
 
+            # Validate before making groups, proxies or directories. A requested
+            # preset must never turn into an empty profile on a generation error.
+            pkey = _proxy_dedup_key(item.proxy) if item.proxy is not None else None
+            proxy_id = existing_proxies.get(pkey) if reuse_proxy and pkey else None
+            px_country = px_tz = ""
+            if proxy_id:
+                p_geo = conn.execute("SELECT country, timezone FROM proxies WHERE id=?", (proxy_id,)).fetchone()
+                if p_geo is not None:
+                    px_country, px_tz = p_geo["country"] or "", p_geo["timezone"] or ""
+            preset: dict[str, Any] = {}
+            if randomize_fingerprint:
+                try:
+                    preset = chromium_presets.generate_chromium_preset(
+                        item.os_family or os_family or "auto",
+                        proxy_country=px_country,
+                        proxy_timezone=px_tz,
+                    )
+                except ValueError as exc:
+                    failed.append({"row_num": item.row_num, "name": item.name, "reason": str(exc)})
+                    continue
+
             # 1. Resolve or create group
             group_id = item.group_id
             if not group_id and item.group_name:
@@ -1953,11 +1956,8 @@ def commit_table(
                     created_groups.append(item.group_name.strip())
 
             # 2. Resolve or create proxy
-            proxy_id: str | None = None
             if item.proxy is not None:
-                pkey = _proxy_dedup_key(item.proxy)
-                if reuse_proxy and pkey in existing_proxies:
-                    proxy_id = existing_proxies[pkey]
+                if proxy_id:
                     reused_proxy_count += 1
                 else:
                     proxy_id = f"px_{uuid.uuid4().hex[:12]}"
@@ -1980,40 +1980,18 @@ def commit_table(
                     existing_proxies[pkey] = proxy_id
                     created_proxy_ids.append(proxy_id)
 
-            # 3. Generate unique fingerprint preset if requested
-            preset: dict[str, Any] = {}
-            if randomize_fingerprint:
-                px_country = ""
-                px_tz = ""
-                if proxy_id:
-                    p_geo = conn.execute("SELECT country, timezone FROM proxies WHERE id=?", (proxy_id,)).fetchone()
-                    if p_geo is not None:
-                        px_country = p_geo["country"] or ""
-                        px_tz = p_geo["timezone"] or ""
-                try:
-                    row_os = item.os_family or os_family or "auto"
-                    preset = chromium_presets.generate_chromium_preset(
-                        row_os,
-                        proxy_country=px_country,
-                        proxy_timezone=px_tz,
-                    )
-                except Exception:  # noqa: BLE001
-                    preset = {}
-
-            # 4. Create profile row & directory
+            # 3. Create profile row & directory
             profile_id = f"pf_{uuid.uuid4().hex[:12]}"
             final_name = db.available_profile_name(conn, item.name)
             user_data_dir = config.PROFILES_DIR / profile_id
             enc_acc_pwd = encrypt(item.account_password) or "" if item.account_password else ""
             enc_totp = encrypt(item.totp_secret.strip()) or "" if item.totp_secret else ""
             effective_webrtc = "proxy" if (proxy_id and can_auto_webrtc) else (preset.get("webrtc_policy") or "standard")
-            eff_lang = ""
-            eff_tz = ""
-            if proxy_id:
-                p_geo = conn.execute("SELECT timezone, country FROM proxies WHERE id=?", (proxy_id,)).fetchone()
-                if p_geo is not None:
-                    eff_tz = p_geo["timezone"] or ""
-                    eff_lang = geoip.locale_for_country(p_geo["country"]) or ""
+            eff_lang = (geoip.locale_for_country(px_country) or "") if px_country else ""
+            eff_tz = px_tz
+            # A separately imported screen must not inherit another template's
+            # unrelated window dimensions. Empty means the browser's default.
+            window_size = item.browser_window_size or ("" if item.chromium_screen else preset.get("browser_window_size", ""))
 
             try:
                 user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -2051,7 +2029,7 @@ def commit_table(
                         int(preset.get("chromium_device_memory") or 0),
                         eff_lang,
                         eff_tz,
-                        item.browser_window_size or preset.get("browser_window_size") or "",
+                        window_size,
                         item.chromium_screen or preset.get("chromium_screen") or "",
                         preset.get("chromium_platform") or "",
                         preset.get("chromium_webgl") or "",

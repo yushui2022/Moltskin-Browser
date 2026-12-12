@@ -115,6 +115,7 @@ class ProfileUpdate(ChromiumWindowSettings):
 
 class NewProfile(ProfileCreate):
     preset_draft_id: UUID | None = None
+    preset_selection_id: UUID | None = None
 
 
 class PresetPreviewRequest(BaseModel):

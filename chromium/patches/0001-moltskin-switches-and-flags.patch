@@ -1,8 +1,8 @@
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
-index 2a95c14be1..cf2b3eed3f 100644
+index 2a95c14be1..a968cc28b0 100644
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -439,6 +439,47 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
+@@ -439,6 +439,49 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
    } else {
      printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
             chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
@@ -18,6 +18,7 @@ index 2a95c14be1..cf2b3eed3f 100644
 +      puts("moltskin-canvas-noise");
 +      puts("moltskin-client-rects-noise");
 +      puts("moltskin-font-filter");
++      puts("moltskin-font-filter-profiles");
 +      puts("moltskin-limit-hardware-reporting");
 +      puts("moltskin-hardware-profile");
 +      puts("moltskin-locale");
@@ -31,6 +32,7 @@ index 2a95c14be1..cf2b3eed3f 100644
 +      puts("moltskin-webgl-params");
 +      puts("moltskin-webgl-gpu-families");
 +      puts("moltskin-webgpu");
++      puts("moltskin-webgpu-limits");
 +      puts("moltskin-webrtc-public-ip");
 +      puts("moltskin-webrtc-ipv6-relay");
 +      puts("moltskin-webrtc-native-stats");

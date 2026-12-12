@@ -213,11 +213,14 @@ def test_s3_sigv4_signing_and_webdav_storage_against_local_server():
     store: dict[str, bytes] = {}
 
     class _MockDAV(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, fmt, *args):
             return
 
         def do_MKCOL(self):
             self.send_response(201)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def do_PUT(self):
@@ -225,12 +228,14 @@ def test_s3_sigv4_signing_and_webdav_storage_against_local_server():
             path = unquote(self.path).strip("/")
             store[path] = self.rfile.read(length)
             self.send_response(201)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def do_GET(self):
             path = unquote(self.path).strip("/")
             if path not in store:
                 self.send_response(404)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             data = store[path]
@@ -243,6 +248,7 @@ def test_s3_sigv4_signing_and_webdav_storage_against_local_server():
             path = unquote(self.path).strip("/")
             store.pop(path, None)
             self.send_response(204)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def do_PROPFIND(self):

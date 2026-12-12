@@ -13,6 +13,8 @@ from chromium.native import (
     WEBGL_GPU_FAMILIES_CAPABILITY,
     WEBGL_INFO_CAPABILITY,
     WEBGL_PARAMS_CAPABILITY,
+    WEBGPU_CAPABILITY,
+    WEBGPU_LIMITS_CAPABILITY,
     default_binary,
     probe_capabilities,
 )
@@ -120,6 +122,43 @@ def test_launcher_selects_webgl_profile_by_gpu_family(tmp_path, monkeypatch):
         chromium_platform="macos:14.6.0:arm64",
     )
     assert not any(a.startswith("--moltskin-webgl-profile=") for a in args_legacy_macos)
+
+
+def test_same_os_webgl_preset_emits_profile_on_upgraded_kernel(tmp_path, monkeypatch):
+    """Both macOS and Windows same-OS GPU switching must emit --moltskin-webgl-profile (Issue #15)."""
+    full_caps = frozenset({
+        WEBGL_INFO_CAPABILITY,
+        WEBGL_PARAMS_CAPABILITY,
+        WEBGL_GPU_FAMILIES_CAPABILITY,
+        WEBGPU_CAPABILITY,
+        PLATFORM_CAPABILITY,
+    })
+    monkeypatch.setattr(chromium, "check_access_policies", lambda *args: None)
+    monkeypatch.setattr(chromium, "chromium_owns_directory", lambda path: False)
+    monkeypatch.setattr(
+        chromium,
+        "resolve_build",
+        lambda version: (tmp_path / "Chromium", "159.0.8154.59", full_caps),
+    )
+
+    # Same-OS macOS choosing Apple M3 (with explicit or inherited macOS platform)
+    monkeypatch.setattr(chromium, "_host_platform_family", lambda: "macos")
+    m3 = "Apple M3|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"
+    for plat in ("macos:26.4.0:arm64", ""):
+        args, _ = chromium.prepare_launch(tmp_path, "standard", True, chromium_platform=plat, chromium_webgl=m3)
+        assert "--moltskin-webgl-profile=macos-apple" in args, (plat, args)
+
+    # Same-OS Windows switching GPU family (e.g. NVIDIA host choosing Intel UHD 630 / AMD RX 6600)
+    monkeypatch.setattr(chromium, "_host_platform_family", lambda: "windows")
+    for webgl_preset, expected in (
+        ("Intel UHD 630|Google Inc. (Intel)|ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)", "--moltskin-webgl-profile=windows-intel"),
+        ("NVIDIA GeForce RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)", "--moltskin-webgl-profile=windows-nvidia"),
+        ("AMD Radeon RX 6600|Google Inc. (AMD)|ANGLE (AMD, AMD Radeon RX 6600 (0x00000073) Direct3D11 vs_5_0 ps_5_0, D3D11)", "--moltskin-webgl-profile=windows-amd"),
+    ):
+        args, _ = chromium.prepare_launch(
+            tmp_path, "standard", True, chromium_platform="windows:15.0.0:x86_64", chromium_webgl=webgl_preset,
+        )
+        assert expected in args, (webgl_preset, args)
 
 
 def test_editor_exposes_webgl_field():
@@ -312,3 +351,79 @@ def test_native_webgl_gpu_families_and_shader_guard():
     assert mac["hasD3d11Cbuffer"] is False
     assert lin["maxSamples"] == 8 and lin["viewportDims"] == [16384, 16384]
     assert lin["uboBindings"] == 72 and lin["pointRange"] == [1, 2047] and lin["hasD3d11Cbuffer"] is False
+
+
+@pytest.mark.skipif(
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1" or sys.platform != "darwin",
+    reason="needs the installed macOS Chromium build with Metal WebGPU",
+)
+def test_native_same_os_macos_webgpu_limits_tier_cap():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    binary, _, capabilities = probe_capabilities(default_binary())
+    if WEBGPU_LIMITS_CAPABILITY not in capabilities:
+        pytest.skip("installed Chromium binary predates 0005 WebGPU limit tier capping")
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = b"<!doctype html><html><body>webgpu probe</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            return
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        def probe_gpu(renderer_name: str):
+            with sync_playwright() as driver:
+                browser = driver.chromium.launch(
+                    executable_path=str(binary),
+                    headless=False,
+                    args=[
+                        "--window-position=-2000,-2000",
+                        "--moltskin-webgl-vendor=Google Inc. (Apple)",
+                        f"--moltskin-webgl-renderer=ANGLE (Apple, ANGLE Metal Renderer: {renderer_name}, Unspecified Version)",
+                        "--moltskin-webgl-profile=macos-apple",
+                        "--moltskin-webgpu-vendor=apple",
+                        "--moltskin-webgpu-architecture=metal-3",
+                    ],
+                )
+                try:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{srv.server_port}/")
+                    return page.evaluate(
+                        """async () => {
+                          if (!navigator.gpu) return null;
+                          const a = await navigator.gpu.requestAdapter();
+                          if (!a) return null;
+                          return {
+                            vendor: a.info.vendor,
+                            arch: a.info.architecture,
+                            maxBufferSize: a.limits.maxBufferSize,
+                            maxStorageBufferBindingSize: a.limits.maxStorageBufferBindingSize,
+                            maxColorAttachmentBytesPerSample: a.limits.maxColorAttachmentBytesPerSample,
+                          };
+                        }"""
+                    )
+                finally:
+                    browser.close()
+
+        m3 = probe_gpu("Apple M3")
+        m3p = probe_gpu("Apple M3 Pro")
+        if m3 is None or m3p is None:
+            pytest.skip("WebGPU adapter unavailable on this runner")
+        assert m3["vendor"] == "apple" and m3["arch"] == "metal-3"
+        assert m3["maxBufferSize"] <= 1073741824
+        assert m3["maxStorageBufferBindingSize"] <= 1073741824
+        assert m3["maxColorAttachmentBytesPerSample"] <= 64
+        assert m3p["maxBufferSize"] <= 2147483648
+        assert m3p["maxStorageBufferBindingSize"] <= 2147483648
+    finally:
+        srv.shutdown()
+

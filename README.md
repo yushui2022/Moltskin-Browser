@@ -75,7 +75,7 @@ Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box across 
 
 | Platform | Package | Direct Download | Notes & Checksums |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.6`) | [`Moltskin-1.0.6-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (35/35 C++ capabilities) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.6`) | [`Moltskin-1.0.6-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (37/37 C++ capabilities on `main`, 35/35 in `v1.0.6` DMG) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg.sha256) |
 | **Windows (`x64`)** | Installer `.exe` (`v1.0.4`) | [`Moltskin-1.0.4-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Setup-x64.exe) | Windows 10/11 Inno Setup 6 installer (`v1.0.6` pending Windows build) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS.txt) |
 | **Windows (`x64`)** | Portable `.zip` (`v1.0.4`) | [`Moltskin-1.0.4-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Windows-x64.zip) | Extract to ASCII path & run `Moltskin.exe` · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS.txt) |
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.4`) | [`Moltskin-1.0.4-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Linux-x64.deb) (`175 MB`) | Self-contained CPython 3.12 + Chromium `159` + AppArmor sandbox (`v1.0.6` pending Linux build) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS-linux.txt) |
@@ -95,7 +95,7 @@ Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box across 
 
 | Platform | Current Release Status | Kernel & Distribution | Verification Scope |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta (`v1.0.6`)** | Primary 10-patch Chromium `159` (`158`/`156` archived) · Developer ID signed & Apple-notarized `.dmg` | Local native compile + `35/35` C++ capability probe + `rebrowser-bot-detector` 16/16 + `scripts/verify_moltskin.py` + native CI on [v1.0.6](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) |
+| **macOS (`arm64`)** | **Beta (`v1.0.6`)** | Primary 10-patch Chromium `159` (`158`/`156` archived) · Developer ID signed & Apple-notarized `.dmg` | Local native compile + `37/37` C++ capability probe + `rebrowser-bot-detector` 16/16 + `scripts/verify_moltskin.py` + native CI on [v1.0.6](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) |
 | **Windows (`x64`)** | **Beta (`v1.0.4`)** | Primary 10-patch Chromium `159` (`158`/`156` archived) · Inno Setup `.exe` & Portable `.zip` (unsigned; Azure Trusted Signing ready) | Native Windows `159` build published to [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) with `SHA256SUMS.txt` |
 | **Linux (`x86_64`)** | **Beta (`v1.0.4`)** | Primary 10-patch Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` & Portable `.tar.gz` (plus source build via `chromium/build_linux.py`) | Native Ubuntu 24.04 x86_64 compile + `31/31` C++ capability probe + real desktop & Xvfb verification published to [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) with `SHA256SUMS-linux.txt` |
 
@@ -434,7 +434,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Pinned Chromium 159.0.8154.59 build, rebase, SLA & native acceptance scripts
-│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 100 Chromium files, +4,582/-73 diff lines)
+│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 100 Chromium files, +4,833/-73 diff lines)
 ├── moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)

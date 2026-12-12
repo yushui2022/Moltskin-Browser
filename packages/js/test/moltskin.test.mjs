@@ -96,12 +96,16 @@ test("fingerprint persists stably per profile and builds full stealth Chromium a
 
     const caps = new Set([
       "moltskin-disable-local-font-access",
+      "moltskin-font-filter",
+      "moltskin-font-filter-profiles",
       "moltskin-hide-webdriver",
       "moltskin-port-scan-protection",
       "moltskin-brand",
       "moltskin-platform",
       "moltskin-screen-metrics",
       "moltskin-webgl-info",
+      "moltskin-webgl-params",
+      "moltskin-webgl-gpu-families",
       "moltskin-webgpu",
       "moltskin-hardware-profile",
       "moltskin-canvas-noise",
@@ -114,7 +118,7 @@ test("fingerprint persists stably per profile and builds full stealth Chromium a
       { binary: "/fake/chrome", version: "159.0.8154.59", capabilities: caps },
       profileDir,
       fp1,
-      { headless: false, _displayName: "davvid" },
+      { headless: false, _displayName: "davvid", restrictLocalFonts: true },
       "http://127.0.0.1:44444",
     );
     assert.ok(args.includes("--moltskin-hide-webdriver"));
@@ -122,6 +126,25 @@ test("fingerprint persists stably per profile and builds full stealth Chromium a
     assert.ok(args.includes("--moltskin-dock-badge=davvid"));
     assert.ok(args.includes("--proxy-server=http://127.0.0.1:44444"));
     assert.ok(args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+    assert.ok(args.some((a) => a.startsWith("--moltskin-webgl-profile=windows-")));
+    assert.ok(args.includes("--moltskin-font-filter=windows"));
+
+    // Verify modern macOS presets enforce M4 >= 15 and M5 >= 26, and same-OS emits macos-apple + macos font filter.
+    for (let s = 1; s <= 40; s++) {
+      const mfp = loadOrCreateFingerprint(profileDir, { osFamily: "macos", seed: s, chromiumVersion: "159.0.8154.59" });
+      const verMajor = Number(mfp.chromium_platform.split(":")[1].split(".")[0]);
+      if (mfp.chromium_webgl.startsWith("Apple M4|")) assert.ok(verMajor >= 15, mfp.chromium_platform);
+      if (mfp.chromium_webgl.startsWith("Apple M5|")) assert.ok(verMajor >= 26, mfp.chromium_platform);
+      const mArgs = _buildChromiumArgs(
+        { binary: "/fake/chrome", version: "159.0.8154.59", capabilities: caps },
+        profileDir,
+        mfp,
+        { headless: true, restrictLocalFonts: true },
+        "",
+      );
+      assert.ok(mArgs.includes("--moltskin-webgl-profile=macos-apple"));
+      assert.ok(mArgs.includes("--moltskin-font-filter=macos"));
+    }
   } finally {
     if (origData === undefined) delete process.env.MOLTSKIN_DATA_DIR;
     else process.env.MOLTSKIN_DATA_DIR = origData;

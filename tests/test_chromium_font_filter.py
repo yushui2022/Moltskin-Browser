@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright
 
-from chromium.native import FONT_FILTER_CAPABILITY, PLATFORM_CAPABILITY, default_binary, probe_capabilities
+from chromium.native import (
+    FONT_FILTER_CAPABILITY,
+    FONT_FILTER_PROFILES_CAPABILITY,
+    PLATFORM_CAPABILITY,
+    default_binary,
+    probe_capabilities,
+)
 from moltskin.services.core import chromium
 
 FONT_APIS = """async () => {
@@ -109,6 +115,45 @@ def test_launcher_keeps_host_fonts_for_macos(tmp_path, monkeypatch):
         chromium_platform="macos:14.6.0:arm64",
     )
     assert "--moltskin-font-filter=windows" not in args
+
+
+def test_same_os_restricted_enables_platform_font_filter_when_supported(tmp_path, monkeypatch):
+    monkeypatch.setattr(chromium, "check_access_policies", lambda *args: None)
+    monkeypatch.setattr(chromium, "chromium_owns_directory", lambda path: False)
+
+    # Upgraded kernel with moltskin-font-filter-profiles enables target-OS font filtering
+    # for same-OS restricted profiles (fixing Issue #14).
+    upgraded_caps = frozenset({FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY})
+    monkeypatch.setattr(
+        chromium,
+        "resolve_build",
+        lambda version: (tmp_path / "Chromium", "159.0.8154.59", upgraded_caps),
+    )
+    for host, plat, expected in (
+        ("macos", "macos:27.2.1:arm64", "--moltskin-font-filter=macos"),
+        ("macos", "", "--moltskin-font-filter=macos"),
+        ("windows", "windows:15.0.0:x86_64", "--moltskin-font-filter=windows"),
+        ("linux", "linux:6.8.0:x86_64", "--moltskin-font-filter=linux"),
+    ):
+        monkeypatch.setattr(chromium, "_host_platform_family", lambda h=host: h)
+        args_res, _ = chromium.prepare_launch(tmp_path, "restricted", True, chromium_platform=plat)
+        assert expected in args_res, (host, plat, args_res)
+        args_std, _ = chromium.prepare_launch(tmp_path, "standard", True, chromium_platform=plat)
+        assert not any(a.startswith("--moltskin-font-filter=") for a in args_std)
+
+    # Legacy pre-upgrade kernel without moltskin-font-filter-profiles must NOT activate
+    # Windows-only filtering on same-OS macOS profiles.
+    legacy_caps = frozenset({FONT_FILTER_CAPABILITY, PLATFORM_CAPABILITY})
+    monkeypatch.setattr(
+        chromium,
+        "resolve_build",
+        lambda version: (tmp_path / "Chromium", "159.0.8154.59", legacy_caps),
+    )
+    monkeypatch.setattr(chromium, "_host_platform_family", lambda: "macos")
+    args_legacy, _ = chromium.prepare_launch(
+        tmp_path, "restricted", True, chromium_platform="macos:27.2.1:arm64",
+    )
+    assert not any(a.startswith("--moltskin-font-filter=") for a in args_legacy)
 
 
 @pytest.mark.skipif(
@@ -224,3 +269,54 @@ def test_native_font_filter_keeps_remote_web_fonts():
     assert result["remotePingFangStatus"] == "loaded"
     assert result["loadedWidth"] != result["fallback"]
     assert result["cssWidth"] != result["fallback"]
+
+
+@pytest.mark.skipif(
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1" or sys.platform != "darwin",
+    reason="needs the installed macOS Chromium and its local fonts",
+)
+def test_native_macos_font_filter_hides_non_core_and_keeps_system_cjk():
+    binary, _, capabilities = probe_capabilities(default_binary())
+    if FONT_FILTER_PROFILES_CAPABILITY not in capabilities:
+        pytest.skip("installed Chromium binary predates 0006 multi-OS font filter profiles")
+
+    probe_js = """() => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      const w = fam => {
+        ctx.font = '24px ' + JSON.stringify(fam) + ', monospace';
+        return ctx.measureText('mmmmmmmmmmlli中文').width;
+      };
+      const mono = w('monospace');
+      const fonts = ['Helvetica', 'PingFang SC', 'Arial', 'Georgia', 'Chalkduster', 'Luminari', 'Papyrus', 'Zapfino'];
+      const out = {};
+      for (const f of fonts) {
+        out[f] = { canvas: w(f) !== mono, check: document.fonts.check('16px ' + JSON.stringify(f)) };
+      }
+      return out;
+    }"""
+
+    def run(args):
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=str(binary), headless=True, args=args)
+            try:
+                page = browser.new_page()
+                page.set_content("<html><body>macos font filter probe</body></html>")
+                return page.evaluate(probe_js)
+            finally:
+                browser.close()
+
+    unfiltered = run([])
+    filtered = run(["--moltskin-font-filter=macos", "--moltskin-client-rects-noise=200002"])
+
+    # Non-core/exotic local fonts present natively must be hidden under macOS baseline filter
+    # even when ClientRects/TextMetrics sub-pixel noise is active (resolved typeface hashing).
+    for blocked in ("Chalkduster", "Luminari", "Papyrus", "Zapfino"):
+        assert unfiltered[blocked]["canvas"] is True, (blocked, unfiltered[blocked])
+        assert filtered[blocked]["canvas"] is False, (blocked, filtered[blocked])
+        assert filtered[blocked]["check"] is False, (blocked, filtered[blocked])
+
+    # Core factory macOS & CJK fonts must remain intact for clean rendering.
+    for allowed in ("Helvetica", "PingFang SC", "Arial", "Georgia"):
+        assert filtered[allowed]["canvas"] is True, (allowed, filtered[allowed])
+        assert filtered[allowed]["check"] is True, (allowed, filtered[allowed])
+

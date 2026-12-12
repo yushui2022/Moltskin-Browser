@@ -107,6 +107,16 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   if (crossOs && targetOs === "windows") {
     if (caps.has("moltskin-font-filter")) args.push("--moltskin-font-filter=windows");
     if (caps.has("moltskin-speech-voices")) args.push(`--moltskin-speech-voices=${fp.browser_language || "en-US"}`);
+  } else if (
+    caps.has("moltskin-font-filter") &&
+    caps.has("moltskin-font-filter-profiles") &&
+    (crossOs || options.restrictLocalFonts) &&
+    ["windows", "macos", "linux"].includes(targetOs)
+  ) {
+    args.push(`--moltskin-font-filter=${targetOs}`);
+  }
+  if (options.restrictLocalFonts && caps.has("moltskin-disable-local-font-access")) {
+    args.push("--moltskin-disable-local-font-access");
   }
   if (targetOs === "android" || targetOs === "ios") {
     args.push("--touch-events=enabled", "--enable-viewport");
@@ -125,9 +135,34 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
       args.push(`--moltskin-webgpu-vendor=${fp.webgpu[0]}`);
       args.push(`--moltskin-webgpu-architecture=${fp.webgpu[1]}`);
     }
-    if (crossOs && targetOs === "windows" && caps.has("moltskin-webgl-params")) {
-      args.push("--moltskin-webgl-profile=windows");
+    if (caps.has("moltskin-webgl-params")) {
+      const lower = String(fp.chromium_webgl).toLowerCase();
+      let webglProfile = "";
+      if (targetOs === "windows") {
+        if (lower.includes("nvidia") || lower.includes("geforce") || lower.includes("rtx") || lower.includes("gtx")) {
+          webglProfile = "windows-nvidia";
+        } else if (lower.includes("amd") || lower.includes("radeon")) {
+          webglProfile = "windows-amd";
+        } else if (lower.includes("intel")) {
+          webglProfile = "windows-intel";
+        } else {
+          webglProfile = "windows";
+        }
+      } else if (targetOs === "macos") {
+        webglProfile = "macos-apple";
+      } else if (targetOs === "linux") {
+        webglProfile = "linux-mesa";
+      }
+      if (webglProfile) {
+        if (caps.has("moltskin-webgl-gpu-families")) {
+          args.push(`--moltskin-webgl-profile=${webglProfile}`);
+        } else if (crossOs && targetOs === "windows") {
+          args.push("--moltskin-webgl-profile=windows");
+        }
+      }
     }
+  } else if (crossOs && targetOs === "linux" && caps.has("moltskin-webgl-gpu-families")) {
+    args.push("--moltskin-webgl-profile=linux-mesa");
   }
 
   if (fp.chromium_hardware_concurrency && caps.has("moltskin-hardware-profile")) {

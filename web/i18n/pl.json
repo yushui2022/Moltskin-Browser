@@ -4870,7 +4870,20 @@
     "空行": "Puste wiersze",
     "超过 3000 行，未处理": "Nieprzetworzone po 3000 wierszy",
     "电话尾号相同，已保留": "Zachowane pomimo zgodnych końcówek numerów",
-    "请核对当前会话标签页": "Sprawdź kartę bieżącej rozmowy"
+    "请核对当前会话标签页": "Sprawdź kartę bieżącej rozmowy",
+    "Linux 桌面": "Pulpit Linux",
+    "Windows 10/11（桌面画像）": "Windows 10/11 (profil pulpitu)",
+    "为每个新窗口生成浏览器预设，保留手动选择": "Generuj preset przeglądarki dla każdego nowego okna z zachowaniem ręcznych ustawień",
+    "受限时禁止 local-fonts 枚举，并同步将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集，屏蔽用户自装字体。": "Blokuje local-fonts i ogranicza widoczne czcionki Canvas/CSS do fabrycznego zestawu docelowego systemu.",
+    "受限时禁止 local-fonts 枚举，并将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集（屏蔽用户自装字体）。": "Blokuje local-fonts i ogranicza czcionki Canvas/CSS do fabrycznego zestawu docelowego systemu (ukrywa czcionki użytkownika).",
+    "受限时禁止 local-fonts 枚举，并将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集（屏蔽用户自装字体，保留系统 CJK 与网页字体）。": "Blokuje local-fonts i ogranicza czcionki Canvas/CSS do standardu OS (ukrywa czcionki użytkownika, zachowuje CJK i fonty webowe).",
+    "受限（标准系统字体集）": "Ograniczone (standardowe czcionki OS)",
+    "同步 navigator.platform、UA-CH 与 platformVersion（Windows 11 为 15.0.0/19.0.0）。": "Synchronizuje navigator.platform, UA-CH i platformVersion (Windows 11 używa 15.0.0/19.0.0).",
+    "当前表单配置 · 保存后生效": "Bieżąca konfiguracja · Aktywna po zapisaniu",
+    "网页近似设备内存": "Przybliżona pamięć urządzenia (Web)",
+    "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Automatycznie dopasowuje wersję OS do układu, UA, parametry/rozszerzenia WebGL, rdzenie/ekran, mikroszum, geolokalizację proxy i WebRTC IP.",
+    "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Nadpisuje WEBGL_debug_renderer_info i synchronizuje parametry WebGL, rozszerzenia oraz poziomy WebGPU danej rodziny GPU.",
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Nadpisuje producenta/model WebGL i synchronizuje parametry, rozszerzenia oraz poziomy WebGPU rodziny GPU."
   },
   "tpl": [
     [

@@ -40,7 +40,7 @@ MANAGER_URL = os.environ.get("MOLTSKIN_MANAGER_URL", f"http://127.0.0.1:{PORT}")
 
 CHROMIUM_JS_HEAP_LIMITS = (256, 512, 1024)
 CHROMIUM_RENDERER_LIMITS = (2, 4, 8)
-CHROMIUM_HARDWARE_CONCURRENCY_VALUES = (4, 6, 8, 10, 11, 12, 14, 16)
+CHROMIUM_HARDWARE_CONCURRENCY_VALUES = (4, 6, 8, 10, 11, 12, 14, 16, 18)
 CHROMIUM_DEVICE_MEMORY_VALUES = (2, 4, 8)
 PreviewPlatform = Literal["Windows", "macOS", "Linux"]
 PreviewArchitecture = Literal["arm64", "x86_64"]
@@ -127,9 +127,20 @@ CHROMIUM_SCREEN_AVAIL = {
 }
 CHROMIUM_PLATFORM_PRESETS = (
     "windows:10.0.0:x86_64",
+    "windows:15.0.0:x86_64",
+    "windows:19.0.0:x86_64",
     "windows:10.0.0:arm64",
+    "windows:15.0.0:arm64",
+    "windows:19.0.0:arm64",
     "macos:14.6.0:arm64",
+    "macos:15.3.2:arm64",
+    "macos:15.5.0:arm64",
+    "macos:26.2.0:arm64",
+    "macos:26.4.0:arm64",
+    "macos:27.1.0:arm64",
+    "macos:27.2.1:arm64",
     "macos:14.6.0:x86_64",
+    "macos:15.5.0:x86_64",
     "linux:6.8.0:x86_64",
     "linux:6.8.0:arm64",
     "android:14.0.0:arm64",
@@ -146,6 +157,10 @@ CHROMIUM_WEBGL_PRESETS = (
     "Apple M3|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)",
     "Apple M3 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)",
     "Apple M4|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+    "Apple M4 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)",
+    "Apple M5|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)",
+    "Apple M5 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+    "Apple M5 Max|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
     "Intel UHD 630|Google Inc. (Intel)|ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "Intel Iris Xe|Google Inc. (Intel)|ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "NVIDIA GeForce RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)",

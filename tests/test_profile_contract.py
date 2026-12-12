@@ -49,7 +49,7 @@ def settings() -> dict:
         "browser_window_size": "1440x900",
         "chromium_screen": "1920x1080x24@1.25",
         "chromium_platform": "windows:10.0.0:x86_64",
-        "chromium_webgl": config.CHROMIUM_WEBGL_PRESETS[0],
+        "chromium_webgl": next(p for p in config.CHROMIUM_WEBGL_PRESETS if "Direct3D11" in p),
         "chromium_canvas_noise": True,
         "chromium_audio_noise": True,
         "badge_text": "DANE TYLER",

@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS profile_preset_drafts (
   os          TEXT NOT NULL,
   preset      TEXT NOT NULL,
   created_at  TEXT NOT NULL,
+  selection_id TEXT,
   PRIMARY KEY (id, os)
 );
 
@@ -1622,6 +1623,9 @@ def _migrate_trashed_profiles_to_chromium(conn: sqlite3.Connection) -> None:
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """给旧库补齐后加的列并平滑迁移到纯 Chromium 单内核，保持升级不丢数据。"""
+    draft_columns = {row["name"] for row in conn.execute("PRAGMA table_info(profile_preset_drafts)")}
+    if draft_columns and "selection_id" not in draft_columns:
+        conn.execute("ALTER TABLE profile_preset_drafts ADD COLUMN selection_id TEXT")
     proxy_columns = {row["name"] for row in conn.execute("PRAGMA table_info(proxies)")}
     for name, ddl in (
         ("latitude", "REAL"),

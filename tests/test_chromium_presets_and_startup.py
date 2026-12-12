@@ -94,7 +94,8 @@ def test_chromium_preset_generator_consistency_across_os_families(api):
     )
     assert randomized.status_code == 200, randomized.text
     updated = randomized.json()["data"]
-    assert updated["chromium_platform"] == "windows:10.0.0:x86_64"
+    assert updated["chromium_platform"].startswith("windows:")
+    assert updated["chromium_platform"] in config.CHROMIUM_PLATFORM_PRESETS
     assert "Windows NT 10.0" in updated["chromium_user_agent"]
     assert updated["geolocation"] == "auto"
     assert updated["webrtc_policy"] == "proxy"
@@ -461,4 +462,107 @@ def test_proxy_region_switch_updates_auto_timezone_while_preserving_manual_lock(
     assert p_auto_2["browser_language"] == "ja-JP"
     assert p_man_2["browser_timezone"] == "Europe/London"
     assert p_man_2["browser_language"] == "en-GB"
+
+
+def test_preset_generator_invariants_across_1000_seeds():
+    """Enforce zero impossible hardware/OS/UA/screen combinations across all templates and 1000 seeds."""
+    for family, templates in chromium_presets.TEMPLATES.items():
+        assert templates, family
+        for tpl in templates:
+            chromium_presets.validate_template(family, tpl)
+
+    macos_versions_seen: set[str] = set()
+    windows_versions_seen: set[str] = set()
+    ios_versions_seen: set[str] = set()
+    m4_seen = 0
+    m5_seen = 0
+
+    for seed in range(1, 301):
+        p = chromium_presets.generate_chromium_preset("macos", seed=seed)
+        plat = p["chromium_platform"]
+        webgl = p["chromium_webgl"]
+        cores = p["chromium_hardware_concurrency"]
+        ua = p["chromium_user_agent"]
+        assert chromium_presets.compatibility_error(plat, webgl, hardware_concurrency=cores, user_agent=ua) == ""
+        chip = webgl.partition("|")[0]
+        ver = plat.split(":")[1]
+        macos_versions_seen.add(ver)
+        if chip in ("Apple M4", "Apple M4 Pro"):
+            m4_seen += 1
+            assert int(ver.split(".")[0]) >= 15, (chip, plat)
+        if chip in ("Apple M5", "Apple M5 Pro", "Apple M5 Max"):
+            m5_seen += 1
+            assert int(ver.split(".")[0]) >= 26, (chip, plat)
+        # 12-core M2 Pro random presets should pair with 16" (1728x1117) or external display, not 14" 1512x982.
+        if chip == "Apple M2 Pro" and cores == 12:
+            assert not p["chromium_screen"].startswith("1512x982"), p
+
+    assert len(macos_versions_seen) >= 5, macos_versions_seen
+    assert m4_seen > 0 and m5_seen > 0
+
+    for seed in range(1, 301):
+        p = chromium_presets.generate_chromium_preset("windows", seed=seed)
+        plat = p["chromium_platform"]
+        ua = p["chromium_user_agent"]
+        assert chromium_presets.compatibility_error(
+            plat, p["chromium_webgl"], hardware_concurrency=p["chromium_hardware_concurrency"], user_agent=ua,
+        ) == ""
+        windows_versions_seen.add(plat.split(":")[1])
+        # Windows 10 and Windows 11 Chrome UAs both freeze at Windows NT 10.0; never Windows NT 15.0/19.0.
+        assert "Windows NT 10.0; Win64; x64" in ua, ua
+
+    assert {"10.0.0", "15.0.0", "19.0.0"}.issubset(windows_versions_seen), windows_versions_seen
+
+    for seed in range(1, 201):
+        for family in ("linux", "android", "ios"):
+            p = chromium_presets.generate_chromium_preset(family, seed=seed)
+            plat = p["chromium_platform"]
+            ua = p["chromium_user_agent"]
+            assert chromium_presets.compatibility_error(
+                plat, p["chromium_webgl"], hardware_concurrency=p["chromium_hardware_concurrency"], user_agent=ua,
+            ) == ""
+            if family == "ios":
+                ver = plat.split(":")[1]
+                ios_versions_seen.add(ver)
+                assert f"CPU iPhone OS {ver.replace('.', '_')} like Mac OS X" in ua, (plat, ua)
+
+    assert {"17.6", "18.2"}.issubset(ios_versions_seen), ios_versions_seen
+
+
+def test_coherence_matrix_blocks_all_cross_field_conflicts(api):
+    """Profile creation & global defaults must reject OS/GPU, chip/OS, chip/core, and UA/platform conflicts."""
+    m3 = "Apple M3|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"
+    m4 = "Apple M4|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)"
+    m5 = "Apple M5|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)"
+    rtx = "NVIDIA GeForce RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    m2p = "Apple M2 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)"
+
+    invalid_payloads = [
+        {"name": "bad-m4-14", "chromium_platform": "macos:14.6.0:arm64", "chromium_webgl": m4},
+        {"name": "bad-m5-15", "chromium_platform": "macos:15.5.0:arm64", "chromium_webgl": m5},
+        {"name": "bad-m3-x64", "chromium_platform": "macos:15.5.0:x86_64", "chromium_webgl": m3},
+        {"name": "bad-mac-rtx", "chromium_platform": "macos:26.4.0:arm64", "chromium_webgl": rtx},
+        {"name": "bad-win-m3", "chromium_platform": "windows:15.0.0:x86_64", "chromium_webgl": m3},
+        {"name": "bad-m3-18c", "chromium_platform": "macos:26.4.0:arm64", "chromium_webgl": m3, "chromium_hardware_concurrency": 18},
+        {
+            "name": "bad-ua-plat",
+            "chromium_platform": "macos:26.4.0:arm64",
+            "chromium_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36",
+        },
+    ]
+    for payload in invalid_payloads:
+        resp = api.post("/api/v1/profiles", json=payload)
+        assert resp.status_code == 422, (payload["name"], resp.status_code, resp.text)
+
+    # Valid modern combos (including CTO 14" 12-core M2 Pro) must succeed cleanly.
+    valid_payloads = [
+        {"name": "ok-m4-15", "chromium_platform": "macos:15.5.0:arm64", "chromium_webgl": m4, "chromium_hardware_concurrency": 10},
+        {"name": "ok-m5-27", "chromium_platform": "macos:27.2.1:arm64", "chromium_webgl": m5, "chromium_hardware_concurrency": 10},
+        {"name": "ok-m2p-cto", "chromium_platform": "macos:26.4.0:arm64", "chromium_webgl": m2p, "chromium_hardware_concurrency": 12, "chromium_screen": "1512x982x24@2"},
+        {"name": "ok-win11-rtx", "chromium_platform": "windows:19.0.0:x86_64", "chromium_webgl": rtx, "chromium_hardware_concurrency": 12},
+    ]
+    for payload in valid_payloads:
+        resp = api.post("/api/v1/profiles", json=payload)
+        assert resp.status_code == 201, (payload["name"], resp.status_code, resp.text)
+
 

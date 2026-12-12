@@ -68,13 +68,13 @@
 
 ## 下载中心（`v1.0.6`）
 
-桌面安装包默认内置 Chromium `159.0.8154.59` 内核，开箱即用；**macOS Apple Silicon (`arm64`)** 已升级至 [`v1.0.6`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6)（内置最新 `35/35` 能力升级内核），Windows 与 Linux 构建完成前保留 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 直链。
+桌面安装包默认内置 Chromium `159.0.8154.59` 内核，开箱即用；**macOS Apple Silicon (`arm64`)** 已升级至 [`v1.0.6`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6)（`main` 分支已进一步扩展至 `37/37` 项原生能力），Windows 与 Linux 构建完成前保留 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 直链。
 
 ### 桌面客户端（`v1.0.6` · 内置 Chromium `159.0.8154.59`）
 
 | 平台 | 安装形态 | 直链下载 | 说明与校验 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.6`） | [`Moltskin-1.0.6-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（35/35 C++ 能力） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.6`） | [`Moltskin-1.0.6-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（`main` 已支持 37/37 C++ 能力） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-macOS-arm64.dmg.sha256) |
 | **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.4`） | [`Moltskin-1.0.4-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Setup-x64.exe) | Windows 10/11 Inno Setup 6 安装包（`v1.0.6` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS.txt) |
 | **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.4`） | [`Moltskin-1.0.4-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Windows-x64.zip) | 解压至无空格英文目录运行 `Moltskin.exe` · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS.txt) |
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.4`） | [`Moltskin-1.0.4-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Linux-x64.deb) (`175 MB`) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒规则（`v1.0.6` 待 Linux 端出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS-linux.txt) |
@@ -94,7 +94,7 @@
 
 | 平台 | 当前发布状态 | 内核与分发形态 | 当前验证范围 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta（`v1.0.6`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `35/35` C++ 能力探针 + `rebrowser-bot-detector` 16/16 + `scripts/verify_moltskin.py` + 原生 CI 已随 [v1.0.6](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) 发布 |
+| **macOS (`arm64`)** | **Beta（`v1.0.6`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `37/37` C++ 能力探针 + `rebrowser-bot-detector` 16/16 + `scripts/verify_moltskin.py` + 原生 CI 已随 [v1.0.6](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) 发布 |
 | **Windows (`x64`)** | **Beta（`v1.0.4`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Inno Setup `.exe` 与便携 `.zip`（未签名，已备好 Azure Trusted Signing 钩子） | Windows `159` 真机安装包已随 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 发布（附 `SHA256SUMS.txt`） |
 | **Linux (`x86_64`)** | **Beta（`v1.0.4`）** | 主力 10 组补丁 Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` 与免安装 `.tar.gz`（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `31/31` C++ 能力探针 + 真实桌面与 Xvfb 验收已随 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 发布（附 `SHA256SUMS-linux.txt`） |
 
@@ -429,7 +429,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（100 个 Chromium 文件，+4,582/-73 行 diff）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（100 个 Chromium 文件，+4,833/-73 行 diff）
 ├── moltskin/
 │   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）

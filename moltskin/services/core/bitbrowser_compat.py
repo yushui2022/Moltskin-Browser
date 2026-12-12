@@ -88,18 +88,7 @@ def _ostype_from_platform(chromium_platform: str) -> str:
 def _os_family_from_bitbrowser(bfp: dict[str, Any] | None) -> str:
     if not isinstance(bfp, dict):
         return "auto"
-    raw = str(bfp.get("ostype") or bfp.get("os") or "").strip().lower()
-    if any(k in raw for k in ("mac", "darwin", "osx")):
-        return "macos"
-    if "win" in raw:
-        return "windows"
-    if "linux" in raw:
-        return "linux"
-    if "android" in raw:
-        return "android"
-    if "ios" in raw:
-        return "ios"
-    return "auto"
+    return chromium_presets.infer_os_family(str(bfp.get("ostype") or bfp.get("os") or "")) or "auto"
 
 
 def _profile_base_query() -> str:
@@ -557,6 +546,7 @@ def op_browser_update(
             )
             proxy_id, _, px_err = _resolve_or_create_proxy(conn, body, ts)
             if px_err:
+                conn.rollback()
                 return _err(px_err)
 
             px_country = ""
@@ -573,8 +563,9 @@ def op_browser_update(
                     proxy_country=px_country,
                     proxy_timezone=px_tz,
                 )
-            except Exception:  # noqa: BLE001
-                preset = {}
+            except ValueError as exc:
+                conn.rollback()
+                return _err(str(exc))
 
             profile_id = f"pf_{uuid.uuid4().hex[:12]}"
             final_name = db.available_profile_name(conn, raw_name)

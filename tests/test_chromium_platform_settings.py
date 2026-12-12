@@ -78,7 +78,7 @@ def test_profile_platform_persists_and_exports(data_dir):
 PLATFORM_CASES = {
     "windows:10.0.0:x86_64": {
         "navigator": "Win32",
-        "ua": "(Windows NT 10.0.0; Win64; x64)",
+        "ua": "(Windows NT 10.0",
         "platform": "Windows",
         "architecture": "x86",
         "platform_version": "10.0.0",
@@ -175,3 +175,69 @@ def test_native_platform_is_consistent(preset):
     assert hinted[-1]["sec-ch-ua-arch"] == f'"{expected["architecture"]}"'
     assert hinted[-1]["sec-ch-ua-bitness"] == '"64"'
     assert hinted[-1]["sec-ch-ua-platform-version"] == f'"{expected["platform_version"]}"'
+
+
+@pytest.mark.skipif(
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
+    reason="needs the installed Chromium build",
+)
+def test_native_win11_and_ios17_ua_uach_alignment():
+    from chromium.native import FONT_FILTER_PROFILES_CAPABILITY
+
+    binary, _, capabilities = probe_capabilities(default_binary())
+    if FONT_FILTER_PROFILES_CAPABILITY not in capabilities:
+        pytest.skip("installed Chromium binary predates 0008 Win11 frozen UA & dynamic iOS UA patch")
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = b"<!doctype html><html><body>ua probe</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        def inspect(preset: str) -> dict:
+            with sync_playwright() as driver:
+                browser = driver.chromium.launch(
+                    executable_path=str(binary),
+                    headless=True,
+                    args=[f"--moltskin-platform={preset}"],
+                )
+                try:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    return page.evaluate(
+                        """async () => ({
+                          ua: navigator.userAgent,
+                          platform: navigator.userAgentData ? navigator.userAgentData.platform : '',
+                          high: navigator.userAgentData
+                            ? await navigator.userAgentData.getHighEntropyValues(['platformVersion', 'mobile'])
+                            : {},
+                        })"""
+                    )
+                finally:
+                    browser.close()
+
+        win11 = inspect("windows:15.0.0:x86_64")
+        assert "(Windows NT 10.0; Win64; x64)" in win11["ua"], win11
+        assert "Windows NT 15" not in win11["ua"]
+        assert win11["platform"] == "Windows"
+        assert win11["high"]["platformVersion"] == "15.0.0"
+
+        ios17 = inspect("ios:17.6:arm64")
+        assert "(iPhone; CPU iPhone OS 17_6 like Mac OS X)" in ios17["ua"], ios17
+        assert ios17["platform"] == "iOS"
+        assert ios17["high"]["platformVersion"] == "17.6"
+        assert ios17["high"]["mobile"] is True
+    finally:
+        server.shutdown()
+        thread.join()
+

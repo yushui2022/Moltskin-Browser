@@ -3,8 +3,8 @@
 Tests Moltskin's exact production launch pipeline (`chromium.prepare_launch`)
 across **three distinct simulated identities** + a restart session:
 
-  - Profile A (`US-Win-RTX3060`): Windows 10 x64 · NVIDIA RTX 3060 · 1920×1080 @1x · en-US · America/New_York · 8 cores · NYC Geolocation · WebRTC IP 198.51.100.11 (Run 1 + Restart)
-  - Profile B (`DE-Mac-M3Pro`):   macOS 14.6 arm64 · Apple M3 Pro · 1440×900 @2x · de-DE · Europe/Berlin · 12 cores · Berlin Geolocation · WebRTC IP 203.0.113.22 · Restricted local fonts
+  - Profile A (`US-Win-RTX3060`): Windows 11 (`15.0.0`) x64 · NVIDIA RTX 3060 · 1920×1080 @1x · en-US · America/New_York · 8 cores · NYC Geolocation · WebRTC IP 198.51.100.11 (Run 1 + Restart)
+  - Profile B (`DE-Mac-M3Pro`):   macOS 26.4 arm64 · Apple M3 Pro · 1440×900 @2x · de-DE · Europe/Berlin · 12 cores · Berlin Geolocation · WebRTC IP 203.0.113.22 · Restricted local fonts
   - Profile C (`JP-Mobile-390`):  Mobile 390×844 @3x · ja-JP · Asia/Tokyo · Touch & coarse pointer emulation
 
 Covers all 10 Moltskin C++ patch subsystems (`0001`–`0010`):
@@ -231,7 +231,7 @@ PROBE_HTML = r"""<!doctype html>
         }, 50);
       });
 
-      // 10. Local Font Access API probe
+      // 10. Local Font Access API + Canvas width probing (host font leak defense)
       let localFontsProbe = { supported: typeof window.queryLocalFonts === "function", status: "unsupported", count: -1 };
       if (typeof window.queryLocalFonts === "function") {
         try {
@@ -241,6 +241,19 @@ PROBE_HTML = r"""<!doctype html>
           localFontsProbe = { supported: true, status: "blocked:" + (err && err.name ? err.name : "Error"), count: 0 };
         }
       }
+      const fontCanvas = document.createElement("canvas");
+      const fontCtx = fontCanvas.getContext("2d");
+      const measureFont = (fam) => {
+        fontCtx.font = "24px " + JSON.stringify(fam) + ", monospace";
+        return fontCtx.measureText("mmmmmmmmmmlli中文").width;
+      };
+      const monoW = measureFont("monospace");
+      const canvasFontProbe = {
+        helvetica: measureFont("Helvetica") !== monoW,
+        pingfang: measureFont("PingFang SC") !== monoW,
+        chalkduster: measureFont("Chalkduster") !== monoW,
+        luminari: measureFont("Luminari") !== monoW,
+      };
 
       // 11. Geolocation probe (permission pre-granted via CDP)
       const geo = await new Promise((resolve) => {
@@ -310,6 +323,7 @@ PROBE_HTML = r"""<!doctype html>
         ua: navigator.userAgent,
         platform: navigator.platform,
         uachPlatform: uach.platform || (navigator.userAgentData ? navigator.userAgentData.platform : ""),
+        uachPlatformVersion: uach.platformVersion || "",
         uachArch: uach.architecture || "",
         uachMobile: Boolean(uach.mobile),
         hw: navigator.hardwareConcurrency,
@@ -332,6 +346,7 @@ PROBE_HTML = r"""<!doctype html>
         voicesCount: voices.length,
         defaultVoiceLang: (voices.find(v => v.def) || voices[0] || {}).lang || "",
         localFontsProbe,
+        canvasFontProbe,
         geo,
         webrtc,
         touch,
@@ -510,7 +525,7 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
             d.mkdir()
 
         cfg_a = dict(
-            chromium_platform="windows:10.0.0:x86_64",
+            chromium_platform="windows:15.0.0:x86_64",
             chromium_webgl="NVIDIA GeForce RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)",
             chromium_screen="1920x1080x24@1",
             browser_language="en-US",
@@ -526,7 +541,7 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
             webrtc_public_ip="198.51.100.11",
         )
         cfg_b = dict(
-            chromium_platform="macos:14.6.0:arm64",
+            chromium_platform="macos:26.4.0:arm64",
             chromium_webgl="Apple M3 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)",
             chromium_screen="1440x900x24@2",
             browser_language="de-DE",
@@ -558,6 +573,22 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
         a2 = _probe_profile(dir_a, url, tag="profile-A", tz="America/New_York", local_fonts="standard", launch_kwargs=cfg_a)
         b1 = _probe_profile(dir_b, url, tag="profile-B", tz="Europe/Berlin", local_fonts="restricted", launch_kwargs=cfg_b)
         c1 = _probe_profile(dir_c, url, tag="profile-C", tz="Asia/Tokyo", local_fonts="restricted", launch_kwargs=cfg_c)
+
+        _, _, host_caps = chromium_native.probe_capabilities(
+            chromium_native.resolve_build("").binary
+        )
+        has_font_profiles = chromium_native.FONT_FILTER_PROFILES_CAPABILITY in host_caps
+        b_canvas_fonts = b1.get("canvasFontProbe") or {}
+        macos_canvas_font_ok = (
+            (not has_font_profiles)
+            or sys.platform != "darwin"
+            or (
+                b_canvas_fonts.get("helvetica") is True
+                and b_canvas_fonts.get("pingfang") is True
+                and b_canvas_fonts.get("chalkduster") is False
+                and b_canvas_fonts.get("luminari") is False
+            )
+        )
 
         checks = [
             {
@@ -729,9 +760,20 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
             {
                 "id": "FP16",
                 "patch": "0006",
-                "surface": "Local Font Access Restriction (Anti-Enumeration)",
-                "passed": (not b1["localFontsProbe"]["supported"]) or b1["localFontsProbe"]["count"] == 0,
-                "evidence": f"Restricted Profile B `queryLocalFonts()`: `{b1['localFontsProbe']['status']}` (exposed fonts: `{b1['localFontsProbe']['count']}`)",
+                "surface": "Local Font Access Restriction & Canvas Font Baseline",
+                "passed": (
+                    ((not b1["localFontsProbe"]["supported"]) or b1["localFontsProbe"]["count"] == 0)
+                    and macos_canvas_font_ok
+                ),
+                "evidence": (
+                    f"Restricted Profile B `queryLocalFonts()`: `{b1['localFontsProbe']['status']}` "
+                    f"(exposed: `{b1['localFontsProbe']['count']}`)"
+                    + (
+                        "; macOS Canvas baseline kept Helvetica/PingFang & hid Chalkduster/Luminari"
+                        if has_font_profiles and sys.platform == "darwin"
+                        else ""
+                    )
+                ),
             },
             {
                 "id": "FP17",
@@ -808,8 +850,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- **Chromium Kernel**: `{h['chromium_version']}` (`{h['capabilities_count']}` native C++ capabilities)",
         f"- **Host**: `{h['os']}` (`{h['arch']}`), CPU `{h['cpu']}`, RAM `{h['ram_gb']} GB`",
         "- **Simulated Profiles**:",
-        "  - **Profile A (`US-Win-RTX3060`)**: `Win32` · `Windows 10` · `RTX 3060` · `1920×1080 @1x` · `en-US` · `America/New_York` · `8c/8GB` · NYC Geolocation · WebRTC Proxy IP `198.51.100.11` (**Run 1 + Restart**)",
-        "  - **Profile B (`DE-Mac-M3Pro`)**: `MacIntel` · `macOS 14.6` · `Apple M3 Pro` · `1440×900 @2x` · `de-DE` · `Europe/Berlin` · `12c/8GB` · Berlin Geolocation · WebRTC Proxy IP `203.0.113.22` · Restricted local fonts",
+        "  - **Profile A (`US-Win-RTX3060`)**: `Win32` · `Windows 11 (15.0.0)` · `RTX 3060` · `1920×1080 @1x` · `en-US` · `America/New_York` · `8c/8GB` · NYC Geolocation · WebRTC Proxy IP `198.51.100.11` (**Run 1 + Restart**)",
+        "  - **Profile B (`DE-Mac-M3Pro`)**: `MacIntel` · `macOS 26.4` · `Apple M3 Pro` · `1440×900 @2x` · `de-DE` · `Europe/Berlin` · `12c/8GB` · Berlin Geolocation · WebRTC Proxy IP `203.0.113.22` · Restricted local fonts",
         "  - **Profile C (`JP-Mobile-390`)**: Mobile `390×844 @3x` · `ja-JP` · `Asia/Tokyo` · `6c/4GB` · Touch & coarse pointer emulation · WebRTC disabled",
         "- **Reproduce**: `uv run python chromium/benchmark_fingerprint.py`",
         "",

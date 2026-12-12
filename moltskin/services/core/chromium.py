@@ -17,7 +17,7 @@ from moltskin._chromium.native import (
     CANVAS_READBACK_SWITCH, CAPABILITY, DOCK_BADGE_CAPABILITY, GEOLOCATION_CAPABILITY, GEOLOCATION_SPOOF_CAPABILITY,
     MEDIA_CAPTURE_CAPABILITY, PORT_SCAN_PROTECTION_CAPABILITY, PROFILE_BADGE_CAPABILITY, VERSION_PATTERN,
     AUDIO_NOISE_CAPABILITY, CANVAS_NOISE_CAPABILITY, CLIENT_RECTS_NOISE_CAPABILITY, HARDWARE_REPORTING_CAPABILITY, LOCALE_CAPABILITY,
-    FONT_FILTER_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_VOICES_CAPABILITY,
+    FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_VOICES_CAPABILITY,
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
     WEBDRIVER_CAPABILITY, WEBGL_DEBUG_INFO_CAPABILITY, WEBGL_GPU_FAMILIES_CAPABILITY, WEBGL_INFO_CAPABILITY, WEBGL_PARAMS_CAPABILITY,
     BRAND_CAPABILITY, HARDWARE_PROFILE_CAPABILITY, WEBGPU_CAPABILITY, WEBRTC_IP_CAPABILITY, WEBRTC_IPV6_RELAY_CAPABILITY,
@@ -37,6 +37,25 @@ def _platform_family(chromium_platform: str) -> str:
     if chromium_platform:
         return chromium_platform.split(":", 1)[0]
     return _host_platform_family()
+
+
+# These options must be handled consistently by the editor, pinned-build
+# validation and the real launcher. The same build can lack just one feature.
+PRESET_CAPABILITIES = {
+    "chromium_screen": (SCREEN_METRICS_CAPABILITY, "屏幕预设"),
+    "chromium_platform": (PLATFORM_CAPABILITY, "平台预设"),
+    "chromium_webgl": (WEBGL_INFO_CAPABILITY, "显卡预设"),
+    "chromium_canvas_noise": (CANVAS_NOISE_CAPABILITY, "像素噪声"),
+    "chromium_audio_noise": (AUDIO_NOISE_CAPABILITY, "音频噪声"),
+    "chromium_hardware_concurrency": (HARDWARE_PROFILE_CAPABILITY, "硬件参数"),
+    "chromium_device_memory": (HARDWARE_PROFILE_CAPABILITY, "硬件参数"),
+}
+
+
+def check_preset_capabilities(capabilities: frozenset[str], **options: object) -> None:
+    for field, (required, label) in PRESET_CAPABILITIES.items():
+        if options[field] and required not in capabilities:
+            raise ValueError(f"当前内核缺少 {required} 补丁，请更新内核以使用{label}")
 
 
 def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
@@ -131,18 +150,12 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         capabilities, media_capture, geolocation, webgl_debug_info,
         canvas_readback, hardware_reporting, webrtc_policy,
     )
-    if chromium_screen and SCREEN_METRICS_CAPABILITY not in capabilities:
-        raise ValueError("当前内核缺少 moltskin-screen-metrics 补丁，请更新内核以使用屏幕预设")
-    if chromium_platform and PLATFORM_CAPABILITY not in capabilities:
-        raise ValueError("当前内核缺少 moltskin-platform 补丁，请更新内核以使用平台预设")
-    if chromium_webgl and WEBGL_INFO_CAPABILITY not in capabilities:
-        raise ValueError("当前内核缺少 moltskin-webgl-info 补丁，请更新内核以使用显卡预设")
-    if canvas_noise_seed and CANVAS_NOISE_CAPABILITY not in capabilities:
-        raise ValueError("当前内核缺少 moltskin-canvas-noise 补丁，请更新内核以使用像素噪声")
-    if audio_noise_seed and AUDIO_NOISE_CAPABILITY not in capabilities:
-        raise ValueError("当前内核缺少 moltskin-audio-noise 补丁，请更新内核以使用音频噪声")
-    if (hardware_concurrency or device_memory) and HARDWARE_PROFILE_CAPABILITY not in capabilities:
-        raise ValueError("当前内核缺少 moltskin-hardware-profile 补丁，请更新内核以配置硬件参数")
+    check_preset_capabilities(
+        capabilities, chromium_screen=chromium_screen, chromium_platform=chromium_platform,
+        chromium_webgl=chromium_webgl, chromium_canvas_noise=canvas_noise_seed,
+        chromium_audio_noise=audio_noise_seed, chromium_hardware_concurrency=hardware_concurrency,
+        chromium_device_memory=device_memory,
+    )
     if chromium_owns_directory(profile_dir):
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
     if not headless and _host_platform_family() == "macos":
@@ -274,9 +287,14 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         args.append("--" + SCREEN_METRICS_CAPABILITY + "=" + screen_value)
     if chromium_platform:
         args.append("--" + PLATFORM_CAPABILITY + "=" + chromium_platform)
-    if cross_os and target_family == "windows":
-        if FONT_FILTER_CAPABILITY in capabilities:
+    if FONT_FILTER_CAPABILITY in capabilities:
+        if cross_os and target_family == "windows":
             args.append("--" + FONT_FILTER_CAPABILITY + "=windows")
+        elif FONT_FILTER_PROFILES_CAPABILITY in capabilities:
+            if target_family in ("windows", "macos", "linux") and (
+                cross_os or local_fonts == "restricted"
+            ):
+                args.append(f"--{FONT_FILTER_CAPABILITY}={target_family}")
     if chromium_webgl:
         _, vendor, renderer = chromium_webgl.split("|", 2)
         args.append("--moltskin-webgl-vendor=" + vendor)
@@ -288,13 +306,13 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
             args.append("--moltskin-webgpu-architecture=" + architecture)
             # Keep adapter.info.device / description empty like stock Chromium 159
             # (W3C WebGPU privacy reduction) instead of emitting non-standard strings.
-        if (cross_os and WEBGL_PARAMS_CAPABILITY in capabilities):
+        if WEBGL_PARAMS_CAPABILITY in capabilities:
             webgl_profile = _webgl_profile_family(target_family, chromium_webgl)
-            if webgl_profile and (
-                target_family == "windows"
-                or WEBGL_GPU_FAMILIES_CAPABILITY in capabilities
-            ):
-                args.append("--moltskin-webgl-profile=" + webgl_profile)
+            if webgl_profile:
+                if WEBGL_GPU_FAMILIES_CAPABILITY in capabilities:
+                    args.append("--moltskin-webgl-profile=" + webgl_profile)
+                elif cross_os and target_family == "windows":
+                    args.append("--moltskin-webgl-profile=windows")
     elif (cross_os and target_family == "linux" and
             WEBGL_GPU_FAMILIES_CAPABILITY in capabilities):
         args.append("--moltskin-webgl-profile=linux-mesa")

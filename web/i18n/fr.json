@@ -4870,7 +4870,20 @@
     "空行": "Lignes vides",
     "超过 3000 行，未处理": "Non traitées au-delà de 3 000 lignes",
     "电话尾号相同，已保留": "Conservées malgré des fins de numéro identiques",
-    "请核对当前会话标签页": "Vérifiez l’onglet de conversation actif"
+    "请核对当前会话标签页": "Vérifiez l’onglet de conversation actif",
+    "Linux 桌面": "Bureau Linux",
+    "Windows 10/11（桌面画像）": "Windows 10/11 (profil bureau)",
+    "为每个新窗口生成浏览器预设，保留手动选择": "Générer un préréglage navigateur pour chaque nouveau profil en conservant les choix manuels",
+    "受限时禁止 local-fonts 枚举，并同步将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集，屏蔽用户自装字体。": "En mode restreint, bloque l’énumération local-fonts et limite les polices Canvas/CSS aux polices système d’origine de l’OS cible.",
+    "受限时禁止 local-fonts 枚举，并将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集（屏蔽用户自装字体）。": "Bloque local-fonts et limite les polices visibles Canvas/CSS au jeu standard d’origine de l’OS cible (masque les polices utilisateur).",
+    "受限时禁止 local-fonts 枚举，并将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集（屏蔽用户自装字体，保留系统 CJK 与网页字体）。": "Bloque local-fonts et limite les polices Canvas/CSS aux polices système standard (masque les polices utilisateur, conserve CJK et polices web).",
+    "受限（标准系统字体集）": "Restreint (polices système standard)",
+    "同步 navigator.platform、UA-CH 与 platformVersion（Windows 11 为 15.0.0/19.0.0）。": "Synchronise navigator.platform, UA-CH et platformVersion (Windows 11 utilise 15.0.0/19.0.0).",
+    "当前表单配置 · 保存后生效": "Configuration actuelle · Appliquée après enregistrement",
+    "网页近似设备内存": "Mémoire approximative (Web)",
+    "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Aligne automatiquement version OS selon la puce, UA, paramètres/extensions WebGL, cœurs/écran, micro-bruit, géolocalisation proxy et IP WebRTC.",
+    "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Remplace WEBGL_debug_renderer_info et synchronise les paramètres WebGL, extensions et niveaux WebGPU de la famille matérielle.",
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Remplace le fournisseur/modèle WebGL et synchronise paramètres, extensions et niveaux WebGPU de la famille matérielle."
   },
   "tpl": [
     [

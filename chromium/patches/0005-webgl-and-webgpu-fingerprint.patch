@@ -863,7 +863,7 @@ index bcd1dae957..77c1d6555a 100644
      draw_func();
      if (!has_been_drawn_to_) {
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
-index 5d35a355c7..95c306b0b3 100644
+index 5d35a355c7..8a42a13f5e 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 @@ -15,6 +15,7 @@
@@ -897,12 +897,20 @@ index 5d35a355c7..95c306b0b3 100644
    if (supportsPropertiesD3D) {
      d3d_shader_model_ = d3dProperties.shaderModel;
    }
+@@ -118,6 +135,7 @@ GPUAdapter::GPUAdapter(
+ 
+   GPUSupportedLimits::ComboLimits limits;
+   GetHandle().GetLimits(limits.GetLinked());
++  ApplyMoltskinWebgpuLimits(&limits);
+   limits_ = MakeGarbageCollected<GPUSupportedLimits>(limits);
+ 
+   info_ = CreateAdapterInfoForAdapter();
 diff --git a/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
 new file mode 100644
-index 0000000000..5a86fc403c
+index 0000000000..c722efd534
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,106 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -910,11 +918,15 @@ index 0000000000..5a86fc403c
 +#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGPU_MOLTSKIN_WEBGPU_H_
 +#define THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGPU_MOLTSKIN_WEBGPU_H_
 +
++#include <algorithm>
++#include <cstdint>
 +#include <optional>
 +#include <string>
 +
 +#include "base/command_line.h"
++#include "base/strings/string_util.h"
 +#include "third_party/blink/public/common/moltskin_switches.h"
++#include "third_party/blink/renderer/platform/graphics/gpu/webgpu_cpp.h"
 +#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 +
 +namespace blink {
@@ -941,6 +953,65 @@ index 0000000000..5a86fc403c
 +
 +inline std::optional<String> GetMoltskinWebgpuDevice() {
 +  return GetMoltskinWebgpuValue(switches::kMoltskinWebgpuDevice);
++}
++
++// Cap high-end host WebGPU memory/attachment limits down to the declared GPU
++// profile tier so high-memory hosts (e.g. 64-128GB Apple Silicon Max) spoofing
++// base consumer chips (e.g. Apple M1/M2/M3 or Intel iGPU) do not leak host RAM
++// capacity via adapter.limits. Only ever caps downward via std::min so runtime
++// allocations remain strictly within real GPU capabilities.
++inline void ApplyMoltskinWebgpuLimits(wgpu::Limits* limits) {
++  if (!limits) {
++    return;
++  }
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kMoltskinWebglProfile)) {
++    return;
++  }
++  const std::string profile = base::ToLowerASCII(
++      cmd->GetSwitchValueASCII(switches::kMoltskinWebglProfile));
++  const std::string renderer = base::ToLowerASCII(
++      cmd->GetSwitchValueASCII(switches::kMoltskinWebglRenderer));
++
++  uint64_t buffer_cap = 1073741824ULL;  // 1 GiB consumer baseline
++  uint32_t color_bytes_cap = 64U;
++
++  if (profile == "macos-apple" || profile == "macos" || profile == "apple") {
++    if (renderer.find("max") != std::string::npos ||
++        renderer.find("ultra") != std::string::npos) {
++      buffer_cap = 4294967292ULL;  // 4 GiB Max/Ultra tier
++      color_bytes_cap = 128U;
++    } else if (renderer.find("pro") != std::string::npos) {
++      buffer_cap = 2147483648ULL;  // 2 GiB Pro tier
++      color_bytes_cap = 128U;
++    } else {
++      buffer_cap = 1073741824ULL;  // 1 GiB base M1/M2/M3/M4/M5 tier
++      color_bytes_cap =
++          (renderer.find("apple m4") != std::string::npos ||
++           renderer.find("apple m5") != std::string::npos)
++              ? 128U
++              : 64U;
++    }
++  } else if (profile == "windows-nvidia" || profile == "nvidia" ||
++             profile == "windows-amd" || profile == "amd") {
++    buffer_cap = 2147483648ULL;  // 2 GiB discrete desktop GPU tier
++    color_bytes_cap = 64U;
++  } else {
++    buffer_cap = 1073741824ULL;  // 1 GiB integrated Intel / Linux Mesa tier
++    color_bytes_cap = 64U;
++  }
++
++  if (limits->maxBufferSize != wgpu::kLimitU64Undefined) {
++    limits->maxBufferSize = std::min<uint64_t>(limits->maxBufferSize, buffer_cap);
++  }
++  if (limits->maxStorageBufferBindingSize != wgpu::kLimitU64Undefined) {
++    limits->maxStorageBufferBindingSize =
++        std::min<uint64_t>(limits->maxStorageBufferBindingSize, buffer_cap);
++  }
++  if (limits->maxColorAttachmentBytesPerSample != wgpu::kLimitU32Undefined) {
++    limits->maxColorAttachmentBytesPerSample = std::min<uint32_t>(
++        limits->maxColorAttachmentBytesPerSample, color_bytes_cap);
++  }
 +}
 +
 +}  // namespace blink

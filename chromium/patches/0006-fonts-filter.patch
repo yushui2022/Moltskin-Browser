@@ -118,7 +118,7 @@ index 5cb31e23f7..b08720c106 100644
    bool font_available = FontCache::Get().IsPlatformFontUniqueNameMatchAvailable(
        font_description, font_name_);
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 36cc5f5ab5..4792e6ee0b 100644
+index 36cc5f5ab5..d6e5612840 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -59,6 +59,7 @@
@@ -177,10 +177,10 @@ index bfeaad7530..e27b45ae7a 100644
  const FontPlatformData* FontCache::CreateFontPlatformData(
 diff --git a/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
 new file mode 100644
-index 0000000000..90f64eccb8
+index 0000000000..7db294a5bc
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,226 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -188,22 +188,52 @@ index 0000000000..90f64eccb8
 +#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
 +#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
 +
++#include <string>
++
 +#include "base/command_line.h"
++#include "base/strings/string_util.h"
 +#include "third_party/blink/public/common/moltskin_switches.h"
 +#include "third_party/blink/renderer/platform/font_family_names.h"
 +#include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 +
 +namespace blink {
 +
++enum class MoltskinFontProfile {
++  kDisabled,
++  kWindows,
++  kMacos,
++  kLinux,
++};
++
++inline MoltskinFontProfile GetMoltskinFontProfile() {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kMoltskinFontFilter)) {
++    return MoltskinFontProfile::kDisabled;
++  }
++  const std::string raw =
++      base::ToLowerASCII(cmd->GetSwitchValueASCII(switches::kMoltskinFontFilter));
++  if (raw == "macos" || raw == "mac" || raw == "darwin") {
++    return MoltskinFontProfile::kMacos;
++  }
++  if (raw == "linux") {
++    return MoltskinFontProfile::kLinux;
++  }
++  // Empty or "windows" defaults to the Windows desktop allowlist for backward compatibility.
++  return MoltskinFontProfile::kWindows;
++}
++
 +inline bool IsMoltskinFontFilterEnabled() {
-+  return base::CommandLine::ForCurrentProcess()->HasSwitch(
-+      switches::kMoltskinFontFilter);
++  return GetMoltskinFontProfile() != MoltskinFontProfile::kDisabled;
 +}
 +
 +inline bool IsMoltskinFontAllowed(const AtomicString& family);
 +
 +inline bool IsMoltskinFontAllowed(const AtomicString& family) {
 +  if (family.empty()) {
++    return true;
++  }
++  const MoltskinFontProfile profile = GetMoltskinFontProfile();
++  if (profile == MoltskinFontProfile::kDisabled) {
 +    return true;
 +  }
 +  if (family == font_family_names::kSerif ||
@@ -217,14 +247,156 @@ index 0000000000..90f64eccb8
 +    return true;
 +  }
 +
-+  // Cross-platform desktop families. macOS-only families such as Helvetica,
-+  // Futura, PingFang, Geneva and Apple SD Gothic Neo remain filtered out.
-+  for (const char* allowed :
-+       {"Arial", "Arial Black", "Comic Sans MS", "Courier New", "Georgia",
-+        "Impact", "Times New Roman", "Trebuchet MS", "Verdana", "Webdings",
-+        "Wingdings", "Tahoma", "Microsoft Sans Serif", "Lucida Console",
-+        "Palatino Linotype", "emoji", "ui-serif", "ui-sans-serif",
-+        "ui-monospace", "ui-rounded"}) {
++  for (const char* generic_ui :
++       {"emoji", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
++        "-apple-system"}) {
++    if (EqualIgnoringAsciiCase(family, generic_ui)) {
++      return true;
++    }
++  }
++
++  if (profile == MoltskinFontProfile::kMacos) {
++    // Authentic stock macOS core baseline (Latin, Apple UI, code, Emoji & CJK).
++    // Blocks user-installed /Library/Fonts, ~/Library/Fonts, and rare novelty
++    // supplemental fonts so Canvas/CSS width probing exposes a clean factory Mac.
++    static constexpr const char* kMacosAllowed[] = {
++        "Apple Color Emoji",
++        "Apple SD Gothic Neo",
++        "Apple Symbols",
++        "AppleGothic",
++        "Arial",
++        "Arial Black",
++        "Arial Narrow",
++        "Avenir",
++        "Avenir Next",
++        "Baskerville",
++        "Comic Sans MS",
++        "Courier",
++        "Courier New",
++        "Didot",
++        "Futura",
++        "Geeza Pro",
++        "Geneva",
++        "Georgia",
++        "Gill Sans",
++        "Helvetica",
++        "Helvetica Neue",
++        "Hiragino Kaku Gothic ProN",
++        "Hiragino Maru Gothic ProN",
++        "Hiragino Mincho ProN",
++        "Hiragino Sans",
++        "Impact",
++        "Kohinoor Bangla",
++        "Kohinoor Devanagari",
++        "Kohinoor Gujarati",
++        "Kohinoor Telugu",
++        "Lucida Grande",
++        "Menlo",
++        "Monaco",
++        "Noto Nastaliq Urdu",
++        "Optima",
++        "Palatino",
++        "PingFang HK",
++        "PingFang SC",
++        "PingFang TC",
++        "SF Mono",
++        "SF Pro",
++        "SF Pro Display",
++        "SF Pro Text",
++        "STHeiti",
++        "STSong",
++        "San Francisco",
++        "Songti SC",
++        "Songti TC",
++        "Symbol",
++        "Tahoma",
++        "Thonburi",
++        "Times",
++        "Times New Roman",
++        "Trebuchet MS",
++        "Verdana",
++        "Webdings",
++        "Wingdings",
++        "Zapf Dingbats",
++    };
++    for (const char* allowed : kMacosAllowed) {
++      if (EqualIgnoringAsciiCase(family, allowed)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  if (profile == MoltskinFontProfile::kLinux) {
++    static constexpr const char* kLinuxAllowed[] = {
++        "Arial",
++        "Cantarell",
++        "Courier New",
++        "DejaVu Sans",
++        "DejaVu Sans Mono",
++        "DejaVu Serif",
++        "FreeMono",
++        "FreeSans",
++        "FreeSerif",
++        "Georgia",
++        "Liberation Mono",
++        "Liberation Sans",
++        "Liberation Serif",
++        "Noto Color Emoji",
++        "Noto Sans",
++        "Noto Sans CJK JP",
++        "Noto Sans CJK KR",
++        "Noto Sans CJK SC",
++        "Noto Sans CJK TC",
++        "Noto Sans Mono",
++        "Noto Serif",
++        "Times New Roman",
++        "Ubuntu",
++        "Verdana",
++    };
++    for (const char* allowed : kLinuxAllowed) {
++      if (EqualIgnoringAsciiCase(family, allowed)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  // Cross-platform / Windows desktop baseline. macOS-only families such as
++  // Helvetica, Futura, PingFang, Geneva and Apple SD Gothic Neo remain hidden.
++  static constexpr const char* kWindowsAllowed[] = {
++      "Arial",
++      "Arial Black",
++      "Calibri",
++      "Cambria",
++      "Candara",
++      "Comic Sans MS",
++      "Consolas",
++      "Constantia",
++      "Corbel",
++      "Courier New",
++      "Georgia",
++      "Impact",
++      "Lucida Console",
++      "Malgun Gothic",
++      "Meiryo",
++      "Microsoft Sans Serif",
++      "Microsoft YaHei",
++      "Palatino Linotype",
++      "Segoe UI",
++      "Segoe UI Emoji",
++      "Segoe UI Symbol",
++      "SimHei",
++      "SimSun",
++      "Tahoma",
++      "Times New Roman",
++      "Trebuchet MS",
++      "Verdana",
++      "Webdings",
++      "Wingdings",
++      "Yu Gothic",
++  };
++  for (const char* allowed : kWindowsAllowed) {
 +    if (EqualIgnoringAsciiCase(family, allowed)) {
 +      return true;
 +    }
