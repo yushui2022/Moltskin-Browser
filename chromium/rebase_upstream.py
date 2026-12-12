@@ -207,17 +207,27 @@ def check_upstream(
 def rebase_lock(lock_path: Path = DEFAULT_LOCK_FILE):
     """Acquire a non-blocking exclusive lock to prevent overlapping scheduled runs."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = open(lock_path, "a+", encoding="utf-8")
+    # Open read/write without O_APPEND so seek(0) + write() + truncate() overwrites stale
+    # payloads in place without truncating to 0 bytes while byte 0 is locked on Windows.
+    raw_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fd = os.fdopen(raw_fd, "r+", encoding="utf-8", newline="\n")
+    except Exception:
+        os.close(raw_fd)
+        raise
+    locked = False
     try:
         _lock_fd(fd, lock_path)
+        locked = True
         payload = f"pid={os.getpid()} started_at={int(time.time())}\n"
         fd.seek(0)
         fd.write(payload)
-        fd.truncate()
         fd.flush()
+        fd.truncate()
         yield lock_path
     finally:
-        _unlock_fd(fd)
+        if locked:
+            _unlock_fd(fd)
         fd.close()
 
 

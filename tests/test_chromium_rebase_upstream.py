@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import types
 from pathlib import Path
 
 import pytest
@@ -103,6 +105,58 @@ def test_rebase_lock_prevents_concurrent_runs(tmp_path: Path):
         with pytest.raises(ru.RebaseError, match="holds lock"):
             with ru.rebase_lock(lock_file):
                 pass
+        # A failed acquisition must not unlock the outer holder.
+        with pytest.raises(ru.RebaseError, match="holds lock"):
+            with ru.rebase_lock(lock_file):
+                pass
+
+
+def test_rebase_lock_overwrites_stale_payload_in_place(tmp_path: Path):
+    lock_file = tmp_path / ".rebase.lock"
+    lock_file.write_text("pid=999999999 started_at=0000000000 trailing-stale-bytes\n", encoding="utf-8")
+    for _ in range(3):
+        with ru.rebase_lock(lock_file):
+            pass
+    lines = lock_file.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(f"pid={os.getpid()} started_at=")
+
+
+def test_rebase_lock_windows_msvcrt_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    lock_file = tmp_path / ".rebase.lock"
+    held_by: dict[str, int] = {}
+    unlock_calls: list[int] = []
+
+    def fake_locking(fileno: int, mode: int, nbytes: int) -> None:
+        assert nbytes == 1
+        if mode == 1:  # LK_NBLCK
+            if os.fstat(fileno).st_size == 0:
+                raise OSError("cannot lock empty file on Windows")
+            if "owner" in held_by:
+                raise OSError("already locked")
+            held_by["owner"] = fileno
+        elif mode == 0:  # LK_UNLCK
+            unlock_calls.append(fileno)
+            if held_by.get("owner") == fileno:
+                held_by.pop("owner", None)
+
+    fake_msvcrt = types.SimpleNamespace(LK_NBLCK=1, LK_UNLCK=0, locking=fake_locking)
+    monkeypatch.setattr(ru, "fcntl", None)
+    monkeypatch.setattr(ru, "msvcrt", fake_msvcrt)
+
+    with ru.rebase_lock(lock_file):
+        with pytest.raises(ru.RebaseError, match="holds lock"):
+            with ru.rebase_lock(lock_file):
+                pass
+        # Failed second lock must not call LK_UNLCK and release the first holder.
+        assert unlock_calls == []
+        assert "owner" in held_by
+
+    assert len(unlock_calls) == 1
+    assert "owner" not in held_by
+    text = lock_file.read_text(encoding="utf-8")
+    assert text.startswith(f"pid={os.getpid()} started_at=")
+    assert len(text.splitlines()) == 1
 
 
 def test_rebase_clean_and_export(tmp_path: Path):
