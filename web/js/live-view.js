@@ -990,6 +990,24 @@ function openLiveViewport(profileId) {
   $("vaultImportProfilesBtn")?.addEventListener("click", importFromProfiles);
   $("vaultEmptyImportBtn")?.addEventListener("click", importFromProfiles);
 
+  $("vaultImportCsvBtn")?.addEventListener("click", () => {
+    const inp = $("vaultCsvFileInput");
+    if (inp) { inp.value = ""; inp.click(); }
+  });
+  $("vaultCsvFileInput")?.addEventListener("change", async (e) => {
+    const file = e.target?.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    const boundPid = $("vaultProfileFilter")?.value || "";
+    if (boundPid) fd.append("profile_id", boundPid);
+    try {
+      const res = await api("/vault/import-csv", { method: "POST", body: fd });
+      toast(`已导入 ${res.created || 0} 条密码（更新 ${res.updated || 0} 条，跳过 ${res.skipped || 0} 条）`);
+      loadVault();
+    } catch (err) { toast(err.message, true); }
+  });
+
   $("vaultForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const id = $("vId").value.trim();

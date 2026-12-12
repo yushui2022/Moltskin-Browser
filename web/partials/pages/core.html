@@ -305,6 +305,8 @@
           <p>Fernet 本地加密存储账密与 2FA 动态码，支持绑定窗口一键填入</p>
         </div>
         <div class="head-actions">
+          <input type="file" id="vaultCsvFileInput" accept=".csv,text/csv" hidden>
+          <button class="btn" id="vaultImportCsvBtn" type="button">导入密码 CSV</button>
           <button class="btn" id="vaultImportProfilesBtn" type="button">从窗口同步</button>
           <button class="btn primary" id="vaultAddBtn" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>新增凭证</button>
         </div>

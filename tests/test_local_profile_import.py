@@ -1,0 +1,533 @@
+"""Offline, security, and native Chromium 159 tests for local AdsPower/Chrome profile import & Vault CSV."""
+
+from __future__ import annotations
+
+from contextlib import closing
+import http.server
+import json
+import os
+from pathlib import Path
+import socketserver
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.request
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from fastapi.testclient import TestClient
+import pytest
+
+from moltskin.services.core import (
+    chromium as ch,
+    cookies as cookie_store,
+    db,
+    local_profile_import as lpi,
+    security,
+    state_sync,
+    vault as secret_vault,
+)
+from moltskin.services.core.main import app
+
+
+def _encrypt_v10(plain: bytes, key: bytes) -> bytes:
+    pad = 16 - (len(plain) % 16)
+    padded = plain + bytes([pad]) * pad
+    enc = Cipher(algorithms.AES(key), modes.CBC(b" " * 16)).encryptor()
+    return b"v10" + enc.update(padded) + enc.finalize()
+
+
+def _make_fake_adspower_profile(base: Path) -> Path:
+    default = base / "Default"
+    (default / "Local Storage" / "leveldb").mkdir(parents=True)
+    (default / "Local Storage" / "leveldb" / "000003.log").write_bytes(b"msal.outlook.token=fake")
+    (default / "Local Storage" / "leveldb" / "CURRENT").write_text("MANIFEST-000001\n", encoding="utf-8")
+    (default / "Local Storage" / "leveldb" / "LOCK").write_bytes(b"")
+
+    (default / "Session Storage").mkdir(parents=True)
+    (default / "Session Storage" / "000003.log").write_bytes(b"sess_key=1")
+    (default / "Session Storage" / "LOCK").write_bytes(b"")
+
+    (default / "IndexedDB" / "https_outlook.live.com_0.indexeddb.leveldb").mkdir(parents=True)
+    (default / "IndexedDB" / "https_outlook.live.com_0.indexeddb.leveldb" / "000003.log").write_bytes(b"idb_data")
+    (default / "IndexedDB" / "https_outlook.live.com_0.indexeddb.leveldb" / "LOCK").write_bytes(b"")
+
+    (default / "Cache").mkdir(parents=True)
+    (default / "Cache" / "junk.bin").write_bytes(b"X" * 1024)
+    (default / "Preferences").write_text('{"adspower_fp": true}', encoding="utf-8")
+    (base / "Local State").write_text('{"os_crypt": {}}', encoding="utf-8")
+
+    # Bookmarks JSON
+    (default / "Bookmarks").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "roots": {
+                    "bookmark_bar": {
+                        "type": "folder",
+                        "name": "Bookmarks Bar",
+                        "children": [
+                            {"type": "url", "name": "Outlook", "url": "https://outlook.live.com/mail/"},
+                            {"type": "url", "name": "US Mobile", "url": "https://app.usmobile.com/"},
+                        ],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # History SQLite in WAL mode with uncheckpointed row
+    hist = default / "History"
+    conn = sqlite3.connect(str(hist))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute("CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT)")
+    conn.execute("INSERT INTO urls(url, title) VALUES ('https://outlook.live.com/mail/', 'Outlook')")
+    conn.execute("INSERT INTO urls(url, title) VALUES ('https://app.usmobile.com/', 'US Mobile')")
+    conn.commit()
+    conn.close()
+
+    # Login Data SQLite
+    ld = default / "Login Data"
+    with closing(sqlite3.connect(str(ld))) as lconn, lconn:
+        lconn.execute("CREATE TABLE logins(origin_url TEXT, username_value TEXT, password_value BLOB)")
+        lconn.execute(
+            "INSERT INTO logins VALUES (?, ?, ?)",
+            ("https://outlook.live.com/", "user@outlook.com", b"v10" + b"\xab" * 32),
+        )
+
+    # Network/Cookies SQLite
+    (default / "Network").mkdir(parents=True)
+    ck = default / "Network" / "Cookies"
+    with closing(sqlite3.connect(str(ck))) as cconn, cconn:
+        cconn.executescript(cookie_store.CHROMIUM_SCHEMA)
+        cconn.execute(
+            "INSERT INTO cookies VALUES (1,'example.com','','src_ck','val',X'','/',0,1,1,1,0,1,1,1,2,443,1,0,0)"
+        )
+    return base
+
+
+def test_resolve_chromium_profile_dir_variants_and_rejections(tmp_path: Path):
+    src = _make_fake_adspower_profile(tmp_path / "adspower_j12ab")
+
+    # Parent dir containing Default/
+    root1, prof1 = lpi.resolve_chromium_profile_dir(str(src))
+    assert root1 == src.resolve()
+    assert prof1 == (src / "Default").resolve()
+
+    # Pointing directly at Default/
+    root2, prof2 = lpi.resolve_chromium_profile_dir(str(src / "Default"))
+    assert root2 == src.resolve()
+    assert prof2 == (src / "Default").resolve()
+
+    # Reject empty / non-existent / non-Chromium dir
+    with pytest.raises(ValueError):
+        lpi.resolve_chromium_profile_dir("")
+    with pytest.raises(ValueError):
+        lpi.resolve_chromium_profile_dir(str(tmp_path / "does_not_exist"))
+    plain = tmp_path / "random_dir"
+    plain.mkdir()
+    (plain / "notes.txt").write_text("hi", encoding="utf-8")
+    with pytest.raises(ValueError, match="不是有效的"):
+        lpi.resolve_chromium_profile_dir(str(plain))
+
+    # Reject symlink root
+    if os.name != "nt":
+        link = tmp_path / "sym_profile"
+        link.symlink_to(src)
+        with pytest.raises(ValueError, match="符号链接"):
+            lpi.resolve_chromium_profile_dir(str(link))
+
+    # Detect SingletonLock
+    (src / "SingletonLock").write_text("1234", encoding="utf-8")
+    info = lpi.inspect_local_profile_dir(str(src))
+    assert info["source_running"] is True
+    assert info["warnings"]
+
+
+def test_inspect_and_import_leveldb_storage_bookmarks_history_preserves_cookies(tmp_path: Path):
+    src = _make_fake_adspower_profile(tmp_path / "adspower_src")
+    target = tmp_path / "moltskin_target"
+    (target / "Default").mkdir(parents=True)
+
+    # Simulate previously opened Moltskin Chromium 159 profile with empty SQLite LocalStorage + imported .txt cookies
+    (target / "Default" / "LocalStorage").write_bytes(b"stale sqlite")
+    (target / "Default" / "LocalStorage-wal").write_bytes(b"stale wal")
+    cookie_store.write_chromium_cookies(
+        target,
+        [{"name": "outlook_txt_cookie", "value": "keep_me", "domain": ".outlook.live.com", "path": "/", "secure": True}],
+        mode="replace",
+    )
+
+    info = lpi.inspect_local_profile_dir(str(src), host_platform="macos")
+    assert info["storage"]["available"] is True
+    assert info["storage"]["local_storage_format"] == "leveldb"
+    assert info["bookmarks"]["count"] == 2
+    assert info["history"]["count"] == 2
+    assert info["login_data"]["count"] == 1
+    assert info["cookies"]["count"] == 1
+    assert info["recommended_parts"] == ["storage", "bookmarks", "history"]
+
+    result = lpi.import_local_profile_dir(target, str(src), parts=("storage", "bookmarks", "history"))
+    assert set(result["imported_parts"]) == {"storage", "bookmarks", "history"}
+    assert result["counts"]["bookmarks"] == 2
+    assert result["counts"]["history"] == 2
+
+    # LevelDB Local Storage copied (without LOCK), stale target SQLite LocalStorage removed
+    assert (target / "Default" / "Local Storage" / "leveldb" / "000003.log").is_file()
+    assert not (target / "Default" / "Local Storage" / "leveldb" / "LOCK").exists()
+    assert not (target / "Default" / "LocalStorage").exists()
+    assert not (target / "Default" / "LocalStorage-wal").exists()
+    assert (target / "Default" / "IndexedDB" / "https_outlook.live.com_0.indexeddb.leveldb" / "000003.log").is_file()
+
+    # Bookmarks & WAL-safe History copied
+    bm = json.loads((target / "Default" / "Bookmarks").read_text(encoding="utf-8"))
+    assert len(bm["roots"]["bookmark_bar"]["children"]) == 2
+    with closing(sqlite3.connect(str(target / "Default" / "History"))) as hconn:
+        urls = [r[0] for r in hconn.execute("SELECT url FROM urls ORDER BY id")]
+    assert urls == ["https://outlook.live.com/mail/", "https://app.usmobile.com/"]
+
+    # AdsPower Preferences, Local State, Cache NEVER copied
+    assert not (target / "Default" / "Preferences").exists()
+    assert not (target / "Local State").exists()
+    assert not (target / "Default" / "Cache").exists()
+
+    # Existing .txt-imported cookies preserved 100%
+    kept = cookie_store.read_chromium_cookies(target)
+    assert any(c["name"] == "outlook_txt_cookie" and c["value"] == "keep_me" for c in kept)
+
+
+def test_import_sqlite_local_storage_merges_wal_and_clears_leveldb(tmp_path: Path):
+    src = tmp_path / "chromium159_src"
+    (src / "Default").mkdir(parents=True)
+    db_file = src / "Default" / "LocalStorage"
+    conn = sqlite3.connect(str(db_file))
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
+        conn.execute("INSERT INTO kv VALUES ('token', 'from_wal_only')")
+        conn.commit()
+        assert (src / "Default" / "LocalStorage-wal").stat().st_size > 0
+
+        target = tmp_path / "moltskin_target"
+        (target / "Default" / "Local Storage" / "leveldb").mkdir(parents=True)
+        (target / "Default" / "Local Storage" / "leveldb" / "old.ldb").write_bytes(b"old")
+
+        res = lpi.import_local_profile_dir(target, str(src), parts=("storage",))
+        assert "storage" in res["imported_parts"]
+        assert not (target / "Default" / "Local Storage").exists()
+        assert (target / "Default" / "LocalStorage").is_file()
+        assert not (target / "Default" / "LocalStorage-wal").exists()
+        with closing(sqlite3.connect(str(target / "Default" / "LocalStorage"))) as tconn:
+            assert tconn.execute("SELECT v FROM kv WHERE k='token'").fetchone()[0] == "from_wal_only"
+
+        # Also verify state_sync.size_of counts WAL files
+        sizes = state_sync.size_of(src)
+        assert sizes["storage_bytes"] >= db_file.stat().st_size + (src / "Default" / "LocalStorage-wal").stat().st_size
+    finally:
+        conn.close()
+
+
+def test_login_data_encryption_diagnostics():
+    mock_mac = _encrypt_v10(b"s3cr3t!", lpi._MOCK_KEYCHAIN_KEY_MAC)
+    mock_linux = _encrypt_v10(b"s3cr3t!", lpi._MOCK_KEYCHAIN_KEY_LINUX)
+
+    assert lpi._classify_os_crypt_blobs([b"plainpw"], host_platform="macos")["compatibility"] == "compatible"
+    diag_mock = lpi._classify_os_crypt_blobs([mock_mac], host_platform="macos")
+    assert diag_mock["encryption_kind"] == "mock_keychain_v10"
+    assert diag_mock["compatibility"] == "likely_incompatible"
+
+    diag_kc = lpi._classify_os_crypt_blobs([b"v10" + b"\xde\xad" * 16], host_platform="macos")
+    assert diag_kc["encryption_kind"] == "keychain_v10"
+    assert diag_kc["compatibility"] == "same_keychain_only"
+
+    diag_v20 = lpi._classify_os_crypt_blobs([b"v20" + b"\x00" * 32], host_platform="windows")
+    assert diag_v20["encryption_kind"] == "app_bound_v20"
+    assert diag_v20["compatibility"] == "incompatible"
+
+    diag_win = lpi._classify_os_crypt_blobs([b"v10" + b"\x00" * 32], host_platform="windows")
+    assert diag_win["encryption_kind"] == "dpapi_v10"
+    assert diag_win["compatibility"] == "likely_incompatible"
+
+    assert lpi._classify_os_crypt_blobs([mock_linux], host_platform="linux")["compatibility"] == "compatible"
+    assert lpi._classify_os_crypt_blobs([b"v11" + b"\x00" * 32], host_platform="linux")["compatibility"] == "likely_incompatible"
+
+
+def test_local_dir_import_api_security_running_guard_and_vault_csv(data_dir: Path, tmp_path: Path):
+    db.init_db()
+
+    master = security.get_token()
+    src = _make_fake_adspower_profile(tmp_path / "adspower_api_src")
+
+    with TestClient(app) as client:
+        hdr_admin = {"Authorization": f"Bearer {master}"}
+        r_prof = client.post("/api/v1/profiles", json={"name": "Migrated Outlook"}, headers=hdr_admin)
+        assert r_prof.status_code == 201
+        pid = r_prof.json()["data"]["id"]
+
+        # Create non-admin tokens and verify ALL are blocked (403) from local filesystem endpoints
+        for scope in ("read-only", "browser-control", "cookies", "vault"):
+            tok_resp = client.post(
+                "/api/v1/auth/tokens",
+                json={"name": f"tok-{scope}", "scopes": [scope]},
+                headers=hdr_admin,
+            )
+            assert tok_resp.status_code == 201
+            tok = tok_resp.json()["data"]["token"]
+            hdr = {"Authorization": f"Bearer {tok}"}
+            assert client.post(
+                f"/api/v1/profiles/{pid}/import-local-dir/inspect",
+                json={"source_dir": str(src)},
+                headers=hdr,
+            ).status_code == 403
+            assert client.post(
+                f"/api/v1/profiles/{pid}/import-local-dir",
+                json={"source_dir": str(src), "parts": ["storage"]},
+                headers=hdr,
+            ).status_code == 403
+            assert client.post("/api/v1/system/pick-directory", json={}, headers=hdr).status_code == 403
+
+        # Admin inspect + import succeed
+        r_ins = client.post(
+            f"/api/v1/profiles/{pid}/import-local-dir/inspect",
+            json={"source_dir": str(src)},
+            headers=hdr_admin,
+        )
+        assert r_ins.status_code == 200
+        assert r_ins.json()["data"]["bookmarks"]["count"] == 2
+
+        r_imp = client.post(
+            f"/api/v1/profiles/{pid}/import-local-dir",
+            json={"source_dir": str(src), "parts": ["storage", "bookmarks", "history"]},
+            headers=hdr_admin,
+        )
+        assert r_imp.status_code == 200
+        assert set(r_imp.json()["data"]["imported_parts"]) == {"storage", "bookmarks", "history"}
+        assert r_imp.json()["data"]["state_size"]["storage_bytes"] > 0
+
+        # Running target profile must return 409
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+        r_run = client.post(
+            f"/api/v1/profiles/{pid}/import-local-dir",
+            json={"source_dir": str(src), "parts": ["storage"]},
+            headers=hdr_admin,
+        )
+        assert r_run.status_code == 409
+
+        # Vault Password CSV import (UTF-8 BOM, Chrome/AdsPower format)
+        csv_body = (
+            "\ufeffname,url,username,password,note\n"
+            "Outlook,https://login.live.com/,alice@outlook.com,P@ss123!,main mail\n"
+            "US Mobile,https://app.usmobile.com/,alice@usmobile.com,Mob!9876,carrier\n"
+        ).encode("utf-8")
+        r_csv = client.post(
+            "/api/v1/vault/import-csv",
+            files={"file": ("passwords.csv", csv_body, "text/csv")},
+            data={"profile_id": pid},
+            headers=hdr_admin,
+        )
+        assert r_csv.status_code == 200
+        assert r_csv.json()["data"] == {"created": 2, "updated": 0, "skipped": 0, "total": 2}
+
+        # Verify encrypted secret reveals cleanly & duplicate CSV skips / updates cleanly
+        items = secret_vault.list_items(profile_id=pid)
+        assert len(items) == 2
+        outlook_item = next(i for i in items if i["username"] == "alice@outlook.com")
+        assert secret_vault.reveal_secret(outlook_item["id"])["password"] == "P@ss123!"
+
+        csv_body_v2 = (
+            "name,url,username,password,note\n"
+            "Outlook,https://login.live.com/,alice@outlook.com,NewP@ss999!,updated\n"
+            "US Mobile,https://app.usmobile.com/,alice@usmobile.com,Mob!9876,carrier\n"
+        ).encode("utf-8")
+        r_csv2 = client.post(
+            "/api/v1/vault/import-csv",
+            files={"file": ("passwords.csv", csv_body_v2, "text/csv")},
+            data={"profile_id": pid},
+            headers=hdr_admin,
+        )
+        assert r_csv2.status_code == 200
+        assert r_csv2.json()["data"] == {"created": 0, "updated": 1, "skipped": 1, "total": 2}
+        assert secret_vault.reveal_secret(outlook_item["id"])["password"] == "NewP@ss999!"
+
+        # Restricted vault token with profile_ids allowlist cannot bind to unallowed profile
+        tok_v = client.post(
+            "/api/v1/auth/tokens",
+            json={"name": "vault-other", "scopes": ["vault"], "profile_ids": ["pf_other"]},
+            headers=hdr_admin,
+        ).json()["data"]["token"]
+        assert client.post(
+            "/api/v1/vault/import-csv",
+            files={"file": ("passwords.csv", csv_body, "text/csv")},
+            data={"profile_id": pid},
+            headers={"Authorization": f"Bearer {tok_v}"},
+        ).status_code == 403
+
+
+@pytest.mark.skipif(
+    os.environ.get("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
+    reason="Set MOLTSKIN_TEST_NATIVE_BROWSERS=1 to run live Chromium 159 migration test",
+)
+def test_native_chromium159_adspower_leveldb_migration_e2e(tmp_path: Path):
+    """End-to-end real Chromium 159 test: LevelDB LocalStorage + IndexedDB + Bookmarks + History + preserved TXT cookie."""
+    binary, _version, _caps = ch.resolve_build(None)
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            if self.path == "/seed":
+                self.wfile.write(
+                    b"""<!doctype html><script>
+localStorage.setItem('msal.outlook.token', 'outlook_live_token_v9');
+const req = indexedDB.open('usmobile_auth', 1);
+req.onupgradeneeded = () => req.result.createObjectStore('kv');
+req.onsuccess = () => {
+  const tx = req.result.transaction('kv', 'readwrite');
+  tx.objectStore('kv').put('usmobile_refresh_v9', 'session');
+  tx.oncomplete = () => { document.title = 'SEEDED'; };
+};
+</script><h1>seed</h1>"""
+                )
+            else:
+                self.wfile.write(
+                    b"""<!doctype html><script>
+const ls = localStorage.getItem('msal.outlook.token') || '';
+const ck = document.cookie || '';
+const req = indexedDB.open('usmobile_auth', 1);
+req.onupgradeneeded = () => { document.title = 'READ:' + ls + '|NO_IDB|' + ck; };
+req.onsuccess = () => {
+  try {
+    const tx = req.result.transaction('kv', 'readonly');
+    const g = tx.objectStore('kv').get('session');
+    g.onsuccess = () => { document.title = 'READ:' + ls + '|' + (g.result || '') + '|' + ck; };
+  } catch (e) {
+    document.title = 'READ:' + ls + '|ERR|' + ck;
+  }
+};
+</script><h1>verify</h1>"""
+                )
+
+        def log_message(self, *args):
+            pass
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+
+    def _run_and_read_title(profile_dir: Path, url: str, extra_args: tuple[str, ...] = ()) -> str:
+        proc = subprocess.Popen(
+            [
+                str(binary),
+                f"--user-data-dir={profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--headless=new",
+                "--use-mock-keychain",
+                "--remote-debugging-port=0",
+                *extra_args,
+                url,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        port_file = profile_dir / "DevToolsActivePort"
+        title = ""
+        try:
+            for _ in range(50):
+                if port_file.is_file():
+                    cdp_port = int(port_file.read_text(encoding="utf-8").splitlines()[0])
+                    try:
+                        raw = urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json/list", timeout=1).read()
+                        for tab in json.loads(raw):
+                            t = tab.get("title") or ""
+                            if tab.get("type") == "page" and (t == "SEEDED" or t.startswith("READ:")):
+                                title = t
+                                break
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if title:
+                        break
+                time.sleep(0.25)
+            time.sleep(0.8)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=4)
+        return title
+
+    try:
+        # 1. Seed a LevelDB-backed source profile (simulating AdsPower SunBrowser)
+        adspower_src = tmp_path / "adspower_source"
+        t_seed = _run_and_read_title(
+            adspower_src,
+            f"http://127.0.0.1:{port}/seed",
+            ("--disable-features=DomStorageSqlite,DomStorageSqliteNewDatabases,DomStorageSqliteMigration",),
+        )
+        assert t_seed == "SEEDED"
+        assert (adspower_src / "Default" / "Local Storage" / "leveldb").is_dir()
+        (adspower_src / "Default" / "Bookmarks").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "roots": {
+                        "bookmark_bar": {
+                            "type": "folder",
+                            "name": "Bookmarks Bar",
+                            "children": [{"type": "url", "name": "Outlook", "url": "https://outlook.live.com/mail/"}],
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # Seed an explicit Outlook entry in source History (headless quick-exit may skip async History flush)
+        with closing(sqlite3.connect(str(adspower_src / "Default" / "History"))) as sconn, sconn:
+            sconn.execute(
+                "INSERT INTO urls(url, title, visit_count, typed_count, last_visit_time, hidden) "
+                "VALUES ('https://outlook.live.com/mail/', 'Outlook', 5, 1, 13380000000000000, 0)"
+            )
+
+        # 2. Target Moltskin profile was ALREADY opened once (creates empty SQLite LocalStorage) + has TXT cookie
+        target = tmp_path / "moltskin_target"
+        _run_and_read_title(target, f"http://127.0.0.1:{port}/verify")
+        cookie_store.write_chromium_cookies(
+            target,
+            [
+                {
+                    "name": "usm_cookie",
+                    "value": "from_txt_import",
+                    "domain": "127.0.0.1",
+                    "path": "/",
+                    "expires": time.time() + 3600,
+                }
+            ],
+            mode="replace",
+        )
+
+        # 3. Run local profile dir import (default parts: storage + bookmarks + history)
+        res = lpi.import_local_profile_dir(target, str(adspower_src), parts=("storage", "bookmarks", "history"))
+        assert set(res["imported_parts"]) == {"storage", "bookmarks", "history"}
+        assert not (target / "Default" / "LocalStorage").exists()
+
+        # 4. Launch default Moltskin Chromium 159 on target and confirm ALL login state survived!
+        t_verify = _run_and_read_title(target, f"http://127.0.0.1:{port}/verify")
+        assert t_verify.startswith("READ:outlook_live_token_v9|usmobile_refresh_v9|"), f"Got title: {t_verify!r}"
+        assert "usm_cookie=from_txt_import" in t_verify
+        bm = json.loads((target / "Default" / "Bookmarks").read_text(encoding="utf-8"))
+        assert bm["roots"]["bookmark_bar"]["children"][0]["url"] == "https://outlook.live.com/mail/"
+        # Verify Chromium 159 opened and preserved the imported History SQLite cleanly
+        with closing(sqlite3.connect(str(target / "Default" / "History"))) as hconn:
+            hist_urls = [r[0] for r in hconn.execute("SELECT url FROM urls")]
+        assert "https://outlook.live.com/mail/" in hist_urls
+    finally:
+        srv.shutdown()

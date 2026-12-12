@@ -1210,6 +1210,196 @@ $("syncStateBtn").onclick = async () => {
   } catch (err) { toast(err.message, true); }
 };
 
+/* ---------------- 从本地浏览器目录导入（AdsPower / Chrome / Chromium） ---------------- */
+let _localDirScanData = null;
+
+function _fmtLocalBytes(n) {
+  if (!n || n <= 0) return "0 KB";
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+function _resetLocalDirModal() {
+  _localDirScanData = null;
+  if ($("localDirWarn")) { $("localDirWarn").hidden = true; $("localDirWarn").textContent = ""; }
+  if ($("localDirPartsWrap")) $("localDirPartsWrap").hidden = true;
+  if ($("localDirSubmitBtn")) $("localDirSubmitBtn").disabled = true;
+  if ($("localDirPreview")) {
+    $("localDirPreview").textContent = "选择或粘贴本地浏览器配置目录后点击「扫描目录」，查看可导入的 LocalStorage、IndexedDB、书签、历史与密码兼容状态。";
+  }
+}
+
+$("importLocalDirBtn")?.addEventListener("click", () => {
+  if (!detailId) return;
+  const p = state.profiles.find((x) => x.id === detailId);
+  if (p && p.status === "running") {
+    return toast("请先关闭当前浏览器窗口，再导入本地配置目录数据", true);
+  }
+  _resetLocalDirModal();
+  openModal("localDirImportMask", $("localDirPath"));
+});
+
+async function scanLocalProfileDir() {
+  if (!detailId) return;
+  const rawPath = ($("localDirPath")?.value || "").trim();
+  if (!rawPath) return toast("请先选择或输入本地浏览器配置目录路径", true);
+  const scanBtn = $("localDirScanBtn");
+  if (scanBtn) scanBtn.disabled = true;
+  try {
+    const data = await api(`/profiles/${detailId}/import-local-dir/inspect`, {
+      method: "POST",
+      body: JSON.stringify({ source_dir: rawPath }),
+    });
+    _localDirScanData = data;
+    const warnBox = $("localDirWarn");
+    const warns = [...(data.warnings || [])];
+    if (warnBox) {
+      if (warns.length) {
+        warnBox.hidden = false;
+        warnBox.textContent = warns.join(" ");
+      } else {
+        warnBox.hidden = true;
+        warnBox.textContent = "";
+      }
+    }
+
+    const st = data.storage || {};
+    const bm = data.bookmarks || {};
+    const hs = data.history || {};
+    const ex = data.extensions_data || {};
+    const ld = data.login_data || {};
+    const ck = data.cookies || {};
+
+    const fmtTag = st.local_storage_format === "leveldb" ? "LevelDB" : st.local_storage_format === "sqlite" ? "SQLite" : st.local_storage_format === "both" ? "LevelDB+SQLite" : "无";
+    $("localDirPreview").textContent = `已识别目录：${data.profile_dir} · 网站存储 ${_fmtLocalBytes(st.bytes)}（${fmtTag}） · 书签 ${bm.count || 0} 条 · 历史 ${hs.count || 0} 条 · 密码 ${ld.count || 0} 条`;
+
+    $("localDirPartStorage").disabled = !st.available;
+    $("localDirPartStorage").checked = Boolean(st.available);
+    $("localDirMetaStorage").textContent = st.available
+      ? `检测到 ${_fmtLocalBytes(st.bytes)}（LocalStorage ${_fmtLocalBytes(st.local_storage_bytes)} · IndexedDB ${_fmtLocalBytes(st.indexeddb_bytes)} · SessionStorage ${_fmtLocalBytes(st.session_storage_bytes)}）`
+      : "源目录未检测到网站存储数据";
+
+    $("localDirPartBookmarks").disabled = !bm.available;
+    $("localDirPartBookmarks").checked = Boolean(bm.available);
+    $("localDirMetaBookmarks").textContent = bm.available
+      ? `检测到 ${bm.count || 0} 条书签（${_fmtLocalBytes(bm.bytes)}），明文 JSON 直接生效`
+      : "源目录未检测到书签文件";
+
+    $("localDirPartHistory").disabled = !hs.available;
+    $("localDirPartHistory").checked = Boolean(hs.available);
+    $("localDirMetaHistory").textContent = hs.available
+      ? `检测到 ${hs.count || 0} 条访问记录（${_fmtLocalBytes(hs.bytes)}），WAL 安全快照拷贝`
+      : "源目录未检测到浏览历史";
+
+    $("localDirPartExtData").disabled = !ex.available;
+    $("localDirPartExtData").checked = false;
+    $("localDirMetaExtData").textContent = ex.available
+      ? `检测到 ${_fmtLocalBytes(ex.bytes)}（${(ex.dirs || []).join(" / ")}）`
+      : "源目录未检测到扩展本地数据";
+
+    $("localDirPartLoginData").disabled = !ld.available;
+    $("localDirPartLoginData").checked = false;
+    $("localDirMetaLoginData").textContent = ld.available
+      ? `检测到 ${ld.count || 0} 条保存的登录（${_fmtLocalBytes(ld.bytes)}）。${ld.warning || "加密格式兼容，可直接尝试导入。"}`
+      : "源目录未检测到 Login Data 密码库";
+
+    $("localDirPartCookies").disabled = !ck.available;
+    $("localDirPartCookies").checked = false;
+    $("localDirMetaCookies").textContent = ck.available
+      ? `检测到 ${ck.count || 0} 条本地 Cookie（${_fmtLocalBytes(ck.bytes)}）。${ck.warning || ""}`
+      : "源目录未检测到本地 Cookies 数据库";
+
+    $("localDirPartsWrap").hidden = false;
+    $("localDirSubmitBtn").disabled = false;
+  } catch (err) {
+    _resetLocalDirModal();
+    toast(err.message, true);
+  } finally {
+    if (scanBtn) scanBtn.disabled = false;
+  }
+}
+
+$("localDirPickBtn")?.addEventListener("click", async () => {
+  const btn = $("localDirPickBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/system/pick-directory", {
+      method: "POST",
+      body: JSON.stringify({ prompt: "选择 AdsPower / Chrome 浏览器本地配置目录" }),
+    });
+    if (res && res.path) {
+      $("localDirPath").value = res.path;
+      await scanLocalProfileDir();
+    } else if (res && res.supported === false) {
+      toast("当前系统环境不支持弹窗选择文件夹，请直接粘贴本地目录路径", true);
+    }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+$("localDirScanBtn")?.addEventListener("click", scanLocalProfileDir);
+$("localDirPath")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault();
+    scanLocalProfileDir();
+  }
+});
+
+$("localDirSubmitBtn")?.addEventListener("click", async () => {
+  if (!detailId || !_localDirScanData) return;
+  const rawPath = ($("localDirPath")?.value || "").trim();
+  const checkboxes = [
+    $("localDirPartStorage"),
+    $("localDirPartBookmarks"),
+    $("localDirPartHistory"),
+    $("localDirPartExtData"),
+    $("localDirPartLoginData"),
+    $("localDirPartCookies"),
+  ];
+  const parts = checkboxes.filter((el) => el && !el.disabled && el.checked).map((el) => el.value);
+  if (!parts.length) return toast("请至少勾选一项要导入的数据", true);
+
+  if (parts.includes("cookies")) {
+    const ok = await askConfirm({
+      title: "确认覆盖 Cookie",
+      text: "你勾选了「本地 Cookies 数据库」，将覆盖当前窗口已有 Cookie（含之前通过表格/TXT 导入的 Cookie）。是否继续？",
+      okText: "继续导入",
+      danger: true,
+    });
+    if (!ok) return;
+  }
+
+  const btn = $("localDirSubmitBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(`/profiles/${detailId}/import-local-dir`, {
+      method: "POST",
+      body: JSON.stringify({ source_dir: rawPath, parts }),
+    });
+    closeModal("localDirImportMask");
+    const summaryParts = [];
+    if (res.imported_parts?.includes("storage")) summaryParts.push(`网站存储 ${_fmtLocalBytes(res.bytes_by_part?.storage)}`);
+    if (res.imported_parts?.includes("bookmarks")) summaryParts.push(`书签 ${res.counts?.bookmarks || 0} 条`);
+    if (res.imported_parts?.includes("history")) summaryParts.push(`历史 ${res.counts?.history || 0} 条`);
+    if (res.imported_parts?.includes("extensions_data")) summaryParts.push(`扩展数据 ${_fmtLocalBytes(res.bytes_by_part?.extensions_data)}`);
+    if (res.imported_parts?.includes("login_data")) summaryParts.push(`密码库 ${res.counts?.login_data || 0} 条`);
+    if (res.imported_parts?.includes("cookies")) summaryParts.push(`本地 Cookie ${res.counts?.cookies || 0} 条`);
+    toast(`已导入：${summaryParts.join(" · ") || _fmtLocalBytes(res.bytes)}`);
+    if (res.warnings?.length) {
+      toast(res.warnings[0], true);
+    }
+    await loadStateSize(detailId);
+    await loadCookieSummary(detailId);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 /* ---------------- Cookie ---------------- */
 async function loadCookieSummary(id) {
   const box = $("cookieSummary");

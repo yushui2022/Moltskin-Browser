@@ -1039,9 +1039,10 @@
 
       <section class="section">
         <h3>环境同步<button class="btn small" id="stateSizeRefresh">刷新</button></h3>
-        <p class="hint">把另一个同内核环境的 Cookie、LocalStorage、IndexedDB 覆盖到当前环境（两个环境都要先关闭）。</p>
-        <div class="field-row">
+        <p class="hint">可从其他环境同步，或直接从本机 AdsPower / Chrome 配置目录导入 LocalStorage、IndexedDB、书签与历史（操作前请先关闭环境）。</p>
+        <div class="field-row" style="flex-wrap:wrap">
           <button class="btn small" id="syncStateBtn">从其他环境同步</button>
+          <button class="btn small" id="importLocalDirBtn" type="button">从本地浏览器目录导入</button>
         </div>
         <div class="hint" id="stateSize" style="margin-top:6px">统计中…</div>
       </section>
@@ -1878,6 +1879,82 @@
       <button type="button" class="btn" data-close="aiWebIoMask">取消</button>
       <button type="button" class="btn" id="aweCopyBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>复制环境配置码</span></button>
       <button type="button" class="btn primary" id="aweDownloadBtn"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>下载 .json 环境包</span></button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 从本地 AdsPower / Chrome / Chromium 目录导入完整浏览器数据 -->
+<dialog class="mask" id="localDirImportMask" aria-labelledby="localDirImportTitle">
+  <div class="modal" style="width:min(580px, 95vw)">
+    <div class="head">
+      <span id="localDirImportTitle">从本地浏览器目录导入数据</span>
+      <button type="button" class="x" data-close="localDirImportMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+      <div class="field">
+        <label for="localDirPath">本地浏览器配置目录（AdsPower / Chrome / Chromium）</label>
+        <div class="field-row" style="gap:6px">
+          <input class="input mono" id="localDirPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/cache/xxx">
+          <button type="button" class="btn small" id="localDirPickBtn">选择文件夹</button>
+          <button type="button" class="btn small primary" id="localDirScanBtn">扫描目录</button>
+        </div>
+        <span class="hint">支持指向包含 Default 的配置目录或直接指向 Default 目录；源目录全程只读，不会拷贝原指纹配置与缓存。</span>
+      </div>
+
+      <div id="localDirWarn" hidden style="padding:9px 11px;border:1px solid #f59e0b;border-radius:var(--r-md);background:#fffbeb;color:#92400e;font-size:12px;line-height:1.55"></div>
+
+      <div id="localDirPreview" style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);font-size:12px;color:var(--muted);line-height:1.55">
+        选择或粘贴本地浏览器配置目录后点击「扫描目录」，查看可导入的 LocalStorage、IndexedDB、书签、历史与密码兼容状态。
+      </div>
+
+      <div id="localDirPartsWrap" hidden style="display:flex;flex-direction:column;gap:8px">
+        <label class="choose-multi-item">
+          <input type="checkbox" id="localDirPartStorage" value="storage" checked>
+          <span class="choose-multi-text">
+            <strong>网站存储（Local Storage / Session Storage / IndexedDB）</strong>
+            <small id="localDirMetaStorage">用于恢复 Outlook、US Mobile 等依赖本地令牌的网站登录态</small>
+          </span>
+        </label>
+        <label class="choose-multi-item">
+          <input type="checkbox" id="localDirPartBookmarks" value="bookmarks" checked>
+          <span class="choose-multi-text">
+            <strong>书签（Bookmarks）</strong>
+            <small id="localDirMetaBookmarks">明文 JSON，100% 跨内核兼容</small>
+          </span>
+        </label>
+        <label class="choose-multi-item">
+          <input type="checkbox" id="localDirPartHistory" value="history" checked>
+          <span class="choose-multi-text">
+            <strong>浏览历史（History）</strong>
+            <small id="localDirMetaHistory">明文 SQLite，自动合并 WAL 快照</small>
+          </span>
+        </label>
+        <label class="choose-multi-item">
+          <input type="checkbox" id="localDirPartExtData" value="extensions_data">
+          <span class="choose-multi-text">
+            <strong>扩展本地数据（Local Extension Settings）</strong>
+            <small id="localDirMetaExtData">可选：同步已安装扩展的本地配置数据</small>
+          </span>
+        </label>
+        <label class="choose-multi-item">
+          <input type="checkbox" id="localDirPartLoginData" value="login_data">
+          <span class="choose-multi-text">
+            <strong>浏览器保存的密码（Login Data）</strong>
+            <small id="localDirMetaLoginData">仅同机且钥匙串条目兼容时可直接解密；否则请在原浏览器导出密码 CSV 到密码保险箱</small>
+          </span>
+        </label>
+        <label class="choose-multi-item">
+          <input type="checkbox" id="localDirPartCookies" value="cookies">
+          <span class="choose-multi-text">
+            <strong>本地 Cookies 数据库（覆盖当前 Cookie）</strong>
+            <small id="localDirMetaCookies">若已通过表格/TXT 导入 Cookie，建议保持不勾选以免覆盖</small>
+          </span>
+        </label>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="localDirImportMask">取消</button>
+      <button type="button" class="btn primary" id="localDirSubmitBtn" disabled>确认导入</button>
     </div>
   </div>
 </dialog>

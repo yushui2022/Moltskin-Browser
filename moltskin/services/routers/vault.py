@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
-from ..core import vault as secret_vault
+from ..core import security, vault as secret_vault
 
 router = APIRouter()
 
@@ -83,6 +83,27 @@ def autofill_vault_item(item_id: str, payload: dict[str, Any] | None = None):
 @router.post("/api/v1/vault/import-from-profiles")
 def import_vault_from_profiles():
     return {"data": secret_vault.import_from_profiles()}
+
+
+@router.post("/api/v1/vault/import-csv")
+def import_vault_from_csv(
+    request: Request,
+    file: UploadFile = File(...),
+    profile_id: str = Form(""),
+):
+    pid = (profile_id or "").strip()
+    if pid:
+        auth = getattr(request.state, "auth", None)
+        if auth is not None:
+            ok_acl, acl_code, acl_msg = security.check_profile_acl(auth, [pid])
+            if not ok_acl:
+                raise HTTPException(403, detail={"code": acl_code or "PROFILE_ACL_DENIED", "message": acl_msg})
+    raw = file.file.read(5 * 1024 * 1024 + 1)
+    try:
+        res = secret_vault.import_password_csv(raw, profile_id=pid)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PASSWORD_CSV", "message": str(exc)}) from exc
+    return {"data": res}
 
 
 @router.get("/api/v1/vault/generate-password")

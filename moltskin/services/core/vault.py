@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import secrets
 import string
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 from . import db, secret_store, social_accounts
 
@@ -525,3 +528,153 @@ def generate_password(length: int = 18) -> str:
             and any(c in "!@#$%^&*-_=+" for c in pw)
         ):
             return pw
+
+
+_CSV_HEADER_ALIASES = {
+    "name": "title",
+    "title": "title",
+    "site": "title",
+    "名称": "title",
+    "标题": "title",
+    "url": "site_url",
+    "site_url": "site_url",
+    "origin": "site_url",
+    "website": "site_url",
+    "网址": "site_url",
+    "链接": "site_url",
+    "username": "username",
+    "user": "username",
+    "login": "username",
+    "email": "username",
+    "account": "username",
+    "账号": "username",
+    "用户名": "username",
+    "password": "password",
+    "pass": "password",
+    "pwd": "password",
+    "密码": "password",
+    "note": "notes",
+    "notes": "notes",
+    "remark": "notes",
+    "备注": "notes",
+    "totp": "totp_secret",
+    "2fa": "totp_secret",
+    "fakey": "totp_secret",
+    "totp_secret": "totp_secret",
+}
+
+
+def _decode_csv_text(raw: bytes | str) -> str:
+    if isinstance(raw, str):
+        return raw.lstrip("\ufeff")
+    if len(raw) > 5 * 1024 * 1024:
+        raise ValueError("密码 CSV 文件过大（上限 5 MB）")
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("无法识别 CSV 文件编码，请保存为 UTF-8 格式")
+
+
+def import_password_csv(raw: bytes | str, *, profile_id: str = "") -> dict[str, Any]:
+    """Import Chrome / AdsPower / Edge / BitBrowser exported password CSV into the Vault."""
+    text = _decode_csv_text(raw)
+    if not text.strip():
+        raise ValueError("密码 CSV 内容为空")
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValueError("未检测到 CSV 表头（期望包含 url、username、password 列）")
+
+    col_map: dict[str, str] = {}
+    for col in reader.fieldnames:
+        norm = (col or "").strip().lower().lstrip("\ufeff")
+        canonical = _CSV_HEADER_ALIASES.get(norm)
+        if canonical and canonical not in col_map.values():
+            col_map[col] = canonical
+
+    if "password" not in col_map.values() and "username" not in col_map.values():
+        raise ValueError("CSV 缺少 username / password 列，请使用浏览器导出的标准密码 CSV")
+
+    pid = (profile_id or "").strip()
+    created = 0
+    updated = 0
+    skipped = 0
+    now = db.now()
+
+    with db.session() as conn:
+        _ensure_table(conn)
+        if pid:
+            exists = conn.execute("SELECT 1 FROM profiles WHERE id = ?", (pid,)).fetchone()
+            if exists is None:
+                raise ValueError("指定的绑定窗口不存在")
+
+        existing_rows = conn.execute(
+            "SELECT id, site_url, username, password_enc, notes FROM vault_items WHERE profile_id = ?",
+            (pid,),
+        ).fetchall()
+        existing_index: dict[tuple[str, str], Any] = {
+            ((r["site_url"] or "").strip().lower(), (r["username"] or "").strip().lower()): r
+            for r in existing_rows
+        }
+
+        for row_idx, raw_row in enumerate(reader, start=1):
+            if row_idx > 5000:
+                break
+            mapped: dict[str, str] = {}
+            for src_col, canonical in col_map.items():
+                val = raw_row.get(src_col)
+                mapped[canonical] = (val or "").strip() if isinstance(val, str) else ""
+
+            site_url = mapped.get("site_url", "")
+            username = mapped.get("username", "")
+            password = mapped.get("password", "")
+            notes = mapped.get("notes", "")
+            totp_secret = mapped.get("totp_secret", "")
+            if not (username or password):
+                skipped += 1
+                continue
+
+            title = mapped.get("title", "")
+            if not title:
+                host = urlparse(site_url).netloc if site_url else ""
+                title = (host or site_url or username or "导入凭证")[:80]
+
+            dedupe_key = (site_url.lower(), username.lower())
+            prev = existing_index.get(dedupe_key)
+            if prev is not None:
+                prev_pw = (secret_store.decrypt(prev["password_enc"]) or "") if prev["password_enc"] else ""
+                if (password and password != prev_pw) or (notes and notes != (prev["notes"] or "")):
+                    pw_enc = secret_store.encrypt(password) if password else prev["password_enc"]
+                    conn.execute(
+                        "UPDATE vault_items SET password_enc = ?, notes = ?, updated_at = ? WHERE id = ?",
+                        (pw_enc, notes or prev["notes"] or "", now, prev["id"]),
+                    )
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
+            item_id = f"vt_{uuid.uuid4().hex[:12]}"
+            pw_enc = secret_store.encrypt(password) if password else ""
+            totp_enc = secret_store.encrypt(totp_secret) if totp_secret else ""
+            conn.execute(
+                """
+                INSERT INTO vault_items
+                (id, title, platform, site_url, username, password_enc, totp_secret_enc, profile_id, notes, created_at, updated_at)
+                VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (item_id, title[:120], site_url[:500], username[:200], pw_enc, totp_enc, pid, notes[:1000], now, now),
+            )
+            existing_index[dedupe_key] = {
+                "id": item_id,
+                "site_url": site_url,
+                "username": username,
+                "password_enc": pw_enc,
+                "notes": notes,
+            }
+            created += 1
+
+    db.log("vault.import_csv", pid or None, {"created": created, "updated": updated, "skipped": skipped})
+    return {"created": created, "updated": updated, "skipped": skipped, "total": created + updated + skipped}

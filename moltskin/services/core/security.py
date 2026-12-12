@@ -285,8 +285,13 @@ def required_scope_for_request(method: str, path: str) -> str:
     m = (method or "GET").upper()
     is_read = m in ("GET", "HEAD")
 
-    # 1. Token management & critical system lifecycle -> admin only
-    if path.startswith("/api/v1/auth/tokens") or path == "/api/v1/system/prepare-quit":
+    # 1. Token management, critical system lifecycle & arbitrary local filesystem reads -> admin only
+    if (
+        path.startswith("/api/v1/auth/tokens")
+        or path == "/api/v1/system/prepare-quit"
+        or path == "/api/v1/system/pick-directory"
+        or "/import-local-dir" in path
+    ):
         return "admin"
 
     # 2. Updater & backup/restore/team-sync -> update

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
+from pathlib import Path
 import shutil
+import subprocess
+import sys
+from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from ..core import backup as backup_store, config, db, state_sync
+from ..core import backup as backup_store, chromium, config, db, local_profile_import, state_sync
 from .common import get_profile_basic
 
 router = APIRouter(tags=["backup-sync"])
@@ -42,6 +47,98 @@ def sync_profile_state(profile_id: str, source_id: str, parts: str = "cookies,st
     result = state_sync.sync(target_dir, source_dir, wanted, engine="chromium")
     db.log("profile.sync", profile_id, {"from": source_id, **result})
     return {"data": result}
+
+
+@router.post("/api/v1/profiles/{profile_id}/import-local-dir/inspect")
+def inspect_local_profile_dir_route(profile_id: str, payload: dict[str, Any]):
+    """只读扫描本地 AdsPower / Chrome / Chromium 配置目录，返回可导入数据摘要与兼容性诊断。"""
+    get_profile_basic(profile_id)
+    source_dir = str(payload.get("source_dir") or "").strip()
+    try:
+        info = local_profile_import.inspect_local_profile_dir(source_dir)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_LOCAL_PROFILE_DIR", "message": str(exc)}) from exc
+    return {"data": info}
+
+
+@router.post("/api/v1/profiles/{profile_id}/import-local-dir")
+def import_local_profile_dir_route(profile_id: str, payload: dict[str, Any]):
+    """从本地 AdsPower / Chrome / Chromium 配置目录导入白名单数据（LocalStorage / IndexedDB / 书签 / 历史等）。"""
+    target = get_profile_basic(profile_id)
+    if target["status"] == "running":
+        raise HTTPException(
+            409,
+            detail={"code": "PROFILE_RUNNING", "message": f"请先关闭目标环境「{target['name']}」再导入"},
+        )
+    target_dir = config.stored_profile_directory(target["id"], target["user_data_dir"])
+    if chromium.chromium_owns_directory(Path(target_dir)):
+        raise HTTPException(
+            409,
+            detail={"code": "PROFILE_RUNNING", "message": f"目标环境「{target['name']}」的浏览器进程仍在运行，请先关闭"},
+        )
+    source_dir = str(payload.get("source_dir") or "").strip()
+    raw_parts = payload.get("parts")
+    if isinstance(raw_parts, str):
+        parts = [p.strip() for p in raw_parts.split(",") if p.strip()]
+    elif isinstance(raw_parts, list):
+        parts = [str(p).strip() for p in raw_parts if str(p).strip()]
+    else:
+        parts = list(local_profile_import.DEFAULT_IMPORT_PARTS)
+    try:
+        result = local_profile_import.import_local_profile_dir(target_dir, source_dir, parts)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_LOCAL_PROFILE_DIR", "message": str(exc)}) from exc
+    except OSError as exc:
+        raise HTTPException(500, detail={"code": "LOCAL_DIR_IMPORT_FAILED", "message": f"读取或拷贝本地目录失败：{exc}"}) from exc
+    result["state_size"] = state_sync.size_of(target_dir, engine="chromium")
+    db.log(
+        "profile.import_local_dir",
+        profile_id,
+        {"imported_parts": result["imported_parts"], "bytes": result["bytes"], "counts": result["counts"]},
+    )
+    return {"data": result}
+
+
+@router.post("/api/v1/system/pick-directory")
+def pick_local_directory(payload: dict[str, Any] | None = None):
+    """呼出系统原生文件夹选择器（仅桌面端 admin 使用），返回选中的本地路径。"""
+    body = payload or {}
+    prompt = str(body.get("prompt") or "选择 AdsPower / Chrome 浏览器本地配置目录").replace('"', "").replace("\n", " ")[:120]
+    try:
+        if sys.platform == "darwin":
+            script = f'POSIX path of (choose folder with prompt "{prompt}")'
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                if "-128" in (proc.stderr or ""):
+                    return {"data": {"path": "", "cancelled": True, "supported": True}}
+                return {"data": {"path": "", "cancelled": False, "supported": False}}
+            return {"data": {"path": proc.stdout.strip().rstrip("/"), "cancelled": False, "supported": True}}
+        if os.name == "nt":
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                f"$d.Description = '{prompt.replace(chr(39), '')}'; "
+                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
+            )
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            picked = proc.stdout.strip()
+            return {"data": {"path": picked, "cancelled": not bool(picked), "supported": True}}
+        for cmd in (
+            ["zenity", "--file-selection", "--directory", f"--title={prompt}"],
+            ["kdialog", "--getexistingdirectory", str(Path.home())],
+        ):
+            if shutil.which(cmd[0]):
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                picked = proc.stdout.strip()
+                return {"data": {"path": picked, "cancelled": proc.returncode != 0, "supported": True}}
+        return {"data": {"path": "", "cancelled": False, "supported": False}}
+    except subprocess.TimeoutExpired:
+        return {"data": {"path": "", "cancelled": True, "supported": True}}
 
 
 @router.get("/api/v1/backup")

@@ -8,16 +8,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import closing
+import os
 from pathlib import Path
 import shutil
+import sqlite3
+import tempfile
 from typing import Any
 
 from . import cookies as cookie_store
 
 CHROMIUM_STORAGE_FILES = (
     "LocalStorage",
+    "LocalStorage-wal",
+    "LocalStorage-shm",
     "LocalStorage-journal",
     "SessionStorage",
+    "SessionStorage-wal",
+    "SessionStorage-shm",
     "SessionStorage-journal",
 )
 CHROMIUM_STORAGE_DIRS = (
@@ -36,12 +44,33 @@ CHROMIUM_EXCLUDED_SUBDIRS = frozenset(
 
 
 def _copy_file(src: Path, dst: Path) -> int:
-    """拷贝单个 SQLite 文件，顺带清掉目标残留的 -wal/-shm/-journal。"""
+    """拷贝单个 SQLite 文件（含 WAL 合并），顺带清掉目标残留的 -wal/-shm/-journal。"""
     if not src.is_file() or src.is_symlink():
         return 0
     dst.parent.mkdir(parents=True, exist_ok=True)
     for suffix in ("-wal", "-shm", "-journal"):
         Path(str(dst) + suffix).unlink(missing_ok=True)
+    wal_path = Path(str(src) + "-wal")
+    if wal_path.is_file() and not wal_path.is_symlink():
+        tmp_out = dst.parent / f".{dst.name}.tmp-{os.getpid()}"
+        try:
+            with tempfile.TemporaryDirectory(prefix="moltskin-sync-sqlite-") as td:
+                staged = Path(td) / src.name
+                shutil.copy2(src, staged)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    comp = Path(str(src) + suffix)
+                    if comp.is_file() and not comp.is_symlink():
+                        shutil.copy2(comp, Path(str(staged) + suffix))
+                try:
+                    with closing(sqlite3.connect(str(staged))) as src_conn:
+                        with closing(sqlite3.connect(str(tmp_out))) as dst_conn:
+                            src_conn.backup(dst_conn)
+                    os.replace(tmp_out, dst)
+                    return dst.stat().st_size
+                except sqlite3.DatabaseError:
+                    tmp_out.unlink(missing_ok=True)
+        finally:
+            tmp_out.unlink(missing_ok=True)
     shutil.copy2(src, dst)
     return dst.stat().st_size
 
