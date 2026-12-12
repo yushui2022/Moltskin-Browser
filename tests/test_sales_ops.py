@@ -333,3 +333,160 @@ def test_sales_ops_window_scan_open_chat_and_fill_reply_signatures(data_dir: Pat
             "clear": False,
             "submit": False,
         }]
+
+
+def test_social_radar_chat_sync_three_options_and_outreach_rhythm(data_dir: Path, monkeypatch):
+    """End-to-end test for Social Radar, Multi-Window Chat Sync, 3-Style AI Replies, 48h Rhythm & ACL."""
+    db.init_db()
+    master = security.get_token()
+    hdr = {"Authorization": f"Bearer {master}"}
+
+    # Verify real platform radar URL generation for LinkedIn / X / IG / TikTok / YouTube
+    assert "linkedin.com/search/results/people/" in sales_ops.build_platform_radar_url(
+        "linkedin", "role_profiles", role="Founder", industry="skincare"
+    )
+    assert "x.com/search?" in sales_ops.build_platform_radar_url(
+        "x", "keyword_comments", keywords="looking for OEM supplier"
+    )
+    assert "instagram.com/explore/search/" in sales_ops.build_platform_radar_url(
+        "instagram", "keyword_comments", keywords="dtc brand"
+    )
+    assert "tiktok.com/search/user?" in sales_ops.build_platform_radar_url(
+        "tiktok", "role_profiles", role="reviewer", industry="tech"
+    )
+    assert "youtube.com/results?" in sales_ops.build_platform_radar_url(
+        "youtube", "role_profiles", role="channel", industry="smart home"
+    )
+    assert sales_ops.build_platform_radar_url(
+        "x", "keyword_comments", target_url="https://x.com/competitor/status/12345"
+    ) == "https://x.com/competitor/status/12345"
+
+    with TestClient(app) as client:
+        p1 = client.post("/api/v1/profiles", json={"name": "X · 出海找客号"}, headers=hdr).json()["data"]["id"]
+        p2 = client.post("/api/v1/profiles", json={"name": "IG · 红人合作号"}, headers=hdr).json()["data"]["id"]
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'running' WHERE id = ?", (p1,))
+
+        from moltskin.services.core import cdp, window_manager
+
+        monkeypatch.setattr(
+            cdp,
+            "new_page",
+            lambda profile_dir, url="about:blank", *, background=True: {"target_id": "t_radar", "url": url},
+        )
+        monkeypatch.setattr(
+            cdp,
+            "snapshot",
+            lambda profile_dir, **kwargs: {
+                "target_id": "t_radar",
+                "url": "https://x.com/search?q=looking+for+OEM+supplier&f=live",
+                "title": "looking for OEM supplier - X",
+                "text": (
+                    "Maya Brooks\nFounder at HaloHome · 85K followers\n"
+                    "Looking for OEM supplier for smart lamps, MOQ 500, budget $20k, maya@halohome.co\n"
+                    "Liam Carter\nHead of Procurement at VoltGear\n"
+                    "Anyone recommend a reliable private label manufacturer?\n"
+                ),
+                "elements": [
+                    {"href": "https://x.com/mayabrooks", "label": "Maya Brooks", "tag": "a"},
+                    {"href": "https://x.com/liamcarter", "label": "Liam Carter", "tag": "a"},
+                ],
+            },
+        )
+        monkeypatch.setattr(window_manager, "bring_profile_to_front", lambda _d: None)
+        # Skip sleep during unit test
+        from moltskin.services.core.sales_ops import radar as radar_mod
+        monkeypatch.setattr(radar_mod.time, "sleep", lambda _s: None)
+
+        # 1) Launch Social Radar -> discovers 2 high-value candidates with explicit signal_reasons & suggested_opener
+        r_rad = client.post(
+            "/api/v1/sales-ops/radar/run",
+            json={
+                "profile_id": p1,
+                "channel": "x",
+                "mode": "keyword_comments",
+                "keywords": "looking for OEM supplier",
+                "only_high_value": True,
+            },
+            headers=hdr,
+        )
+        assert r_rad.status_code == 200
+        rad = r_rad.json()["data"]
+        assert rad["found"] >= 2
+        assert rad["saved"] >= 2
+        maya = next(c for c in rad["candidates"] if "Maya" in c["name"])
+        assert maya["intent_tier"] == "S"
+        assert maya["signal_reasons"]
+        assert maya["suggested_opener"]
+
+        # 2) Accept Maya into Outreach Queue; Skip Liam -> verify candidate pool updates cleanly
+        r_acc = client.post(
+            f"/api/v1/sales-ops/radar/candidates/{maya['id']}/accept",
+            json={"profile_id": p1, "stage": "to_contact"},
+            headers=hdr,
+        )
+        assert r_acc.status_code == 200
+        lead = r_acc.json()["data"]
+        assert lead["pending_icebreak"] is True
+        assert lead["rhythm_bucket"] == "pending_icebreak"
+
+        liam = next(c for c in rad["candidates"] if "Liam" in c["name"])
+        assert client.post(f"/api/v1/sales-ops/radar/candidates/{liam['id']}/skip", json={}, headers=hdr).status_code == 200
+
+        # 3) Generate 3 distinct AI reply options + translate fallback
+        r_opts = client.post(
+            f"/api/v1/sales-ops/leads/{lead['id']}/reply-options",
+            json={"scenario": "icebreaker", "language": "en", "offer_context": "7-day sampling"},
+            headers=hdr,
+        )
+        assert r_opts.status_code == 200
+        opts = r_opts.json()["data"]["options"]
+        assert len(opts) == 3
+        assert all(o["style"] and o["text"] for o in opts)
+
+        r_tr = client.post("/api/v1/sales-ops/translate", json={"text": "你好，方便发下样品吗？", "target_language": "en"}, headers=hdr)
+        assert r_tr.status_code == 200
+        assert r_tr.json()["data"]["translated"]
+
+        # 4) Complete icebreak -> advances stage to chatting & arms automatic 48h follow-up
+        r_ice = client.post(
+            f"/api/v1/sales-ops/leads/{lead['id']}/complete-icebreak",
+            json={"message": opts[0]["text"], "fill_window": False},
+            headers=hdr,
+        )
+        assert r_ice.status_code == 200
+        after_ice = r_ice.json()["data"]["lead"]
+        assert after_ice["stage"] == "chatting"
+        assert after_ice["pending_icebreak"] is False
+        assert after_ice["last_outbound_at"]
+        assert after_ice["next_followup_at"]
+
+        # 5) Sync messages from running window -> extracts inbound message & marks needs_reply=True
+        monkeypatch.setattr(
+            cdp,
+            "snapshot",
+            lambda profile_dir, **kwargs: {
+                "target_id": "t_dm",
+                "url": "https://x.com/messages/thread-maya",
+                "title": "Messages / X",
+                "text": "Home\nMessages\nYes! Please send your MOQ 500 tiered pricing and sample video.\nSend",
+                "elements": [],
+            },
+        )
+        r_sync = client.post(f"/api/v1/sales-ops/leads/{lead['id']}/sync-messages", json={}, headers=hdr)
+        assert r_sync.status_code == 200
+        sync_data = r_sync.json()["data"]
+        assert sync_data["synced_count"] == 1
+        assert sync_data["lead"]["needs_reply"] is True
+        assert sync_data["lead"]["rhythm_bucket"] == "needs_reply"
+
+        # 6) Per-Profile ACL enforced on radar/run, sync-messages & complete-icebreak
+        tok_p2_only = client.post(
+            "/api/v1/auth/tokens",
+            json={"name": "p2-restricted", "scopes": ["browser-control"], "profile_ids": [p2]},
+            headers=hdr,
+        ).json()["data"]["token"]
+        h2 = {"Authorization": f"Bearer {tok_p2_only}"}
+        assert client.post("/api/v1/sales-ops/radar/run", json={"profile_id": p1, "keywords": "oem"}, headers=h2).status_code == 403
+        assert client.post(f"/api/v1/sales-ops/leads/{lead['id']}/sync-messages", json={}, headers=h2).status_code == 403
+        assert client.post(f"/api/v1/sales-ops/leads/{lead['id']}/complete-icebreak", json={"message": "hi"}, headers=h2).status_code == 403

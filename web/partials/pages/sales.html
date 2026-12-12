@@ -1,174 +1,403 @@
-    <!-- ============ 销售与询盘工作台（社媒高净值客户挖掘与多窗跟进聊天） ============ -->
+    <!-- ============ 销售与询盘工作台（聚合聊天台 · 社媒找客雷达 · AI 半自动破冰队列） ============ -->
     <section class="page" id="page-sales-hub" data-page="sales-hub">
-      <header class="page-head">
+      <header class="page-head" style="padding-bottom:10px">
         <div class="page-title">
           <h1>销售与询盘 <span class="ws-beta-tag" style="vertical-align:middle;margin-left:6px">Beta</span></h1>
-          <p>在社媒平台挖掘高净值客户，跨指纹窗口防撞号去重、一键原窗直达聊天与 AI 破冰跟进</p>
+          <p>在社媒平台主动挖掘高净值客户，在一个聚合聊天台里跨指纹窗口防漏跟进与 AI 半自动破冰</p>
         </div>
         <div class="head-actions" style="flex-wrap:wrap">
           <input type="file" id="salesCsvFileInput" accept=".csv,text/csv" hidden>
-          <button class="btn small" id="salesScanWindowBtn" type="button">扫描窗口获客</button>
-          <button class="btn small" id="salesImportScraperBtn" type="button">采集任务导入</button>
+          <div class="seg" role="tablist" aria-label="销售工作台核心视图" id="salesMainTabs">
+            <button type="button" class="active" id="salesTabChatBtn" data-sales-tab="chat">聚合聊天台 <span class="tag" id="salesBadgeChat" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
+            <button type="button" id="salesTabRadarBtn" data-sales-tab="radar">社媒找客雷达 <span class="tag" id="salesBadgeRadar" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
+            <button type="button" id="salesTabOutreachBtn" data-sales-tab="outreach">AI 破冰队列 <span class="tag" id="salesBadgeOutreach" style="margin:0 0 0 4px;padding:0 5px;font-size:10.5px">0</span></button>
+          </div>
+          <button class="btn small" id="salesImportScraperBtn" type="button">采集导入</button>
           <button class="btn small" id="salesImportCsvBtn" type="button">导入 CSV</button>
-          <button class="btn small" id="salesExportCsvBtn" type="button">导出 CSV</button>
-          <button class="btn primary small" id="salesNewLeadBtn" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>新建 / 智能识别</span></button>
+          <button class="btn small" id="salesExportCsvBtn" type="button">导出</button>
+          <button class="btn small primary" id="salesNewLeadBtn" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>快速录入</span></button>
           <button class="btn agent-trigger" type="button" title="从右侧展开 AI 中控栏 (⌘J)"><svg class="i" aria-hidden="true"><use href="#i-panel-open"/></svg><span>AI 中控</span><kbd>⌘J</kbd></button>
         </div>
       </header>
 
-      <div class="scroll" style="padding-bottom:28px;display:flex;flex-direction:column;gap:14px">
-        <!-- 顶部漏斗与指标条（点击直接按维度筛选） -->
-        <div id="salesKpiGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px">
-          <button type="button" class="card" data-sales-kpi="all" style="text-align:left;padding:13px 15px;cursor:pointer">
-            <div class="muted" style="font-size:12px">线索池总量</div>
-            <div style="font-size:22px;font-weight:700;margin-top:4px" id="salesKpiTotal">0</div>
-            <div class="muted" style="font-size:11.5px;margin-top:2px" id="salesKpiToday">今日新增 0</div>
-          </button>
-          <button type="button" class="card" data-sales-kpi="tier_s" style="text-align:left;padding:13px 15px;cursor:pointer">
-            <div class="muted" style="font-size:12px">S 级高净值客户</div>
-            <div style="font-size:22px;font-weight:700;margin-top:4px;color:var(--accent)" id="salesKpiTierS">0</div>
-            <div class="muted" style="font-size:11.5px;margin-top:2px" id="salesKpiPipeline">在途预估 $0</div>
-          </button>
-          <button type="button" class="card" data-sales-kpi="overdue" style="text-align:left;padding:13px 15px;cursor:pointer">
-            <div class="muted" style="font-size:12px">逾期未跟进</div>
-            <div style="font-size:22px;font-weight:700;margin-top:4px;color:#dc2626" id="salesKpiOverdue">0</div>
-            <div class="muted" style="font-size:11.5px;margin-top:2px" id="salesKpiConflicts">跨窗撞号 0</div>
-          </button>
-          <button type="button" class="card" data-sales-kpi="chatting" style="text-align:left;padding:13px 15px;cursor:pointer">
-            <div class="muted" style="font-size:12px">聊天跟进中</div>
-            <div style="font-size:22px;font-weight:700;margin-top:4px" id="salesKpiChatting">0</div>
-            <div class="muted" style="font-size:11.5px;margin-top:2px" id="salesKpiQuoted">已报价/谈判 0</div>
-          </button>
-          <button type="button" class="card" data-sales-kpi="won" style="text-align:left;padding:13px 15px;cursor:pointer">
-            <div class="muted" style="font-size:12px">已成交与转化</div>
-            <div style="font-size:22px;font-weight:700;margin-top:4px;color:#16a34a" id="salesKpiWon">0</div>
-            <div class="muted" style="font-size:11.5px;margin-top:2px" id="salesKpiConv">转化率 0% · $0</div>
-          </button>
-        </div>
+      <div class="scroll" style="padding-bottom:24px;display:flex;flex-direction:column;gap:12px">
 
-        <!-- 筛选工具栏与列表/看板切换 -->
-        <div class="card" style="overflow:hidden">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--border)">
-            <label class="window-search" style="flex:1 1 180px;min-width:150px;max-width:280px">
-              <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-              <input class="input" id="salesSearchInput" type="search" placeholder="搜姓名、公司、@账号、邮箱、需求…">
-            </label>
-            <select class="select" id="salesChannelFilter" style="width:auto;min-width:105px" aria-label="按社媒渠道筛选">
-              <option value="">全部渠道</option>
-              <option value="linkedin">LinkedIn</option>
-              <option value="x">X / Twitter</option>
-              <option value="instagram">Instagram</option>
-              <option value="tiktok">TikTok</option>
-              <option value="youtube">YouTube</option>
-              <option value="whatsapp">WhatsApp</option>
-              <option value="email">邮件询盘</option>
-              <option value="xiaohongshu">小红书</option>
-              <option value="website">独立站</option>
-            </select>
-            <select class="select" id="salesTierFilter" style="width:auto;min-width:98px" aria-label="按高净值评级筛选">
-              <option value="">全部评级</option>
-              <option value="S">S 级高净值</option>
-              <option value="A">A 级高意向</option>
-              <option value="B">B 级潜力</option>
-              <option value="C">C 级观察</option>
-            </select>
-            <select class="select" id="salesStageFilter" style="width:auto;min-width:108px" aria-label="按跟进阶段筛选">
-              <option value="">全部阶段</option>
-              <option value="new">新线索</option>
-              <option value="to_contact">待破冰</option>
-              <option value="chatting">聊天跟进中</option>
-              <option value="quoted">已报价/方案</option>
-              <option value="negotiating">深度谈判</option>
-              <option value="won">已成交</option>
-              <option value="lost">暂搁置</option>
-            </select>
-            <select class="select" id="salesProfileFilter" style="width:auto;min-width:110px;max-width:170px" aria-label="按绑定指纹窗口筛选">
-              <option value="">全部指纹窗口</option>
-            </select>
-            <div class="seg" role="tablist" aria-label="切换列表或看板视图" style="margin-left:auto">
-              <button type="button" class="active" id="salesViewListBtn" data-sales-view="list">收件池列表</button>
-              <button type="button" id="salesViewBoardBtn" data-sales-view="board">阶段看板</button>
-            </div>
-            <button class="btn icon" id="salesRefreshBtn" type="button" title="刷新线索池" aria-label="刷新线索池"><svg class="i"><use href="#i-refresh"/></svg></button>
-          </div>
-
-          <!-- 视图 1：收件池列表 -->
-          <div id="salesListPane">
-            <div style="overflow-x:auto">
-              <table class="grid" aria-label="高净值客户与询盘列表">
-                <thead>
-                  <tr>
-                    <th style="width:22%">高净值客户与身份</th>
-                    <th style="width:9%">社媒渠道</th>
-                    <th style="width:9%">评级 / 预估</th>
-                    <th style="width:10%">跟进阶段</th>
-                    <th style="width:16%">绑定指纹窗口</th>
-                    <th style="width:20%">最近消息 / 下次跟进</th>
-                    <th style="width:14%;text-align:right">操作</th>
-                  </tr>
-                </thead>
-                <tbody id="salesLeadRows"></tbody>
-              </table>
-            </div>
-            <div id="salesEmptyState" hidden style="padding:36px 20px;text-align:center">
-              <div style="font-weight:600;font-size:14px;color:var(--text);margin-bottom:6px">线索池还没有高净值客户</div>
-              <div class="muted" style="font-size:12.5px;max-width:520px;margin:0 auto 14px;line-height:1.6">
-                你可以直接扫描已打开的社媒指纹窗口、从数据采集任务一键导入高意向客户，或粘贴客户主页/私信智能识别入池。
+        <!-- ==================== TAB 1：多窗聚合聊天台 ==================== -->
+        <div id="salesPaneChat" style="display:grid;grid-template-columns:270px minmax(0,1fr) 255px;gap:12px;align-items:stretch;min-height:610px">
+          <!-- 左栏：跟进节奏队列 -->
+          <div class="card" style="display:flex;flex-direction:column;overflow:hidden">
+            <div style="padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;gap:6px;align-items:center">
+                <label class="window-search" style="flex:1;min-width:0">
+                  <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+                  <input class="input" id="salesSearchInput" type="search" placeholder="搜客户、公司、窗口…">
+                </label>
+                <button class="btn icon small" id="salesRefreshBtn" type="button" title="刷新会话" aria-label="刷新会话"><svg class="i"><use href="#i-refresh"/></svg></button>
               </div>
-              <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap">
-                <button class="btn primary small" id="salesEmptyNewBtn" type="button">新建 / 粘贴识别线索</button>
-                <button class="btn small" id="salesEmptyScanBtn" type="button">扫描当前社媒窗口</button>
-                <button class="btn small" id="salesEmptyScraperBtn" type="button">从数据采集导入</button>
+              <div id="salesRhythmPills" style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+                <button type="button" class="btn small active" data-rhythm="" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>全部会话</span><span id="srCntAll" class="mono">0</span></button>
+                <button type="button" class="btn small" data-rhythm="needs_reply" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>待回复</span><span id="srCntReply" class="mono" style="color:#dc2626;font-weight:700">0</span></button>
+                <button type="button" class="btn small" data-rhythm="followup_48h" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>48h 未回</span><span id="srCnt48h" class="mono" style="color:#d97706;font-weight:700">0</span></button>
+                <button type="button" class="btn small" data-rhythm="pending_icebreak" style="justify-content:space-between;padding:0 8px;height:28px;font-size:11.5px"><span>待破冰</span><span id="srCntIce" class="mono" style="color:#16a34a;font-weight:700">0</span></button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+                <select class="select" id="salesChannelFilter" style="height:28px;font-size:11.5px" aria-label="按平台筛选">
+                  <option value="">全部平台</option>
+                  <option value="linkedin">LinkedIn</option>
+                  <option value="x">X / Twitter</option>
+                  <option value="instagram">Instagram</option>
+                  <option value="tiktok">TikTok</option>
+                  <option value="youtube">YouTube</option>
+                  <option value="email">邮件询盘</option>
+                  <option value="whatsapp">WhatsApp</option>
+                </select>
+                <select class="select" id="salesProfileFilter" style="height:28px;font-size:11.5px" aria-label="按指纹窗口筛选">
+                  <option value="">全部窗口</option>
+                </select>
               </div>
             </div>
+            <div id="salesChatList" style="flex:1;overflow-y:auto;max-height:520px;display:flex;flex-direction:column"></div>
           </div>
 
-          <!-- 视图 2：阶段看板 -->
-          <div id="salesBoardPane" hidden style="padding:14px;overflow-x:auto">
-            <div id="salesKanbanGrid" style="display:grid;grid-template-columns:repeat(6,minmax(215px,1fr));gap:10px"></div>
+          <!-- 中栏：真正对话流 + 同步原窗 + AI 3风格接话 + 实时翻译 -->
+          <div class="card" style="display:flex;flex-direction:column;overflow:hidden;min-width:0">
+            <div id="salesChatEmpty" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 24px;text-align:center;gap:10px">
+              <div style="font-size:15px;font-weight:600">还没有选中的客户对话</div>
+              <div class="muted" style="font-size:12.5px;max-width:420px;line-height:1.6">
+                去「社媒找客雷达」搜一波高净值客户，或在左侧点选任意会话，即可在这里直接同步原指纹窗口聊天记录并用 AI 接话。
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
+                <button type="button" class="btn primary small" id="salesEmptyGoRadarBtn">去社媒找客雷达</button>
+                <button type="button" class="btn small" id="salesEmptyNewBtn">快速粘贴建一条</button>
+              </div>
+            </div>
+
+            <div id="salesChatActive" hidden style="flex:1;display:flex;flex-direction:column;min-height:0">
+              <!-- 对话头部 -->
+              <div style="padding:11px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div style="min-width:0;flex:1">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <strong id="scName" style="font-size:14.5px"></strong>
+                    <span id="scTierTag" class="tag" style="margin:0"></span>
+                    <span id="scChannelTag" class="tag" style="margin:0"></span>
+                    <span id="scWindowTag" class="tag ellipsis" style="margin:0;max-width:170px"></span>
+                  </div>
+                  <div id="scSubMeta" class="muted ellipsis" style="font-size:11.5px;margin-top:2px"></div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0">
+                  <button type="button" class="btn small" id="scSyncWindowBtn" title="从绑定指纹窗口安全读取最新聊天内容">同步原窗聊天</button>
+                  <button type="button" class="btn small primary" id="scOpenWindowBtn">切到原窗</button>
+                </div>
+              </div>
+
+              <!-- 节奏提醒横条（待回复 / 48h 未回 / 撞号预警） -->
+              <div id="scRhythmBanner" hidden style="padding:8px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+                <span id="scRhythmText"></span>
+                <button type="button" class="btn small" id="scBannerActionBtn" style="height:24px;padding:0 9px;font-size:11px;flex-shrink:0">一键生成回温话术</button>
+              </div>
+
+              <!-- 气泡消息流 -->
+              <div id="scMessages" style="flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--panel-2);min-height:240px;max-height:330px"></div>
+
+              <!-- 底部 AI 接话与回复工作栏 -->
+              <div style="padding:10px 12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;background:var(--panel)">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <select class="select" id="scAiScenario" style="width:auto;height:28px;font-size:11.5px" aria-label="AI 话术场景">
+                    <option value="inquiry_reply">接话 / 推进需求</option>
+                    <option value="icebreaker">首次破冰</option>
+                    <option value="followup_warmup">48h 未回温催</option>
+                    <option value="quote_offer">报价与样品方案</option>
+                    <option value="book_call">转 WhatsApp / 约语音</option>
+                  </select>
+                  <select class="select" id="scAiLang" style="width:auto;height:28px;font-size:11.5px" aria-label="目标语言">
+                    <option value="en">English</option>
+                    <option value="zh">简体中文</option>
+                    <option value="ja">日本語</option>
+                    <option value="es">Español</option>
+                    <option value="de">Deutsch</option>
+                    <option value="fr">Français</option>
+                    <option value="ar">العربية</option>
+                  </select>
+                  <button type="button" class="btn small" id="scGenOptionsBtn" style="height:28px;font-size:11.5px">AI 生成 3 版回复</button>
+                  <button type="button" class="btn small" id="scTranslateBtn" style="height:28px;font-size:11.5px">翻译成目标语</button>
+                  <span id="scAiProviderHint" class="muted" style="font-size:11px;margin-left:auto"></span>
+                </div>
+
+                <!-- AI 3 风格候选气泡条（点击直接填入下方输入框） -->
+                <div id="scAiOptionsBox" hidden style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px"></div>
+
+                <textarea class="input" id="scComposer" rows="3" style="width:100%;box-sizing:border-box;resize:vertical;font-size:12.5px" placeholder="直接输入回复（中文可点「翻译成目标语」，或点上方 AI 话术一键填入）…"></textarea>
+
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn small" id="scCopyBtn">复制</button>
+                  <button type="button" class="btn small" id="scLogInboundBtn" title="把客户刚发来的一句话记进左边气泡">记为客户回复</button>
+                  <button type="button" class="btn small" id="scFillOnlyBtn" style="margin-left:auto">仅填入原窗（审核发送）</button>
+                  <button type="button" class="btn small primary" id="scFillAndLogBtn">填入原窗并记已发</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右栏：极简高净值客户画像（不堆表单） -->
+          <div class="card" id="salesRightCard" style="padding:12px;display:flex;flex-direction:column;gap:12px;overflow-y:auto">
+            <div id="scRightEmpty" class="muted" style="font-size:12px;padding:18px 6px;text-align:center">选择会话后展示客户高净值信号与防撞号状态</div>
+            <div id="scRightBody" hidden style="display:flex;flex-direction:column;gap:12px">
+              <div id="scConflictCard" hidden style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:11.5px;line-height:1.5"></div>
+
+              <div>
+                <div class="muted" style="font-size:11px;margin-bottom:5px">为什么是高净值客户</div>
+                <div id="scSignalsBox" style="display:flex;flex-wrap:wrap;gap:4px"></div>
+                <div id="scValueLine" class="mono" style="font-size:12px;font-weight:600;margin-top:6px"></div>
+              </div>
+
+              <div>
+                <div class="muted" style="font-size:11px;margin-bottom:4px">原帖 / 发现上下文</div>
+                <div id="scOriginContext" style="font-size:11.5px;line-height:1.55;padding:8px;border-radius:8px;background:var(--panel-2);border:1px solid var(--border);max-height:105px;overflow-y:auto;white-space:pre-wrap"></div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:7px">
+                <div class="field">
+                  <label for="scStageSelect" style="font-size:11px">当前阶段</label>
+                  <select class="select" id="scStageSelect" style="height:30px;font-size:12px">
+                    <option value="new">新线索</option>
+                    <option value="to_contact">待破冰</option>
+                    <option value="chatting">聊天跟进中</option>
+                    <option value="quoted">已报价/方案</option>
+                    <option value="negotiating">深度谈判</option>
+                    <option value="won">已成交</option>
+                    <option value="lost">暂搁置</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="scBindProfileSelect" style="font-size:11px">绑定防封指纹窗口</label>
+                  <select class="select" id="scBindProfileSelect" style="height:30px;font-size:12px"><option value="">未绑定窗口</option></select>
+                </div>
+                <div class="field">
+                  <label for="scTierSelect" style="font-size:11px">高净值评级</label>
+                  <select class="select" id="scTierSelect" style="height:30px;font-size:12px">
+                    <option value="S">S 级高净值</option>
+                    <option value="A">A 级高意向</option>
+                    <option value="B">B 级潜力</option>
+                    <option value="C">C 级观察</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div class="muted" style="font-size:11px;margin-bottom:4px">直连方式</div>
+                <div id="scContactBox" class="mono" style="font-size:11.5px;line-height:1.6;overflow-wrap:anywhere;color:var(--text-2)"></div>
+              </div>
+
+              <div style="margin-top:auto;padding-top:8px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+                <button type="button" class="btn small" id="scSaveRightBtn">保存变更</button>
+                <button type="button" class="btn small danger" id="scDeleteLeadBtn">删除</button>
+              </div>
+            </div>
           </div>
         </div>
+
+        <!-- ==================== TAB 2：社媒找客雷达 ==================== -->
+        <div id="salesPaneRadar" hidden style="display:flex;flex-direction:column;gap:12px">
+          <div class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div>
+                <strong style="font-size:14.5px">社媒找客雷达（用已登录指纹窗口主动挖高净值客户）</strong>
+                <div class="muted" style="font-size:12px;margin-top:2px">选好平台和打法，雷达自动拉起对应指纹窗口打开目标搜索页或竞品评论区，筛出高净值客户并预写好首句破冰私信</div>
+              </div>
+              <div class="seg" id="radarModeSeg" role="tablist" aria-label="找客模式">
+                <button type="button" class="active" data-radar-mode="keyword_comments">扒关键词帖 & 竞品评论区</button>
+                <button type="button" data-radar-mode="role_profiles">按身份 / 行业搜决策人主页</button>
+              </div>
+            </div>
+
+            <!-- 快捷模板胶囊 -->
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="muted" style="font-size:11.5px">常用打法一键填：</span>
+              <div id="radarPresetsBar" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+            </div>
+
+            <!-- 雷达核心参数 -->
+            <div style="display:grid;grid-template-columns:130px 1fr 1fr 190px;gap:8px;align-items:end">
+              <div class="field">
+                <label for="radarChannel">目标社媒平台</label>
+                <select class="select" id="radarChannel">
+                  <option value="linkedin">LinkedIn</option>
+                  <option value="x">X / Twitter</option>
+                  <option value="instagram">Instagram</option>
+                  <option value="tiktok">TikTok</option>
+                  <option value="youtube">YouTube</option>
+                </select>
+              </div>
+
+              <!-- 模式 A 字段 -->
+              <div class="field" id="radarFieldKeywords">
+                <label for="radarKeywords">高意向关键词（帖子 / 问价评论）</label>
+                <input class="input" id="radarKeywords" type="text" placeholder="例如：looking for OEM supplier OR MOQ">
+              </div>
+              <div class="field" id="radarFieldUrl">
+                <label for="radarTargetUrl">或粘贴竞品 / 大V 帖子链接（优先直达）</label>
+                <input class="input mono" id="radarTargetUrl" type="url" dir="ltr" placeholder="https://x.com/... 或 https://www.linkedin.com/posts/...">
+              </div>
+
+              <!-- 模式 B 字段 -->
+              <div class="field" id="radarFieldRole" hidden>
+                <label for="radarRole">目标决策人身份</label>
+                <input class="input" id="radarRole" type="text" placeholder="例如：Founder OR Head of Procurement">
+              </div>
+              <div class="field" id="radarFieldIndustry" hidden>
+                <label for="radarIndustry">目标行业 / 垂类品类</label>
+                <input class="input" id="radarIndustry" type="text" placeholder="例如：DTC skincare / smart home brand">
+              </div>
+
+              <div class="field">
+                <label for="radarProfileSelect">执行找客的社媒指纹窗口</label>
+                <select class="select" id="radarProfileSelect"></select>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+                <input type="checkbox" id="radarOnlyHighValue" checked>
+                <span>只保留 S / A 级高净值信号</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+                <input type="checkbox" id="radarCurrentPageOnly">
+                <span>不跳转，直接抓取该窗口当前已停留在的社媒页面</span>
+              </label>
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px">
+                <span class="muted">最低粉丝：</span>
+                <input class="input mono" id="radarMinFollowers" type="number" min="0" value="0" style="width:90px;height:28px;font-size:12px">
+              </div>
+              <button type="button" class="btn primary small" id="radarRunBtn" style="margin-left:auto">启动雷达找高净值客户</button>
+            </div>
+          </div>
+
+          <!-- 候选流顶部条 -->
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong style="font-size:13.5px">高净值候选流（审核入队列）</strong>
+              <span class="muted" id="radarCountHint" style="font-size:12px">待处理 0 位</span>
+            </div>
+            <button type="button" class="btn small primary" id="radarAcceptBatchBtn">一键将所有 S/A 级加入破冰队列</button>
+          </div>
+
+          <!-- 候选卡片列表 -->
+          <div id="radarCandidateList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(370px,1fr));gap:10px"></div>
+        </div>
+
+        <!-- ==================== TAB 3：AI 半自动破冰队列 ==================== -->
+        <div id="salesPaneOutreach" hidden style="display:flex;flex-direction:column;gap:12px">
+          <div id="outreachEmpty" class="card" style="padding:40px 24px;text-align:center">
+            <div style="font-size:15px;font-weight:600;margin-bottom:6px">今日待破冰队列已清空</div>
+            <div class="muted" style="font-size:12.5px;max-width:460px;margin:0 auto 14px;line-height:1.6">
+              去「社媒找客雷达」挖一波高净值客户并加入破冰队列，即可在这里按流水线挨个打开原指纹窗口主页、审核 AI 个性化私信并一键填入发送。
+            </div>
+            <button type="button" class="btn primary small" id="outreachGoRadarBtn">去社媒找客雷达挖客</button>
+          </div>
+
+          <div id="outreachActive" hidden style="display:flex;flex-direction:column;gap:12px">
+            <!-- 进度栏 -->
+            <div class="card" style="padding:11px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:10px">
+                <strong id="oqProgressText" style="font-size:14px">待破冰第 1 / 1 位</strong>
+                <span class="muted" style="font-size:12px">每条均由你人工审核后在原指纹窗口发出，完成后自动设定 48h 回温提醒</span>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn small" id="oqPrevBtn">上一位</button>
+                <button type="button" class="btn small" id="oqNextBtn">跳过看下一位</button>
+              </div>
+            </div>
+
+            <!-- 双栏沉浸式聚焦卡片 -->
+            <div style="display:grid;grid-template-columns:340px minmax(0,1fr);gap:12px;align-items:stretch">
+              <!-- 左：高净值客户档案 -->
+              <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <strong id="oqName" style="font-size:16px"></strong>
+                  <span id="oqTierBadge" class="tag" style="margin:0"></span>
+                  <span id="oqChannelBadge" class="tag" style="margin:0"></span>
+                </div>
+                <div id="oqRoleCompany" class="muted" style="font-size:12.5px"></div>
+                <div id="oqConflictWarn" hidden style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:11.5px;line-height:1.5"></div>
+                <div>
+                  <div class="muted" style="font-size:11px;margin-bottom:5px">高净值命中信号</div>
+                  <div id="oqSignals" style="display:flex;flex-wrap:wrap;gap:5px"></div>
+                </div>
+                <div>
+                  <div class="muted" style="font-size:11px;margin-bottom:4px">原帖 / 评论 / 背景</div>
+                  <div id="oqContext" style="padding:9px 10px;border-radius:8px;background:var(--panel-2);border:1px solid var(--border);font-size:12px;line-height:1.55;max-height:160px;overflow-y:auto;white-space:pre-wrap"></div>
+                </div>
+                <div class="field" style="margin-top:auto">
+                  <label for="oqProfileSelect" style="font-size:11.5px">发送破冰的指纹窗口</label>
+                  <select class="select" id="oqProfileSelect" style="height:32px;font-size:12px"></select>
+                </div>
+              </div>
+
+              <!-- 右：AI 个性化破冰私信审核台 -->
+              <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <strong style="font-size:14px">AI 个性化首条破冰私信</strong>
+                  <select class="select" id="oqLangSelect" style="width:auto;height:28px;font-size:11.5px">
+                    <option value="en">English</option>
+                    <option value="zh">简体中文</option>
+                    <option value="ja">日本語</option>
+                    <option value="es">Español</option>
+                    <option value="de">Deutsch</option>
+                    <option value="fr">Français</option>
+                  </select>
+                  <input class="input" id="oqOfferHint" type="text" style="flex:1;min-width:150px;height:28px;font-size:12px" placeholder="补充你的核心优势/样品政策（可选）">
+                  <button type="button" class="btn small" id="oqRegenBtn" style="height:28px">生成 3 版破冰</button>
+                </div>
+
+                <div id="oqOptionChips" hidden style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px"></div>
+
+                <textarea class="input" id="oqMessageBox" rows="6" style="width:100%;box-sizing:border-box;resize:vertical;font-size:13px;line-height:1.6" placeholder="点击「生成 3 版破冰」自动结合客户背景生成首条自然私信，或直接微调…"></textarea>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:8px;margin-top:auto">
+                  <button type="button" class="btn" id="oqStep1OpenBtn">1. 打开原指纹窗到 TA 主页</button>
+                  <button type="button" class="btn" id="oqStep2FillBtn">2. 填入原窗聊天框（审核发出）</button>
+                  <button type="button" class="btn primary" id="oqStep3DoneBtn">3. 标记已破冰 → 下一位</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
 
-      <!-- 弹窗 1：新建 / 智能粘贴拆解高净值客户 -->
+      <!-- 轻量弹窗 1：快速粘贴智能录入单条线索 -->
       <dialog class="mask" id="salesCreateMask" aria-labelledby="salesCreateTitle">
-        <form class="modal" id="salesCreateForm" style="width:min(620px, 95vw)">
+        <form class="modal" id="salesCreateForm" style="width:min(600px, 95vw)">
           <div class="head">
-            <span id="salesCreateTitle">新建高净值线索 / 粘贴智能识别</span>
+            <span id="salesCreateTitle">快速录入 / 粘贴主页智能识别</span>
             <button type="button" class="x" data-close="salesCreateMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
           </div>
           <div class="body single" style="display:flex;flex-direction:column;gap:12px">
             <div class="field" style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2)">
-              <label for="salesSmartText">快速粘贴客户主页简介、社媒私信或邮件询盘（可选自动拆字段）</label>
+              <label for="salesSmartText">粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段与评级）</label>
               <div style="display:flex;gap:8px;align-items:flex-start;margin-top:4px">
-                <textarea class="input" id="salesSmartText" rows="3" style="flex:1;font-size:12.5px" placeholder="例如：Alex Chen - Founder @ NovaAudio | 120K followers | Looking for OEM supplier, MOQ 500, budget $15k, WhatsApp +1 415-888-9000, alex@novaaudio.io"></textarea>
+                <textarea class="input" id="salesSmartText" rows="3" style="flex:1;font-size:12.5px" placeholder="例如：Alex Chen - Founder @ NovaAudio | 120K followers | Looking for OEM supplier, budget $15k, alex@novaaudio.io"></textarea>
                 <button type="button" class="btn small" id="salesSmartParseBtn">智能识别</button>
               </div>
               <div id="salesSmartConflictWarn" hidden style="margin-top:8px;padding:7px 9px;border-radius:6px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:12px"></div>
             </div>
-
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
               <div class="field"><label for="slName">客户称呼 *</label><input class="input" id="slName" type="text" required placeholder="例如 Alex Chen"></div>
-              <div class="field"><label for="slChannel">社媒 / 获客渠道</label>
+              <div class="field"><label for="slChannel">社媒平台</label>
                 <select class="select" id="slChannel">
                   <option value="linkedin">LinkedIn</option>
                   <option value="x">X / Twitter</option>
                   <option value="instagram">Instagram</option>
                   <option value="tiktok">TikTok</option>
                   <option value="youtube">YouTube</option>
-                  <option value="whatsapp">WhatsApp</option>
                   <option value="email">邮件询盘</option>
-                  <option value="xiaohongshu">小红书</option>
-                  <option value="website">独立站</option>
-                  <option value="other">其他</option>
+                  <option value="whatsapp">WhatsApp</option>
                 </select>
               </div>
-              <div class="field"><label for="slCompany">公司 / 品牌</label><input class="input" id="slCompany" type="text" placeholder="例如 NovaAudio"></div>
-              <div class="field"><label for="slRole">身份 / 职位（高净值信号）</label><input class="input" id="slRole" type="text" placeholder="例如 Founder / 采购总监 / 10W+ 博主"></div>
-              <div class="field"><label for="slHandle">社媒账号 (@handle)</label><input class="input mono" id="slHandle" type="text" dir="ltr" placeholder="@alexchen"></div>
-              <div class="field"><label for="slEmail">邮箱</label><input class="input mono" id="slEmail" type="email" dir="ltr" placeholder="alex@company.com"></div>
-              <div class="field"><label for="slWhatsapp">WhatsApp / 电话</label><input class="input mono" id="slWhatsapp" type="text" dir="ltr" placeholder="+1 415..."></div>
-              <div class="field"><label for="slProfileBind">绑定跟进指纹窗口（防串号）</label><select class="select" id="slProfileBind"><option value="">暂不绑定</option></select></div>
+              <div class="field"><label for="slCompany">公司 / 品牌</label><input class="input" id="slCompany" type="text"></div>
+              <div class="field"><label for="slRole">职位 / 身份</label><input class="input" id="slRole" type="text"></div>
+              <div class="field"><label for="slEmail">邮箱</label><input class="input mono" id="slEmail" type="email" dir="ltr"></div>
+              <div class="field"><label for="slProfileBind">绑定跟进指纹窗口</label><select class="select" id="slProfileBind"><option value="">暂不绑定</option></select></div>
               <div class="field"><label for="slTier">高净值评级</label>
                 <select class="select" id="slTier">
                   <option value="S">S 级高净值</option>
@@ -177,142 +406,23 @@
                   <option value="C">C 级观察</option>
                 </select>
               </div>
-              <div class="field"><label for="slEstValue">预估客单 / 预算 (USD)</label><input class="input mono" id="slEstValue" type="number" min="0" step="100" placeholder="5000"></div>
+              <div class="field"><label for="slEstValue">预估客单 (USD)</label><input class="input mono" id="slEstValue" type="number" min="0" step="100"></div>
             </div>
-            <div class="field"><label for="slConvUrl">原会话 / 客户主页链接（点「原窗聊天」直达）</label><input class="input mono" id="slConvUrl" type="url" dir="ltr" placeholder="https://www.linkedin.com/in/..."></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <div class="field"><label for="slTags">标签（逗号分隔）</label><input class="input" id="slTags" type="text" placeholder="决策人, 高客单, OEM"></div>
-              <div class="field"><label for="slNextFollowup">下次跟进时间</label><input class="input" id="slNextFollowup" type="datetime-local"></div>
-            </div>
-            <div class="field"><label for="slSnippet">客户最新私信 / 询盘摘要</label><textarea class="input" id="slSnippet" rows="2" placeholder="记录客户问了什么、痛点或需求…"></textarea></div>
+            <div class="field"><label for="slConvUrl">原会话 / 客户主页链接</label><input class="input mono" id="slConvUrl" type="url" dir="ltr" placeholder="https://www.linkedin.com/in/..."></div>
+            <div class="field"><label for="slSnippet">原帖 / 私信摘要</label><textarea class="input" id="slSnippet" rows="2"></textarea></div>
           </div>
           <div class="foot">
             <button type="button" class="btn" data-close="salesCreateMask">取消</button>
-            <button type="submit" class="btn primary">保存至线索池</button>
+            <button type="submit" class="btn primary">加入破冰队列</button>
           </div>
         </form>
       </dialog>
 
-      <!-- 弹窗 2：高净值客户跟进聊天详情与 AI 话术工作区 -->
-      <dialog class="mask" id="salesLeadDetailMask" aria-labelledby="salesDetailTitle">
-        <div class="modal" style="width:min(760px, 96vw)">
-          <div class="head">
-            <span id="salesDetailTitle">客户跟进详情</span>
-            <button type="button" class="x" data-close="salesLeadDetailMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
-          </div>
-          <div class="body single" style="display:flex;flex-direction:column;gap:14px">
-            <!-- 跨窗口防撞车告警条 -->
-            <div id="salesDetailConflictBar" hidden style="padding:10px 12px;border-radius:var(--r-md);background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:12.5px;line-height:1.55"></div>
-
-            <!-- 客户抬头 + 一键原指纹窗直达聊天 -->
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2)">
-              <div style="min-width:0;flex:1">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <strong id="sdName" style="font-size:16px"></strong>
-                  <span id="sdTierBadge" class="tag"></span>
-                  <span id="sdChannelBadge" class="tag"></span>
-                </div>
-                <div id="sdMetaLine" class="muted" style="font-size:12.5px;margin-top:4px;line-height:1.5"></div>
-                <div id="sdContactLine" class="mono" style="font-size:12px;margin-top:4px;color:var(--text-2);overflow-wrap:anywhere"></div>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                <button type="button" class="btn primary small" id="sdOpenChatBtn">打开原指纹窗聊天</button>
-                <button type="button" class="btn small danger" id="sdDeleteBtn">删除线索</button>
-              </div>
-            </div>
-
-            <!-- 快速更新阶段 / 绑定窗口 / 下次跟进时间 -->
-            <div style="display:grid;grid-template-columns:minmax(108px,1fr) minmax(100px,1fr) minmax(130px,1.25fr) minmax(150px,1.35fr) auto;gap:8px;align-items:end">
-              <div class="field"><label for="sdStage">跟进阶段</label>
-                <select class="select" id="sdStage">
-                  <option value="new">新线索</option>
-                  <option value="to_contact">待破冰</option>
-                  <option value="chatting">聊天跟进中</option>
-                  <option value="quoted">已报价/方案</option>
-                  <option value="negotiating">深度谈判</option>
-                  <option value="won">已成交</option>
-                  <option value="lost">暂搁置</option>
-                </select>
-              </div>
-              <div class="field"><label for="sdTier">高净值评级</label>
-                <select class="select" id="sdTier">
-                  <option value="S">S 级高净值</option>
-                  <option value="A">A 级高意向</option>
-                  <option value="B">B 级潜力</option>
-                  <option value="C">C 级观察</option>
-                </select>
-              </div>
-              <div class="field"><label for="sdProfileBind">绑定指纹窗口</label><select class="select" id="sdProfileBind"><option value="">未绑定</option></select></div>
-              <div class="field"><label for="sdNextFollowup">下次跟进提醒</label><input class="input" id="sdNextFollowup" type="datetime-local"></div>
-              <button type="button" class="btn small" id="sdSaveMetaBtn" style="height:36px">保存状态</button>
-            </div>
-
-            <!-- AI 高净值破冰与跟进话术助手 -->
-            <div style="padding:12px 14px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel)">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-                <strong style="font-size:13.5px">AI 破冰与跟进话术助手（人工审核后发送）</strong>
-                <span class="muted" id="sdDraftProvider" style="font-size:11.5px"></span>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-                <select class="select" id="sdDraftScenario" style="width:auto;min-width:170px">
-                  <option value="icebreaker">初次破冰（去推销味）</option>
-                  <option value="inquiry_reply">高意向询盘回复</option>
-                  <option value="quote_offer">专业报价与合作方案</option>
-                  <option value="followup_warmup">跟进回温（防冷场）</option>
-                  <option value="book_call">约语音 / 转 WhatsApp</option>
-                </select>
-                <select class="select" id="sdDraftLang" style="width:auto;min-width:110px">
-                  <option value="en">English</option>
-                  <option value="zh">简体中文</option>
-                  <option value="ja">日本語</option>
-                  <option value="es">Español</option>
-                  <option value="de">Deutsch</option>
-                  <option value="fr">Français</option>
-                  <option value="ar">العربية</option>
-                </select>
-                <input class="input" id="sdOfferContext" type="text" style="flex:1;min-width:160px" placeholder="补充你的卖点/报价/样品政策（可选）">
-                <button type="button" class="btn small primary" id="sdGenerateDraftBtn">生成话术</button>
-              </div>
-              <textarea class="input" id="sdDraftText" rows="4" style="width:100%;box-sizing:border-box;resize:vertical" placeholder="点击「生成话术」由 AI 结合客户背景与历史沟通起草，或直接手动编辑回复…"></textarea>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                <button type="button" class="btn small" id="sdCopyDraftBtn">复制话术</button>
-                <button type="button" class="btn small primary" id="sdFillWindowBtn">填入原窗聊天框（不自动发送）</button>
-                <button type="button" class="btn small" id="sdLogDraftSentBtn">记为已发送并推进跟进</button>
-              </div>
-            </div>
-
-            <!-- 记录本次聊天与跟进时间线 -->
-            <div style="display:flex;flex-direction:column;gap:8px">
-              <strong style="font-size:13.5px">跟进聊天时间线</strong>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <select class="select" id="sdActKind" style="width:auto;min-width:108px">
-                  <option value="dm">社媒私信</option>
-                  <option value="email">邮件往来</option>
-                  <option value="quote">发送报价</option>
-                  <option value="call">语音/视频</option>
-                  <option value="note">内部备注</option>
-                </select>
-                <select class="select" id="sdActDir" style="width:auto;min-width:94px">
-                  <option value="outbound">我方发出</option>
-                  <option value="inbound">客户回复</option>
-                </select>
-                <input class="input" id="sdActContent" type="text" style="flex:1;min-width:180px" placeholder="记录客户原话、需求变化或报价结果，按回车快速保存…">
-                <button type="button" class="btn small" id="sdActAddBtn">记录</button>
-              </div>
-              <div id="sdTimelineList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto"></div>
-            </div>
-          </div>
-          <div class="foot">
-            <button type="button" class="btn" data-close="salesLeadDetailMask">关闭</button>
-          </div>
-        </div>
-      </dialog>
-
-      <!-- 弹窗 3：从数据采集任务导入高净值线索 -->
+      <!-- 轻量弹窗 2：从数据采集任务一键导入 -->
       <dialog class="mask" id="salesScraperMask" aria-labelledby="salesScraperTitle">
-        <div class="modal" style="width:min(520px, 95vw)">
+        <div class="modal" style="width:min(500px, 95vw)">
           <div class="head">
-            <span id="salesScraperTitle">从数据采集任务导入高净值线索</span>
+            <span id="salesScraperTitle">从数据采集任务导入高净值客户</span>
             <button type="button" class="x" data-close="salesScraperMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
           </div>
           <div class="body single" style="display:flex;flex-direction:column;gap:12px">
@@ -321,56 +431,27 @@
               <select class="select" id="salesScraperJobSelect"></select>
             </div>
             <div class="field">
-              <label for="salesScraperProfileSelect">默认绑定跟进指纹窗口（可选）</label>
+              <label for="salesScraperProfileSelect">默认绑定跟进指纹窗口</label>
               <select class="select" id="salesScraperProfileSelect"><option value="">保留原采集窗口</option></select>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <div class="field"><label for="salesScraperMinFollowers">最低粉丝量过滤</label><input class="input mono" id="salesScraperMinFollowers" type="number" min="0" value="0" placeholder="例如 10000"></div>
-              <div class="field"><label for="salesScraperDefaultTier">默认评级（留空自动评分）</label>
+              <div class="field"><label for="salesScraperMinFollowers">最低粉丝量过滤</label><input class="input mono" id="salesScraperMinFollowers" type="number" min="0" value="0"></div>
+              <div class="field"><label for="salesScraperDefaultTier">默认评级</label>
                 <select class="select" id="salesScraperDefaultTier">
                   <option value="">按高净值信号自动评分</option>
                   <option value="S">统一标为 S 级</option>
                   <option value="A">统一标为 A 级</option>
-                  <option value="B">统一标为 B 级</option>
                 </select>
               </div>
             </div>
             <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer">
               <input type="checkbox" id="salesScraperOnlyContact">
-              <span>只导入包含邮箱 / WhatsApp / 电话的精准线索（自动跨窗口去重）</span>
+              <span>只导入包含邮箱 / WhatsApp / 电话的精准线索（自动去重）</span>
             </label>
           </div>
           <div class="foot">
             <button type="button" class="btn" data-close="salesScraperMask">取消</button>
-            <button type="button" class="btn primary" id="salesScraperConfirmBtn">一键去重导入</button>
-          </div>
-        </div>
-      </dialog>
-
-      <!-- 弹窗 4：扫描运行中的社媒指纹窗口抓取高净值客户 -->
-      <dialog class="mask" id="salesScanMask" aria-labelledby="salesScanTitle">
-        <div class="modal" style="width:min(620px, 95vw)">
-          <div class="head">
-            <span id="salesScanTitle">扫描社媒指纹窗口获客（安全只读）</span>
-            <button type="button" class="x" data-close="salesScanMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
-          </div>
-          <div class="body single" style="display:flex;flex-direction:column;gap:12px">
-            <div class="field">
-              <label for="salesScanProfileSelect">选择已打开的社媒 / 邮箱指纹窗口</label>
-              <div class="field-row" style="gap:8px">
-                <select class="select" id="salesScanProfileSelect" style="flex:1"></select>
-                <button type="button" class="btn small primary" id="salesScanRunBtn">抓取当前页客户</button>
-              </div>
-              <span class="hint">在目标指纹窗口打开 LinkedIn 个人主页、X/IG/TikTok 评论区或私信收件箱后点击抓取，自动识别高净值客户并标出跨窗重复。</span>
-            </div>
-            <div id="salesScanResults" style="display:flex;flex-direction:column;gap:8px;max-height:320px;overflow-y:auto">
-              <div class="muted" style="font-size:12.5px;padding:12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2)">
-                选择运行中的指纹窗口后点击「抓取当前页客户」即可预览候选名单。
-              </div>
-            </div>
-          </div>
-          <div class="foot">
-            <button type="button" class="btn" data-close="salesScanMask">关闭</button>
+            <button type="button" class="btn primary" id="salesScraperConfirmBtn">一键导入破冰队列</button>
           </div>
         </div>
       </dialog>

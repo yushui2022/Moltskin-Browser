@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -316,4 +319,303 @@ def fill_reply_to_window(lead_id: str, text: str, *, override_profile_id: str = 
         "selector": composer_selector,
         "auto_sent": False,
         "hint": "已填入聊天输入框（未自动发送），请人工核对后按回车发送。",
+    }
+
+
+def _call_active_llm(system_prompt: str, user_prompt: str, *, max_tokens: int = 700) -> tuple[str, str]:
+    """Invoke the configured active LLM provider cleanly; returns (text, provider_name) or ('', '')."""
+    target = agent_providers.resolve_model_target()
+    api_key = target.get("api_key", "")
+    model = target.get("model", "")
+    base_url = target.get("base_url", "")
+    protocol = target.get("protocol", "openai")
+    provider_label = target.get("provider_name", "")
+    if not (api_key and base_url and model):
+        return "", ""
+    try:
+        trust_env = agent_providers._should_trust_env(base_url)
+        with httpx.Client(timeout=22.0, trust_env=trust_env) as client:
+            if protocol == "anthropic":
+                resp = client.post(
+                    agent_providers._anthropic_messages_url(base_url),
+                    headers={
+                        "x-api-key": api_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "max_tokens": max_tokens,
+                        "system": system_prompt,
+                        "messages": [{"role": "user", "content": user_prompt}],
+                    },
+                )
+                if resp.status_code == 200:
+                    blocks = resp.json().get("content") or []
+                    out = "".join(b.get("text", "") for b in blocks if isinstance(b, dict)).strip()
+                    if out:
+                        return out, provider_label
+            else:
+                resp = client.post(
+                    agent_providers._openai_chat_url(base_url),
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "temperature": 0.65,
+                        "max_tokens": max_tokens,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                    },
+                )
+                if resp.status_code == 200:
+                    choices = resp.json().get("choices") or []
+                    if choices:
+                        out = str((choices[0].get("message") or {}).get("content") or "").strip()
+                        if out:
+                            return out, provider_label
+    except Exception:  # noqa: BLE001
+        pass
+    return "", ""
+
+
+def _fallback_three_options(lead: dict[str, Any], scenario: str, language: str, offer_context: str) -> list[dict[str, str]]:
+    name = (lead.get("name") or "there").split()[0]
+    company = lead.get("company") or ""
+    comp_en = f" at {company}" if company else ""
+    ctx = (offer_context or "").strip()
+    ctx_en = f" ({ctx})" if ctx else ""
+    ctx_zh = f"（{ctx}）" if ctx else ""
+    snippet = (lead.get("last_message_snippet") or "").strip()[:80]
+    if language == "zh":
+        if scenario == "followup_warmup":
+            return [
+                {"style": "轻松回温", "text": f"{name} 您好，前两天发的消息不知道您方便看没？完全不着急，需要最新实拍或排期随时回我一声就行{ctx_zh}。"},
+                {"style": "价值切入", "text": f"{name} 您好，刚给同行业品牌出完一批新样，想到您之前也在看这类方案，顺手同步下我们的快打样和低起订量政策{ctx_zh}，有需要发您参考。"},
+                {"style": "推进下一步", "text": f"{name} 您好，为了不耽误您 Q1 排期，您看这周方便加下 WhatsApp 或约 5 分钟语音，把核心规格和落地价一次核对清楚吗？"},
+            ]
+        return [
+            {"style": "自然简短", "text": f"{name} 您好，看到您这边的需求非常有意思{ctx_zh}。我们刚好长期服务同类高客单品牌，方便先发您一份简明方案看看吗？"},
+            {"style": "价值背书", "text": f"{name} 您好，结合您刚提到的方向，我们这边可以按小批量试单 + 7 天快样配合，质检和履约都很稳{ctx_zh}，方便分享您的预计数量或目标交期吗？"},
+            {"style": "推进报价/约聊", "text": f"{name} 您好，文字沟通细节多，如果您方便的话，我把分档报价表和实拍案例直接发您，或者约个 10 分钟简短沟通？"},
+        ]
+    if scenario == "followup_warmup":
+        return [
+            {"style": "Light Bump", "text": f"Hi {name}, just floating this back to the top in case it got buried—no rush at all. Happy to share updated sample photos or lead times anytime{ctx_en}."},
+            {"style": "Value Add", "text": f"Hi {name}, we just wrapped a similar pilot batch{comp_en} with a 7-day sample turnaround{ctx_en}. Thought of your team—want me to send over the quick spec breakdown?"},
+            {"style": "Next Step", "text": f"Hi {name}, still worth exploring for your upcoming timeline, or should I circle back next month? Either way works completely."},
+        ]
+    ref_bit = f'Saw your note ("{snippet}")—' if snippet and scenario == "icebreaker" else ""
+    return [
+        {"style": "Short & Human", "text": f"Hi {name}, {ref_bit}really liked what you're building{comp_en}. No hard pitch—we support similar brands with flexible pilot MOQ{ctx_en}. Open to a quick hello?"},
+        {"style": "Value Proof", "text": f"Hi {name}, thanks for sharing the details! We specialize in custom specs + fast 7-day sampling{ctx_en}. If you share rough target quantity, I'll send a clear tiered quote today."},
+        {"style": "Move Forward", "text": f"Hi {name}, to save back-and-forth here, would you prefer a 1-page tiered quote right here or moving to WhatsApp / a quick 10-min call{ctx_en}?"},
+    ]
+
+
+def generate_reply_options(
+    lead_id: str,
+    *,
+    scenario: str = "inquiry_reply",
+    language: str = "en",
+    offer_context: str = "",
+) -> dict[str, Any]:
+    """Generate 3 distinct reply options (Short, Value Proof, Next Step) grounded in chat context."""
+    lead = store.get_lead(lead_id)
+    sc = scenario if scenario in REPLY_SCENARIOS else "inquiry_reply"
+    lang = language if language in REPLY_LANGUAGES else "en"
+    lang_label = REPLY_LANGUAGES[lang]
+
+    recent_acts = "\n".join(
+        f"- [{a['created_at'][:16]}] ({a['direction']}/{a['kind']}): {a['content'][:220]}"
+        for a in (lead.get("activities") or [])[:8]
+    )
+    sys_prompt = (
+        "You are a senior B2B & high-net-worth social sales advisor. "
+        "Output ONLY valid JSON: {\"options\": [{\"style\": \"...\", \"text\": \"...\"}, ...]} with exactly 3 concise, "
+        "natural, zero-spam direct messages in the requested target language: "
+        "1) short natural opener/reply, 2) value/proof angle, 3) low-friction next-step call/quote."
+    )
+    usr_prompt = (
+        f"Target Language: {lang_label}\n"
+        f"Scenario: {REPLY_SCENARIOS[sc]}\n"
+        f"Prospect: {lead['name']} | Role: {lead['role_title'] or 'N/A'} | Company: {lead['company'] or 'N/A'} | "
+        f"Channel: {lead['channel']} | Tier: {lead['intent_tier']}\n"
+        f"Signals: {', '.join(lead.get('signal_reasons') or []) or 'N/A'}\n"
+        f"Notes/Post Context: {lead.get('notes') or lead.get('last_message_snippet') or 'N/A'}\n"
+        f"Our Offer/Context: {offer_context or 'N/A'}\n"
+        f"Recent Chat:\n{recent_acts or '(none)'}"
+    )
+
+    options: list[dict[str, str]] = []
+    used_llm = False
+    raw, provider_label = _call_active_llm(sys_prompt, usr_prompt, max_tokens=800)
+    if raw:
+        m = re.search(r"\{.*\}", raw, re.S)
+        if m:
+            try:
+                parsed = json.loads(m.group(0))
+                cand_opts = parsed.get("options") if isinstance(parsed, dict) else None
+                if isinstance(cand_opts, list):
+                    for item in cand_opts[:3]:
+                        if isinstance(item, dict) and str(item.get("text") or "").strip():
+                            options.append({
+                                "style": str(item.get("style") or "推荐回复")[:24],
+                                "text": str(item.get("text")).strip()[:1000],
+                            })
+                    used_llm = len(options) >= 2
+            except Exception:  # noqa: BLE001
+                options = []
+    if not options:
+        options = _fallback_three_options(lead, sc, lang, offer_context)
+        used_llm = False
+
+    return {
+        "lead_id": lead_id,
+        "scenario": sc,
+        "language": lang,
+        "options": options,
+        "used_llm": used_llm,
+        "provider": provider_label if used_llm else "内置高情商 3 风格话术",
+    }
+
+
+def translate_reply_text(text: str, *, target_language: str = "en") -> dict[str, Any]:
+    """Translate a chat draft into natural business social tone in target_language."""
+    clean = (text or "").strip()
+    if not clean:
+        raise ValueError("请先输入需要翻译的内容")
+    lang = target_language if target_language in REPLY_LANGUAGES else "en"
+    lang_label = REPLY_LANGUAGES[lang]
+    sys_prompt = (
+        f"Translate the user's message into natural, polite, native-sounding {lang_label} suitable for "
+        "B2B social DM or email outreach. Output ONLY the translated message."
+    )
+    translated, provider_label = _call_active_llm(sys_prompt, clean, max_tokens=500)
+    if translated:
+        return {
+            "translated": translated,
+            "language": lang,
+            "used_llm": True,
+            "provider": provider_label,
+        }
+    return {
+        "translated": clean,
+        "language": lang,
+        "used_llm": False,
+        "provider": "未配置大模型 Key（请在设置 / AI 中控配置 API Key 后启用实时翻译）",
+    }
+
+
+_CHAT_UI_NOISE = frozenset({
+    "home", "messages", "notifications", "search", "explore", "profile", "more", "send", "reply",
+    "like", "share", "comment", "settings", "inbox", "unread", "archived", "active now", "typing",
+    "首页", "消息", "通知", "搜索", "发现", "私信", "发送", "回复", "设置", "点赞", "转发", "评论",
+})
+
+
+def sync_window_messages(lead_id: str, *, override_profile_id: str = "") -> dict[str, Any]:
+    """Read visible messages from the bound running fingerprint window into the aggregated chat stream."""
+    lead = store.get_lead(lead_id)
+    pid = (override_profile_id or lead.get("profile_id") or "").strip()
+    if not pid:
+        raise ValueError("该客户尚未绑定指纹窗口，请先绑定对应社媒窗口")
+
+    with db.session() as conn:
+        row = conn.execute("SELECT id, name, status, user_data_dir FROM profiles WHERE id = ?", (pid,)).fetchone()
+    if row is None:
+        raise KeyError("绑定的指纹窗口不存在")
+    if row["status"] != "running":
+        raise ValueError(f"窗口「{row['name']}」未运行，请先点「切到原窗」打开会话页后再同步聊天")
+
+    profile_dir = Path(config.stored_profile_directory(str(row["id"]), str(row["user_data_dir"])))
+    snap = cdp.snapshot(profile_dir, max_elements=60, include_text=True)
+    raw_text = str(snap.get("text") or "")
+    page_url = str(snap.get("url") or "")
+
+    existing_contents = {str(a.get("content") or "").strip().lower() for a in (lead.get("activities") or [])}
+    candidate_lines: list[str] = []
+    for ln in raw_text.splitlines():
+        s = re.sub(r"\s+", " ", ln).strip()
+        if len(s) < 8 or len(s) > 400:
+            continue
+        if s.lower() in _CHAT_UI_NOISE:
+            continue
+        if re.match(r"^(https?://|\d{1,2}:\d{2}\s*(AM|PM)?|\d+\s*(m|h|d|s|分钟|小时))$", s, re.I):
+            continue
+        candidate_lines.append(s)
+
+    # Keep the most recent distinct chat-like lines not already stored
+    fresh_lines: list[str] = []
+    seen_local: set[str] = set()
+    for line in candidate_lines[-12:]:
+        low = line.lower()
+        if low in existing_contents or low in seen_local:
+            continue
+        seen_local.add(low)
+        fresh_lines.append(line)
+
+    synced = 0
+    for msg in fresh_lines[-4:]:
+        store.add_activity(
+            lead_id,
+            kind="dm",
+            direction="inbound",
+            content=msg,
+            profile_id=pid,
+            meta={"source": "window_sync", "url": page_url},
+        )
+        synced += 1
+
+    # Save current conversation URL if lead didn't have a specific thread URL yet
+    if page_url and (not lead.get("conversation_url") or lead.get("conversation_url") == lead.get("profile_url")):
+        try:
+            store.update_lead(lead_id, {"conversation_url": page_url})
+        except Exception:  # noqa: BLE001
+            pass
+
+    updated_lead = store.get_lead(lead_id)
+    return {
+        "lead": updated_lead,
+        "synced_count": synced,
+        "page_url": page_url,
+        "profile_name": str(row["name"]),
+        "hint": f"已从窗口「{row['name']}」同步 {synced} 条新消息" if synced else f"窗口「{row['name']}」暂无未记录的新消息",
+    }
+
+
+def complete_icebreak(
+    lead_id: str,
+    *,
+    message: str,
+    override_profile_id: str = "",
+    fill_window: bool = False,
+    followup_hours: int = 48,
+) -> dict[str, Any]:
+    """Complete one prospect in the AI Semi-Auto Outreach Queue: optionally fill window, log opener & arm 48h rhythm."""
+    clean = (message or "").strip()
+    if not clean:
+        raise ValueError("破冰私信内容不能为空")
+    fill_info: dict[str, Any] | None = None
+    if fill_window:
+        fill_info = fill_reply_to_window(lead_id, clean, override_profile_id=override_profile_id)
+    next_fu = (datetime.now(timezone.utc) + timedelta(hours=max(1, int(followup_hours or 48)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    updated = store.add_activity(
+        lead_id,
+        kind="dm",
+        direction="outbound",
+        content=clean,
+        profile_id=override_profile_id,
+        next_followup_at=next_fu,
+        new_stage="chatting",
+        meta={"source": "outreach_queue", "filled_window": bool(fill_window)},
+    )
+    return {
+        "lead": updated,
+        "fill": fill_info,
+        "next_followup_at": next_fu,
     }

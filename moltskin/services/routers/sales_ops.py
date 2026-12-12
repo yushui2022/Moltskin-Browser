@@ -32,6 +32,7 @@ def sales_overview(
     stage: str = "",
     profile_id: str = "",
     overdue_only: bool = False,
+    rhythm: str = "",
 ):
     data = sales_ops.list_leads(
         q=q,
@@ -40,10 +41,13 @@ def sales_overview(
         stage=stage,
         profile_id=profile_id,
         overdue_only=overdue_only,
+        rhythm=rhythm,
     )
     data["scraper_jobs"] = sales_ops.list_scraper_jobs_for_sales()
     data["reply_scenarios"] = sales_ops.REPLY_SCENARIOS
     data["reply_languages"] = sales_ops.REPLY_LANGUAGES
+    data["radar_presets"] = sales_ops.RADAR_PRESETS
+    data["radar_candidates"] = sales_ops.list_radar_candidates(status="pending")
     return {"data": data}
 
 
@@ -236,4 +240,147 @@ def scan_sales_window(request: Request, payload: dict[str, Any]):
         raise HTTPException(422, detail={"code": "SCAN_ERROR", "message": str(exc)}) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, detail={"code": "SCAN_FAILED", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.get("/api/v1/sales-ops/radar/candidates")
+def list_sales_radar_candidates(status: str = "pending", channel: str = "", tier: str = ""):
+    return {"data": sales_ops.list_radar_candidates(status=status, channel=channel, tier=tier)}
+
+
+@router.post("/api/v1/sales-ops/radar/run")
+def run_sales_radar(request: Request, payload: dict[str, Any]):
+    pid = str(payload.get("profile_id") or "").strip()
+    if not pid:
+        raise HTTPException(422, detail={"code": "MISSING_PROFILE_ID", "message": "请选择用于找客的社媒指纹窗口"})
+    _enforce_profile_acl(request, pid)
+    try:
+        res = sales_ops.run_social_radar(
+            profile_id=pid,
+            channel=str(payload.get("channel") or "linkedin"),
+            mode=str(payload.get("mode") or "keyword_comments"),
+            keywords=str(payload.get("keywords") or ""),
+            role=str(payload.get("role") or ""),
+            industry=str(payload.get("industry") or ""),
+            target_url=str(payload.get("target_url") or ""),
+            scan_current_page=bool(payload.get("scan_current_page", False)),
+            min_followers=int(payload.get("min_followers") or 0),
+            only_high_value=bool(payload.get("only_high_value", False)),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "RADAR_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "RADAR_FAILED", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/radar/candidates/{cand_id}/accept")
+def accept_sales_radar_candidate(cand_id: str, request: Request, payload: dict[str, Any] | None = None):
+    body = payload or {}
+    pid = str(body.get("profile_id") or "").strip()
+    _enforce_profile_acl(request, pid)
+    try:
+        lead = sales_ops.accept_radar_candidate(
+            cand_id,
+            profile_id=pid,
+            stage=str(body.get("stage") or "to_contact"),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "ACCEPT_ERROR", "message": str(exc)}) from exc
+    return {"data": lead}
+
+
+@router.post("/api/v1/sales-ops/radar/candidates/{cand_id}/skip")
+def skip_sales_radar_candidate(cand_id: str):
+    try:
+        sales_ops.skip_radar_candidate(cand_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    return {"data": {"skipped": cand_id}}
+
+
+@router.post("/api/v1/sales-ops/radar/candidates/accept-batch")
+def accept_batch_sales_radar_candidates(request: Request, payload: dict[str, Any] | None = None):
+    body = payload or {}
+    pid = str(body.get("profile_id") or "").strip()
+    _enforce_profile_acl(request, pid)
+    raw_tiers = body.get("tiers")
+    tiers = tuple(str(t).upper() for t in raw_tiers) if isinstance(raw_tiers, list) and raw_tiers else ("S", "A")
+    res = sales_ops.accept_batch_radar_candidates(tiers=tiers, profile_id=pid)
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/sync-messages")
+def sync_sales_lead_messages(lead_id: str, request: Request, payload: dict[str, Any] | None = None):
+    body = payload or {}
+    override_pid = str(body.get("profile_id") or "").strip()
+    try:
+        lead = sales_ops.get_lead(lead_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    _enforce_profile_acl(request, override_pid or str(lead.get("profile_id") or ""))
+    try:
+        res = sales_ops.sync_window_messages(lead_id, override_profile_id=override_pid)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "SYNC_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "SYNC_FAILED", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/reply-options")
+def get_sales_reply_options(lead_id: str, payload: dict[str, Any] | None = None):
+    body = payload or {}
+    try:
+        res = sales_ops.generate_reply_options(
+            lead_id,
+            scenario=str(body.get("scenario") or "inquiry_reply"),
+            language=str(body.get("language") or "en"),
+            offer_context=str(body.get("offer_context") or ""),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/translate")
+def translate_sales_reply(payload: dict[str, Any]):
+    try:
+        res = sales_ops.translate_reply_text(
+            str(payload.get("text") or ""),
+            target_language=str(payload.get("target_language") or "en"),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "TRANSLATE_ERROR", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/complete-icebreak")
+def complete_sales_icebreak(lead_id: str, request: Request, payload: dict[str, Any]):
+    override_pid = str(payload.get("profile_id") or "").strip()
+    try:
+        lead = sales_ops.get_lead(lead_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    _enforce_profile_acl(request, override_pid or str(lead.get("profile_id") or ""))
+    try:
+        res = sales_ops.complete_icebreak(
+            lead_id,
+            message=str(payload.get("message") or ""),
+            override_profile_id=override_pid,
+            fill_window=bool(payload.get("fill_window", False)),
+            followup_hours=int(payload.get("followup_hours") or 48),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "ICEBREAK_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "ICEBREAK_FAILED", "message": str(exc)}) from exc
     return {"data": res}
