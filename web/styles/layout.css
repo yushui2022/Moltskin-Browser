@@ -1977,6 +1977,10 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .rw-table .row-drag-handle { display: none; }
 
 /* ==================== Sales & Inquiry Workspace v2 ==================== */
+#page-sales-hub .scroll {
+  container-type: inline-size;
+  padding-right: 18px;
+}
 .sales-more-menu {
   position: relative;
 }
@@ -2016,13 +2020,16 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 
 .sales-chat-grid {
   display: grid;
-  grid-template-columns: 252px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
-  min-height: calc(100vh - 156px);
+  min-height: calc(100vh - 166px);
 }
 .sales-chat-grid.has-drawer {
-  grid-template-columns: 244px minmax(0, 1fr) 292px;
+  grid-template-columns: 236px minmax(0, 1fr) 280px;
+}
+.sales-chat-grid:has(#scModeTerminal:not([hidden])) #scLiveStage {
+  min-height: 230px !important;
 }
 .sales-rhythm-bar {
   display: grid;
@@ -2089,7 +2096,7 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
   background: #0b1120;
   color: #e2e8f0;
   border-top: 2px solid #1e293b;
-  height: 225px;
+  height: 205px;
   flex-shrink: 0;
 }
 .sales-term-dock.expanded {
@@ -2099,10 +2106,10 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 }
 .sales-outreach-grid {
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
+  grid-template-columns: 360px minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
-  min-height: calc(100vh - 210px);
+  min-height: calc(100vh - 220px);
 }
 .sales-capture-btn {
   border-color: #10b981 !important;
@@ -2112,7 +2119,24 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .sales-capture-btn:hover {
   background: rgba(16, 185, 129, 0.16) !important;
 }
-@media (max-width: 1120px) {
-  .sales-chat-grid.has-drawer { grid-template-columns: 220px minmax(0, 1fr) 260px; }
-  .sales-outreach-grid { grid-template-columns: 1fr; }
+/* Container-aware responsive collapse when global AI sidebar opens */
+@container (max-width: 980px) {
+  .sales-chat-grid.has-drawer {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .sales-chat-grid.has-drawer #salesRightCard {
+    grid-column: 1 / -1;
+    max-height: 420px !important;
+  }
+}
+@container (max-width: 720px) {
+  .sales-chat-grid,
+  .sales-chat-grid.has-drawer {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width: 860px) {
+  .sales-outreach-grid {
+    grid-template-columns: 1fr;
+  }
 }

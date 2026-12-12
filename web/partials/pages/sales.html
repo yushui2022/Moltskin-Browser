@@ -92,12 +92,12 @@
             </div>
 
             <!-- 浏览器真实导航条 + 私信箱直达 + 标签栏 -->
-            <div id="scLiveNavRow" style="padding:6px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:5px;background:var(--panel-2)">
+            <div id="scLiveNavRow" style="padding:6px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:var(--panel-2)">
               <button type="button" class="btn icon small" id="scLiveBackBtn" title="后退" aria-label="后退" style="width:26px;height:26px">←</button>
               <button type="button" class="btn icon small" id="scLiveFwdBtn" title="前进" aria-label="前进" style="width:26px;height:26px">→</button>
               <button type="button" class="btn icon small" id="scLiveReloadBtn" title="刷新页面" aria-label="刷新页面" style="width:26px;height:26px">⟳</button>
               <button type="button" class="btn small" id="scLiveInboxBtn" style="height:26px;font-size:11px;padding:0 8px;flex-shrink:0" title="一键跳转该指纹窗口对应社媒平台的私信收件箱">私信箱</button>
-              <input class="input mono" id="scLiveUrlInput" type="text" dir="ltr" style="flex:1;min-width:120px;height:26px;font-size:11.5px" placeholder="输入网址回车跳转，如 https://www.linkedin.com/messaging/">
+              <input class="input mono" id="scLiveUrlInput" type="text" dir="ltr" style="flex:1;min-width:96px;height:26px;font-size:11.5px" placeholder="输入网址回车跳转，如 https://www.linkedin.com/messaging/">
               <span id="scLiveStatusPill" class="tag" style="margin:0;font-size:10.5px;flex-shrink:0">未启动</span>
               <button type="button" class="btn small primary" id="scLiveLaunchBtn" style="height:26px;font-size:11px;padding:0 9px;flex-shrink:0">启动窗口</button>
               <button type="button" class="btn small" id="scOpenWindowBtn" style="height:26px;font-size:11px;padding:0 8px;flex-shrink:0" title="将外部桌面指纹窗口置顶弹出">外部窗</button>
@@ -445,9 +445,9 @@
 
               <!-- 右栏：内嵌真实指纹浏览器视口（所见即所得审核发出） -->
               <div class="card" style="display:flex;flex-direction:column;overflow:hidden;min-width:0">
-                <div style="padding:7px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;background:var(--panel-2)">
+                <div style="padding:7px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--panel-2)">
                   <button type="button" class="btn icon small" id="oqLiveReloadBtn" title="刷新页面" aria-label="刷新页面" style="width:26px;height:26px">⟳</button>
-                  <input class="input mono" id="oqLiveUrlInput" type="text" dir="ltr" style="flex:1;min-width:120px;height:26px;font-size:11.5px" placeholder="目标客户主页或私信链接…">
+                  <input class="input mono" id="oqLiveUrlInput" type="text" dir="ltr" style="flex:1;min-width:96px;height:26px;font-size:11.5px" placeholder="目标客户主页或私信链接…">
                   <span id="oqLiveStatusPill" class="tag" style="margin:0;font-size:10.5px;flex-shrink:0">未连接</span>
                   <button type="button" class="btn small" id="oqOpenExternalBtn" style="height:26px;font-size:11px;padding:0 8px;flex-shrink:0">外部窗</button>
                 </div>
