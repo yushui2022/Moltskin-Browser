@@ -48,6 +48,7 @@
 
 Use Moltskin directly as a **profile-isolated stealth Chromium backend** for coding agents and browser automation — install from [PyPI](https://pypi.org/project/moltskin/) (first run auto-downloads & SHA-256 verifies the prebuilt Chromium `159` kernel; no desktop UI required for CDP):
 
+- **Auto Dual-Mode Agent Control (`--mode auto` · `fast` / `human`)**: Shared across both the built-in Side Agent and external Agents (`moltskin-browser` CLI / MCP / SDK) — runs normal tasks & forms in **`fast` mode** (`119 ms` headless / `152 ms` headed 25-round form median; `284 ms` / `328 ms` with `140 ms` async wait vs `~455 ms` on `ego-browser 0.6.4.33`; 4-window parallel snapshot `12 ms`) while automatically engaging **`human` biometric trajectories & keystroke cadence** on social media and high-risk commerce/payment/login pages. See the [reproducible benchmark](#reproducible-external-ai-agent-control-benchmark-moltskin-browser-vs-ego-lite).
 - **Claude Code / Codex / Cursor via MCP** *(isolated cookies, per-profile proxy & zero-`Runtime.enable` page control)*:
   ```bash
   claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
@@ -229,13 +230,18 @@ Drive isolated Moltskin profiles directly from **Google Antigravity**, **Claude 
   moltskin-browser site amazon product B09B8V1LZ3
   moltskin-browser site list --format md
   ```
-- **Token-efficient batch execution**: Run multi-step navigation, compact `@N` / `loc=` snapshots, stealth-default interactions (`isolated=True` world + humanized pacing), and `wait_for_human()` 2FA handoffs in a single heredoc without conflicting with Moltskin's built-in AI Control Center:
+- **Auto Dual-Mode Input (`auto` · `fast` · `human`) — Fast on Normal Tasks, Biometric on Social & High-Risk Sites**: Both the dashboard Side Agent and external Agents (`moltskin-browser`, `moltskin-mcp`, Python SDK, HTTP API) share the same underlying CDP input engine (`input_ops.py` + `input_mode.py`). Under the default `--mode auto`, normal web tasks, docs, forms, and local QA automatically run in low-latency **`fast` mode** (direct CDP events preserving `mousemove → mousedown → mouseup → click` ordering, hover-popup dialog safety, and zero artificial pauses), while social media platforms (X, TikTok, Instagram, Xiaohongshu, Douyin, YouTube, LinkedIn, Reddit, etc.) and high-risk commerce/payment/login pages (Amazon, Shopee, Shopify, PayPal, Stripe, `/login`, `/checkout`, `/2fa`) automatically engage **`human` biometric mode** (Fitts/Bézier mouse trajectories, Gaussian hitbox jitter, digraph typing cadence, inertial wheel scrolling, and randomized pacing). Override anytime via `--fast`, `--human`, `--mode auto|fast|human`, or `set_input_mode(...)` inside a script.
+- **Token-efficient batch execution**: Run multi-step navigation, compact `@N` / `loc=` snapshots (`scope="viewport"` for long pages), event-driven `wait_for(..., state="visible|attached|hidden")`, and `wait_for_human()` 2FA handoffs in a single heredoc without conflicting with Moltskin's built-in AI Control Center:
   ```bash
+  # Default --mode auto: fast on normal pages, biometric on social/high-risk platforms
   moltskin-browser run <<'EOF'
   use_profile("YouTube · Channel")
   open_or_reuse_tab("https://www.youtube.com")
-  log(snapshot_text(max_elements=8))
+  log(snapshot_text(scope="viewport", max_elements=12))
   EOF
+
+  # Force maximum speed everywhere (disables both pacing & biometric delays):
+  moltskin-browser run --fast -p "qa-sandbox" -c 'open_or_reuse_tab("https://example.com"); log(snapshot_text())'
   ```
 - **Live Agent Badges in Console**: Calls automatically identify the active agent (`Antigravity`, `Claude`, `Codex`, `Cursor`) and display its live icon badge beside each managed window in the Moltskin dashboard.
 
@@ -393,11 +399,38 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 
 ### Reproducible External AI Agent Control Benchmark (`moltskin-browser` vs `ego-lite`)
 
-Single-machine head-to-head observations (`2026-12-10`, macOS arm64, independently executed by Codex CLI across the same 10-task dual-origin fixture — **pure browser automation quality & speed only**, excluding anti-detect fingerprints, proxies, and Moltskin's `site` API shortcuts). Full protocol & local test server: [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) · [scripts/agent_bench_fixture.py](scripts/agent_bench_fixture.py).
+#### 1. Repeatable 25-Round Form & Control Pipeline Benchmark (`2026-12-12`)
 
-> **Fairness note**: Moltskin defaults to humanized pacing (`0.25–0.72 s` inter-action delay + Bezier mouse + per-keystroke typing) for anti-detect safety, while `ego-lite` (`ego-browser 0.6.4.33`, Chromium `158.0.8127.89`) runs at full speed by default. Both **Default (humanized)** and **`--fast`** timings are reported below.
+Measured on the same macOS arm64 machine against `ego-browser 0.6.4.33` (Chromium `158`) using the repeatable loopback fixture ([`scripts/agent_form_bench.py`](scripts/agent_form_bench.py) — full protocol in [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md)). Each round navigates, snapshots, fills two fields, selects a `<select>` option, toggles a checkbox, clicks save, verifies `1|Case|Oslo|de|true` (catching missed inputs or duplicate clicks), then clicks a `140 ms` async details trigger and waits for the result.
 
-| Scenario | Moltskin `v1.0.5` (Default · Humanized) | Moltskin `v1.0.5` (`--fast`) | `ego-lite` (`0.6.4.33`) | Notes |
+> **Auto Dual-Mode Fairness Note**: Moltskin defaults to **`--mode auto`** — automatically using **`fast`** on normal forms/docs/localhost and **`human`** biometrics on social & high-risk platforms. Below shows **before vs. after optimization** in `fast` mode alongside `ego-browser 0.6.4.33` and Moltskin's intentionally unaccelerated `human` biometric reference. Note that the two tools run different Chromium builds (`159` vs. `158`) and window modes; `ego-browser` remains slightly faster on isolated single-step typing/select calls, while Moltskin leads on end-to-end batch pipelines, viewport snapshots, event-driven waits, and multi-window parallelism.
+
+| Benchmark Metric (25-Round Median unless noted) | Moltskin (Before) | Moltskin (Current · `fast`) | `ego-browser 0.6.4.33` | Improvement / Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **Form fill + select + save + verify (Headless)** | `186 ms` | **`119 ms`** | — | **~36% faster** (`mousemove → mousedown → mouseup → click` & hover-alert safety preserved) |
+| **Full form + `140 ms` async wait (Headless)** | `384 ms` | **`284 ms`** | `~455 ms` | **~26% faster** (~38% faster than `ego-browser` on this fixture) |
+| **Form fill + select + save + verify (Headed)** | `249 ms` | **`152 ms`** | — | **~39% faster** in visible desktop window |
+| **Full form + `140 ms` async wait (Headed)** | `453 ms` | **`328 ms`** (`P95: 372 ms`) | `~455 ms` | **~28% faster** (`P95` cut from `468 ms` → `372 ms`) |
+| **Cross-process CLI attach + snapshot (15 rounds)** | — | **`175 ms`** | `360 ms` | **~2.0× faster** per standalone CLI turn |
+| **4-window parallel snapshot (12 rounds)** | `37 ms` | **`12 ms`** | — | **~3.1× faster** with per-window isolation verified |
+| **Per-action process ownership check (100 runs)** | `3.04 ms` (`ps`) | **`0.017 ms`** (`psutil`) | — | **~180× faster** live PID verification (keeps `ps` fallback) |
+| **Removed/replaced `@ref` fail-fast** | `1,150 ms` | **`48 ms`** | — | **~24× faster**, prevents silent renumbering & mis-clicks |
+| **3,001-button page bottom viewport snapshot (12 rounds)** | Empty list | **`8.5 ms`** | — | `scope="viewport"` filters before `max_elements` truncation |
+| **Tab closed during `wait_for`** | Wait timeout | **`~140 ms`** error | — | Detects closed target immediately without following another tab |
+| **Biometric `human` mode reference (`--paced`, 5 rounds)** | `~5.7 s` | `~5.7 s` | N/A | Intentionally preserves realistic Fitts/Bézier & digraph timings on social/high-risk sites |
+
+Reproduce locally against any running Moltskin profile:
+
+```bash
+python -m scripts.agent_form_bench --profile bench-eval --rounds 25
+python -m scripts.agent_form_bench --profile bench-eval --rounds 5 --paced
+```
+
+#### 2. 10-Task Adversarial Cross-Origin & Open-Web Observations (`2026-12-10`)
+
+Single-machine head-to-head observations (macOS arm64, independently executed by Codex CLI across the same 10-task dual-origin fixture — **pure browser automation quality & speed only**, excluding anti-detect fingerprints, proxies, and Moltskin's `site` API shortcuts). Full protocol & local test server: [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) · [scripts/agent_bench_fixture.py](scripts/agent_bench_fixture.py).
+
+| Scenario | Moltskin (`human` · Biometric) | Moltskin (`--fast`) | `ego-lite` (`0.6.4.33`) | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **Multi-control form (`httpbin.org/forms/post`)** | `11.23 s` CLI (`605` snapshot chars) | **`1.93 s`** CLI (`605` chars) | `2.23 s` CLI (`1,395` chars) | Accessible `<label>` names on all controls; 2.3× more compact snapshot |
 | **Long page snapshot (`news.ycombinator.com`)** | **`7,385` chars** (`4.42 s` E2E) | **`7,385` chars** (**`3.52 s`** E2E) | `36,685` / `44,429` chars (`3.67 s` E2E) | 5–6× lower snapshot context footprint; 2,000-row table snapshot: `13.6 ms` |

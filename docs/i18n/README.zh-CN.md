@@ -48,6 +48,7 @@
 
 除了下方桌面客户端外，开发者也可以直接从 [PyPI](https://pypi.org/project/moltskin/) 安装，把 Moltskin 当作**带环境隔离的隐身 Chromium 底座**接入 Coding Agent 或自动化脚本（首次运行自动拉取并做 SHA-256 校验，CDP 模式无需桌面端或后台服务）：
 
+- **快慢双模自适应 AI 操控（`--mode auto` · `fast` / `human`）**：内置右侧 AI 与外部 Agent（`moltskin-browser` CLI / MCP / SDK）共用同一套底层引擎——常规网页、文档与表单自动走 **`fast` 极速模式**（25 轮实测中位数：无头表单 `119 ms` / 可视窗口 `152 ms`，含 `140 ms` 异步等待全程 `284 ms` / `328 ms` vs `ego-browser 0.6.4.33` `~455 ms`；4 窗口并发快照 `12 ms`），遇到社媒与高风控电商/支付/登录页自动切换 **`human` 生物特征轨迹与拟人击键**；随时可用 `--fast` / `--human` 显式覆盖。详见[可复现表单对比实测](#外部-ai-agent-操控对比实测moltskin-browser-vs-ego-lite可一键复现)。
 - **给 Claude Code / Codex / Cursor 接入隐身 MCP 浏览器** *(独立 Cookie、专属代理与零 `Runtime.enable` 隔离世界操控)*：
   ```bash
   claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
@@ -228,13 +229,18 @@ Moltskin 同时支持**外部 AI Coding Agent 直接驱动隔离浏览器**，�
   moltskin-browser site amazon product B09B8V1LZ3
   moltskin-browser site list --format md
   ```
-- **高省 Token 批量操控**：单次 heredoc 即可串行完成开窗复用、紧凑 `@N` / `loc=` DOM 快照、默认隔离世界防检测（`isolated=True` + 拟人节律）与 `wait_for_human()` 人工接管（2FA/登录），与内置 AI 中控互不冲突：
+- **快慢双模自适应输入（`auto` · `fast` · `human`）—— 常规任务极速、社媒/高风控自动生物特征**：控制台右侧内置 AI 与外部 Agent（`moltskin-browser` CLI、`moltskin-mcp`、Python SDK、HTTP API）共用同一套底层 CDP 指针与击键引擎（`input_ops.py` + `input_mode.py`）。默认开启 **`--mode auto`**：访问普通网页、文档、表单、GitHub 或本地回环页面时自动走 **`fast` 高速直达模式**（零步间人为停顿，同时保留 `mousemove → mousedown → mouseup → click` 顺序与悬停弹窗拦截安全）；进入**社媒平台**（X / TikTok / Instagram / 小红书 / 抖音 / YouTube / LinkedIn / Reddit / B站 等）或**高风控电商/支付/登录页**（Amazon / Shopee / Shopify / PayPal / Stripe 及 `/login`、`/checkout`、`/2fa`）时自动无缝切换为 **`human` 生物特征拟人模式**（费茨定律 + 三次贝塞尔曲线、高斯热区偏移、双字母组击键节奏、惯性滚轮与随机停顿）。随时可通过 `--fast`、`--human`、`--mode auto|fast|human` 或脚本内 `set_input_mode(...)` 显式覆盖。
+- **高省 Token 批量操控**：单次 heredoc 即可串行完成开窗复用、紧凑 `@N` / `loc=` DOM 快照（长页支持 `scope="viewport"` 视口优先裁剪）、事件驱动等待（`wait_for(..., state="visible|attached|hidden")`）与 `wait_for_human()` 人工接管（2FA/登录），与内置 AI 中控互不冲突：
   ```bash
+  # 默认 --mode auto：普通页面极速直达，社媒/高风控页自动生物特征拟人
   moltskin-browser run <<'EOF'
   use_profile("YouTube · 频道主号")
   open_or_reuse_tab("https://www.youtube.com")
-  log(snapshot_text(max_elements=8))
+  log(snapshot_text(scope="viewport", max_elements=12))
   EOF
+
+  # 强制全程极速（同时关闭步间停顿与拟人延迟，适合批量采集与本地 QA）：
+  moltskin-browser run --fast -p "qa-sandbox" -c 'open_or_reuse_tab("https://example.com"); log(snapshot_text())'
   ```
 - **控制台实时 Agent 接管标识**：自动识别调用方身份（Antigravity / Claude / Codex / Cursor），在运行中的窗口名称旁实时显示对应官方图标与接管状态。
 
@@ -388,11 +394,38 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 
 ### 外部 AI Agent 操控对比实测（`moltskin-browser` vs `ego-lite`，可一键复现）
 
-单机同环境实测观测值（`2026-12-10` · macOS arm64 · 由 Codex CLI 基于同一双源本地夹具独立跑完 10 题对抗测试，**仅比拼纯网页操控质量与速度**，不含指纹伪装、代理隔离与 `site` 捷径 API）。完整评测协议与本地测试夹具见 [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](../AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) · [scripts/agent_bench_fixture.py](../../scripts/agent_bench_fixture.py)。
+#### 1. 可复现 25 轮表单与操控链路测速（`2026-12-12`）
 
-> **公平说明**：Moltskin 默认开启防风控拟人节奏（`0.25–0.72 s` 间隔 + 贝塞尔轨迹 + 逐字输入），而 `ego-lite`（`ego-browser 0.6.4.33`，Chromium `158.0.8127.89`）默认极速执行，因此下方并列给出 Moltskin **默认拟人** 与 **`--fast` 极速** 两组数据。
+基于同一台 macOS arm64 机器、同一套回环测试页（[`scripts/agent_form_bench.py`](../../scripts/agent_form_bench.py)，完整方案见 [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](../AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md)），对标 `ego-browser 0.6.4.33`（Chromium `158`）。每轮依次完成：导航 → 快照 → 填 2 个文本框 → 选 `<select>` 下拉框 → 勾选复选框 → 点击保存 → 核对回执 `1|Case|Oslo|de|true`（确保不漏填、不重复提交）→ 点击触发 `140 ms` 异步详情并等待结果呈现。
 
-| 测试场景 | Moltskin `v1.0.5`（默认拟人） | Moltskin `v1.0.5`（`--fast` 极速） | `ego-lite`（`0.6.4.33`） | 实测说明 |
+> **双模式与公平说明**：Moltskin 现已默认启用 **`--mode auto`**（普通表单/文档/本地页自动走 `fast`，社媒与高风控平台自动走 `human` 生物特征）。下表给出优化前后 **`fast` 模式**（无头 / 可视窗口）、`ego-browser 0.6.4.33` 以及刻意保留完整拟人节律的 `human` 参考数据。两边内核版本（`159` vs `158`）与窗口模式存在客观差异；孤立单步填字/选下拉 `ego-browser` 略快，而 Moltskin 在端到端批处理表单、视口快照、事件等待与多窗口并发上明显领先。
+
+| 测试指标（未注明默认 25 轮中位数） | 优化前 Moltskin | 当前 Moltskin（`fast`） | `ego-browser 0.6.4.33` | 提升幅度 / 说明 |
+| :--- | :---: | :---: | :---: | :--- |
+| **表单填写 + 下拉 + 勾选 + 保存校验（无头）** | `186 ms` | **`119 ms`** | — | **提速 ~36%**（完整保留 `mousemove → mousedown → mouseup → click` 与悬停弹窗安全） |
+| **表单 + `140 ms` 异步等待全程（无头）** | `384 ms` | **`284 ms`** | `~455 ms` | **提速 ~26%**（同页较 `ego-browser` 快约 38%） |
+| **表单填写 + 下拉 + 勾选 + 保存校验（可视窗口）** | `249 ms` | **`152 ms`** | — | **提速 ~39%**（真实可见桌面窗口） |
+| **表单 + `140 ms` 异步等待全程（可视窗口）** | `453 ms` | **`328 ms`**（`P95: 372 ms`） | `~455 ms` | **提速 ~28%**（`P95` 从 `468 ms` 降至 `372 ms`） |
+| **独立 CLI 冷启动接回原标签读快照（15 轮）** | — | **`175 ms`** | `360 ms` | **快约 2 倍**（适合外部 Agent 多轮短命令调用） |
+| **4 窗口并发读快照（12 轮）** | `37 ms` | **`12 ms`** | — | **提速 ~3.1 倍**（逐窗标记核对零串台） |
+| **单步进程归属安全校验（100 次）** | `3.04 ms`（`ps`） | **`0.017 ms`**（`psutil`） | — | **快约 180 倍**（实时核验 PID，保留 `ps` 回退） |
+| **按钮消失/替换后的失效 `@ref` 拦截** | `1,150 ms` | **`48 ms`** | — | **快约 24 倍**，绝不静默重排编号或误点新按钮 |
+| **3,001 个按钮长页滚到底取视口控件（12 轮）** | 返回空列表 | **`8.5 ms`** | — | `scope="viewport"` 先按视口过滤再截断上限 |
+| **`wait_for` 等待期间标签页被关闭** | 傻等到超时 | **`~140 ms`** 报错 | — | 立即返回明确错误，不误跟其他标签页 |
+| **生物特征 `human` 模式参考（`--paced`，5 轮）** | `~5.7 s` | `~5.7 s` | N/A | 刻意不压缩，用于在社媒与高风控页保持真实人类轨迹与击键节奏 |
+
+本地一键复现（针对任意已创建的 Moltskin 测试环境）：
+
+```bash
+python -m scripts.agent_form_bench --profile bench-eval --rounds 25
+python -m scripts.agent_form_bench --profile bench-eval --rounds 5 --paced
+```
+
+#### 2. 10 题对抗式跨域与公网实测观测值（`2026-12-10`）
+
+单机同环境实测观测值（macOS arm64 · 由 Codex CLI 基于同一双源本地夹具独立跑完 10 题对抗测试，**仅比拼纯网页操控质量与速度**，不含指纹伪装、代理隔离与 `site` 捷径 API）。完整评测协议与本地测试夹具见 [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](../AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) · [scripts/agent_bench_fixture.py](../../scripts/agent_bench_fixture.py)。
+
+| 测试场景 | Moltskin（`human` 拟人） | Moltskin（`--fast` 极速） | `ego-lite`（`0.6.4.33`） | 实测说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | **多控件表单（`httpbin.org/forms/post`）** | `11.23 s` CLI（`605` 快照字符） | **`1.93 s`** CLI（`605` 字符） | `2.23 s` CLI（`1,395` 字符） | 原生带 `<label>` 可访问命名，快照字符省 2.3 倍 |
 | **长页快照与滚动（Hacker News）** | **`7,385` 字符**（`4.42 s`） | **`7,385` 字符**（**`3.52 s`**） | `36,685` / `44,429` 字符（`3.67 s`） | 快照体积小 5–6 倍；2,000 行大表快照仅 `13.6 ms` |
