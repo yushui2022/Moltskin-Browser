@@ -28,11 +28,21 @@ READ_ONLY_TOOLS = frozenset(
 
 
 _MAX_SNAPSHOT_WINDOWS = 8
+_INPUT_MODE_SCHEMA = {
+    "type": "string",
+    "enum": ["auto", "human", "fast"],
+    "description": "输入模式：auto（默认，社媒/高风控/登录页自动启用生物特征拟人轨迹与击键，普通页面与常规任务自动走快速直达模式）、human（强制拟人生物特征）、fast（强制快速直达）。",
+}
 _SNAPSHOT_READ_PARAMETERS = {
     "text_offset": {"type": "integer", "minimum": 0, "description": "默认 0；续读时传上次返回的 next_text_offset。"},
     "requested_fields": {
         "type": "array", "maxItems": 12, "items": {"type": "string", "minLength": 1, "maxLength": 80},
         "description": "核对具体字段时传入页面上的字面标签；在整篇正文中查找第一处命中，返回原文片段。命中标签本身不能证明读到了值。",
+    },
+    "scope": {
+        "type": "string",
+        "enum": ["all", "viewport"],
+        "description": "可选：默认 all；传 viewport 时先按当前可视视口过滤交互控件，再应用元素上限。",
     },
 }
 
@@ -255,6 +265,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                                 "clear": {"type": "boolean", "description": "输入前是否清空原内容"},
                                 "scroll_y": {"type": "number", "description": "可选：惯性滚轮上下滑动像素距离（正数向下）"},
                                 "key": {"type": "string", "description": "可选：按下指定键盘按键（如 Enter, Tab, Escape）"},
+                                "input_mode": _INPUT_MODE_SCHEMA,
                                 "purpose": {
                                     "type": "string",
                                     "enum": ["navigate", "focus_input", "publish_or_submit", "other"],
@@ -264,6 +275,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                             "required": ["profile_id"],
                         },
                     },
+                    "input_mode": _INPUT_MODE_SCHEMA,
                     "arrange_layout": {
                         "type": "string",
                         "enum": ["none", "grid", "horizontal", "cascade"],
@@ -367,13 +379,16 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "wait_for_page",
-            "description": "等待页面加载出指定的 CSS 选择器或文本。",
+            "description": "等待页面满足指定 CSS 选择器、状态（visible/attached/hidden）、文本或 URL 子串条件。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "selector": {"type": "string"},
                     "text": {"type": "string"},
+                    "url_contains": {"type": "string"},
+                    "state": {"type": "string", "enum": ["visible", "attached", "hidden"], "description": "选择器等待状态，默认 visible"},
+                    "target_id": {"type": "string"},
                     "timeout": {"type": "number"},
                 },
                 "required": ["profile_id"],
@@ -411,14 +426,15 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "type_text_human",
-            "description": "以真人双字母组击键节奏逐字输入贴文、评论或表单内容（零 paste 剪贴板事件；支持用户在确认卡片中直接在线微调文案）。",
+            "description": "在当前页面输入贴文、评论或表单内容（零 paste 剪贴板事件；默认 input_mode=auto，社媒/高风控页自动走真人双字母组击键节奏，普通任务自动快速输入；支持用户在确认卡片中直接在线微调文案）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
-                    "text": {"type": "string", "description": "要逐字输入的正文内容"},
+                    "text": {"type": "string", "description": "要输入的正文内容"},
                     "selector": {"type": "string", "description": "目标输入框 CSS 选择器；已聚焦可留空"},
                     "clear": {"type": "boolean"},
+                    "input_mode": _INPUT_MODE_SCHEMA,
                 },
                 "required": ["profile_id", "text"],
             },
@@ -428,12 +444,13 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "click_element",
-            "description": "使用费茨定律与三次贝塞尔拟人鼠标曲线点击页面元素。注意：点击最终「发布/Post/Tweet/发送/提交」按钮时，purpose 必须传 'publish_or_submit'！",
+            "description": "点击页面元素（默认 input_mode=auto：社媒/高风控页自动使用费茨定律与三次贝塞尔拟人曲线，普通任务自动快速点击）。注意：点击最终「发布/Post/Tweet/发送/提交」按钮时，purpose 必须传 'publish_or_submit'！",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "selector": {"type": "string"},
+                    "input_mode": _INPUT_MODE_SCHEMA,
                     "purpose": {
                         "type": "string",
                         "enum": ["navigate", "focus_input", "publish_or_submit", "other"],
@@ -447,12 +464,13 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "scroll_page",
-            "description": "以惯性衰减滚轮上下滑动页面浏览内容。",
+            "description": "上下滑动页面浏览内容（默认 input_mode=auto：社媒/高风控页自动走惯性衰减滚轮，普通任务自动快速滚动）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "delta_y": {"type": "number"},
+                    "input_mode": _INPUT_MODE_SCHEMA,
                 },
                 "required": ["profile_id"],
             },
@@ -462,13 +480,14 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "press_key",
-            "description": "在当前窗口按下指定键盘按键（如 Enter, Tab, Escape, Backspace）。",
+            "description": "在当前窗口按下指定键盘按键（如 Enter, Tab, Escape, Backspace；支持 input_mode=auto/human/fast）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "key": {"type": "string"},
                     "is_submit": {"type": "boolean"},
+                    "input_mode": _INPUT_MODE_SCHEMA,
                 },
                 "required": ["profile_id", "key"],
             },
@@ -510,13 +529,15 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "run_browser_steps",
             "description": (
-                "在单个已启动窗口内按顺序批量执行多步结构化网页动作（默认启用隔离世界快照、拟人输入与步间随机停顿，"
-                "支持 @1/@2 快照引用与 loc=text:/loc=role:/loc=href:/loc=css: 定位，省 Token 且减少往返）。"
+                "在单个已启动窗口内按顺序批量执行多步结构化网页动作（默认 input_mode=auto：社媒/高风控页自动启用生物特征轨迹与步间停顿，"
+                "普通页面自动高速直达；支持 snapshot_text 的 scope=viewport、wait_for 的 state=visible|attached|hidden、"
+                "@1/@2 快照引用与 loc=text:/loc=role:/loc=href:/loc=css: 定位，省 Token 且减少往返）。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string", "description": "已启动的目标环境 ID"},
+                    "input_mode": _INPUT_MODE_SCHEMA,
                     "steps": {
                         "type": "array",
                         "description": "按顺序执行的动作数组（最多 20 步）",
@@ -530,6 +551,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                                         "snapshot_text",
                                         "click",
                                         "fill",
+                                        "select_option",
                                         "hover",
                                         "press",
                                         "scroll",
@@ -543,9 +565,18 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                                 "key": {"type": "string"},
                                 "text": {"type": "string"},
                                 "url_contains": {"type": "string"},
+                                "scope": {"type": "string", "enum": ["all", "viewport"]},
+                                "state": {"type": "string", "enum": ["visible", "attached", "hidden"]},
+                                "max_elements": {"type": "integer"},
+                                "include_text": {"type": "boolean"},
+                                "text_limit": {"type": "integer"},
                                 "delta_y": {"type": "number"},
                                 "seconds": {"type": "number"},
+                                "timeout": {"type": "number"},
+                                "clear": {"type": "boolean"},
                                 "submit": {"type": "boolean"},
+                                "humanize": {"type": "boolean"},
+                                "input_mode": _INPUT_MODE_SCHEMA,
                                 "purpose": {"type": "string", "enum": ["normal", "publish_or_submit"]},
                             },
                             "required": ["action"],

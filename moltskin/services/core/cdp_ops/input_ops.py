@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from moltskin.input_mode import InputModeDecision, resolve_input_mode
+
 from .. import frame_controls, humanize
 from ..cdp_common import (
     CDPError,
@@ -24,6 +26,15 @@ from .runner import (
     sleep,
     watch_input_dialogs,
 )
+
+
+def resolve_target_input_mode(target: dict[str, Any] | None, humanize_input: bool | str | None) -> InputModeDecision:
+    """Resolve explicit/auto input mode against the attached CDP target URL."""
+    url = str(target.get("url") or "") if isinstance(target, dict) else ""
+    try:
+        return resolve_input_mode(url, mode=humanize_input, default="auto")
+    except ValueError as exc:
+        raise CDPError("INVALID_INPUT_MODE", str(exc), 422) from exc
 
 
 def locate_control_op(sid: str, target_id: str, selector: str, *, jitter: bool):
@@ -300,16 +311,18 @@ def click_op(
     target_id: str = "",
     button: str = "left",
     click_count: int = 1,
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
     dialog: str | None = None,
     prompt_text: str = "",
 ):
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     tw, vw, vh = 36.0, 1280.0, 800.0
     opens_new_tab = False
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=humanize_input)
+        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
         if pos is None:
             raise CDPError("ELEMENT_NOT_FOUND", f"未找到匹配元素：{selector}", 404)
         if pos.get("hidden"):
@@ -333,7 +346,7 @@ def click_op(
         cy,
         button=button,
         click_count=max(1, int(click_count)),
-        humanized=humanize_input,
+        humanized=use_human,
         speed=speed,
         target_width=tw,
         viewport_w=vw,
@@ -350,7 +363,9 @@ def click_op(
         "clicked": True,
         "x": round(cx, 1),
         "y": round(cy, 1),
-        "humanized": humanize_input,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
         "trajectory_steps": moves,
     }
     if popups:
@@ -360,9 +375,18 @@ def click_op(
     return result
 
 
-def move_mouse_op(x: float, y: float, *, target_id: str = "", humanize_input: bool = True, speed: float = 1.0):
+def move_mouse_op(
+    x: float,
+    y: float,
+    *,
+    target_id: str = "",
+    humanize_input: bool | str | None = True,
+    speed: float = 1.0,
+):
     cx, cy = float(x), float(y)
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     vp = (
         yield eval_isolated(
             sid, "({w: Math.max(1, window.innerWidth || 1280), h: Math.max(1, window.innerHeight || 800)})"
@@ -373,7 +397,7 @@ def move_mouse_op(x: float, y: float, *, target_id: str = "", humanize_input: bo
         target["target_id"],
         cx,
         cy,
-        humanized=humanize_input,
+        humanized=use_human,
         speed=speed,
         viewport_w=float(vp["w"]),
         viewport_h=float(vp["h"]),
@@ -383,7 +407,9 @@ def move_mouse_op(x: float, y: float, *, target_id: str = "", humanize_input: bo
         "moved": True,
         "x": round(cx, 1),
         "y": round(cy, 1),
-        "humanized": humanize_input,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
         "trajectory_steps": steps,
     }
 
@@ -394,13 +420,15 @@ def hover_op(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ):
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     tw, vw, vh = 36.0, 1280.0, 800.0
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=humanize_input)
+        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
         if pos is None:
             raise CDPError("ELEMENT_NOT_FOUND", f"未找到匹配元素：{selector}", 404)
         if pos.get("hidden"):
@@ -418,7 +446,7 @@ def hover_op(
         target["target_id"],
         cx,
         cy,
-        humanized=humanize_input,
+        humanized=use_human,
         speed=speed,
         target_width=tw,
         viewport_w=vw,
@@ -429,7 +457,9 @@ def hover_op(
         "hovered": True,
         "x": round(cx, 1),
         "y": round(cy, 1),
-        "humanized": humanize_input,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
         "trajectory_steps": steps,
     }
 
@@ -443,13 +473,15 @@ def drag_op(
     target_x: float | None = None,
     target_y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ):
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     vw, vh = 1280.0, 800.0
     if source_selector:
-        s_pos = yield eval_isolated(sid, _locate_selector_js(source_selector, jitter=humanize_input))
+        s_pos = yield eval_isolated(sid, _locate_selector_js(source_selector, jitter=use_human))
         if s_pos is None:
             raise CDPError("ELEMENT_NOT_FOUND", f"未找到拖拽起点元素：{source_selector}", 404)
         if s_pos.get("hidden"):
@@ -463,7 +495,7 @@ def drag_op(
         raise CDPError("MISSING_SOURCE", "drag 需要提供 source_selector 或 (source_x, source_y)", 422)
 
     if target_selector:
-        t_pos = yield eval_isolated(sid, _locate_selector_js(target_selector, scroll_into_view=False, jitter=humanize_input))
+        t_pos = yield eval_isolated(sid, _locate_selector_js(target_selector, scroll_into_view=False, jitter=use_human))
         if t_pos is None:
             raise CDPError("ELEMENT_NOT_FOUND", f"未找到拖拽目标元素：{target_selector}", 404)
         if t_pos.get("hidden"):
@@ -476,30 +508,30 @@ def drag_op(
 
     spd = max(0.25, min(float(speed or 1.0), 4.0))
     s1 = yield from move_cursor_op(
-        sid, target["target_id"], sx, sy, humanized=humanize_input, speed=spd, viewport_w=vw, viewport_h=vh
+        sid, target["target_id"], sx, sy, humanized=use_human, speed=spd, viewport_w=vw, viewport_h=vh
     )
-    if humanize_input:
+    if use_human:
         yield sleep(0.045 / spd)
     yield call(
         "Input.dispatchMouseEvent",
         {"type": "mousePressed", "x": sx, "y": sy, "button": "left", "buttons": 1, "clickCount": 1},
         session_id=sid,
     )
-    if humanize_input:
+    if use_human:
         yield sleep(0.075 / spd)
     s2 = yield from move_cursor_op(
         sid,
         target["target_id"],
         tx,
         ty,
-        humanized=humanize_input,
+        humanized=use_human,
         speed=spd * 0.72,
         viewport_w=vw,
         viewport_h=vh,
         buttons=1,
         button_name="left",
     )
-    if humanize_input:
+    if use_human:
         yield sleep(0.055 / spd)
     yield call(
         "Input.dispatchMouseEvent",
@@ -511,7 +543,9 @@ def drag_op(
         "dragged": True,
         "from": {"x": round(sx, 1), "y": round(sy, 1)},
         "to": {"x": round(tx, 1), "y": round(ty, 1)},
-        "humanized": humanize_input,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
         "trajectory_steps": s1 + s2,
     }
 
@@ -524,11 +558,13 @@ def scroll_op(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ):
     dx, dy = float(delta_x), float(delta_y)
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     vp = (
         yield eval_isolated(
             sid,
@@ -538,19 +574,19 @@ def scroll_op(
     vw, vh = float(vp["w"]), float(vp["h"])
 
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=humanize_input)
+        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
         if pos is None:
             raise CDPError("ELEMENT_NOT_FOUND", f"未找到滚动容器：{selector}", 404)
         if pos.get("hidden"):
             raise CDPError("ELEMENT_HIDDEN", f"滚动容器不可见：{selector}", 422)
         cx, cy = float(pos["x"]), float(pos["y"])
         yield from move_cursor_op(
-            sid, target["target_id"], cx, cy, humanized=humanize_input, speed=speed, viewport_w=vw, viewport_h=vh
+            sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh
         )
     elif x is not None and y is not None:
         cx, cy = float(x), float(y)
         yield from move_cursor_op(
-            sid, target["target_id"], cx, cy, humanized=humanize_input, speed=speed, viewport_w=vw, viewport_h=vh
+            sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh
         )
     else:
         pdir = yield profile_dir()
@@ -562,7 +598,7 @@ def scroll_op(
         yield eval_isolated(sid, "({x: Math.round(window.scrollX), y: Math.round(window.scrollY)})")
     ) or {"x": 0, "y": 0}
 
-    if humanize_input:
+    if use_human:
         wheel_steps = humanize.generate_wheel_steps(dx, dy, speed=speed)
         last_w = len(wheel_steps) - 1
         for idx, (s_dx, s_dy, s_dt) in enumerate(wheel_steps):
@@ -582,9 +618,10 @@ def scroll_op(
         ticks = 1
 
     after = before
-    deadline = time.monotonic() + 0.22
+    deadline = time.monotonic() + (0.22 if use_human else 0.14)
+    poll_step = 0.035 if use_human else 0.015
     while time.monotonic() < deadline:
-        yield sleep(0.035)
+        yield sleep(poll_step)
         after = (
             yield eval_isolated(sid, "({x: Math.round(window.scrollX), y: Math.round(window.scrollY)})")
         ) or after
@@ -597,13 +634,23 @@ def scroll_op(
         "delta_y": dy,
         "scroll_x": after.get("x", 0),
         "scroll_y": after.get("y", 0),
-        "humanized": humanize_input,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
         "wheel_ticks": ticks,
     }
 
 
-def press_key_op(key: str, *, target_id: str = "", humanize_input: bool = True, speed: float = 1.0):
+def press_key_op(key: str, *, target_id: str = "", humanize_input: bool | str | None = True, speed: float = 1.0):
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     yield watch_input_dialogs(sid)
-    yield from dispatch_key_op(sid, key, humanized=humanize_input, speed=speed)
-    return {"target_id": target["target_id"], "pressed": key, "humanized": humanize_input}
+    yield from dispatch_key_op(sid, key, humanized=use_human, speed=speed)
+    return {
+        "target_id": target["target_id"],
+        "pressed": key,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
+    }

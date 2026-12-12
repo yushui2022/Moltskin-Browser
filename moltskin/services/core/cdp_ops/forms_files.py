@@ -19,6 +19,7 @@ from .input_ops import (
     dispatch_typing_plan_op,
     locate_control_op,
     move_cursor_op,
+    resolve_target_input_mode,
     trusted_clear_focused_op,
 )
 from .runner import attach_page, call, eval_isolated, frame_op, sleep, watch_input_dialogs
@@ -31,11 +32,13 @@ def fill_op(
     target_id: str = "",
     clear: bool = True,
     submit: bool = False,
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ):
     sid, target = yield attach_page(target_id, activate=True)
-    pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=humanize_input)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
+    pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
     if pos is None:
         raise CDPError("ELEMENT_NOT_FOUND", f"未找到输入框：{selector}", 404)
     if pos.get("hidden"):
@@ -55,7 +58,7 @@ def fill_op(
             target["target_id"],
             float(pos["x"]),
             float(pos["y"]),
-            humanized=humanize_input,
+            humanized=use_human,
             speed=speed,
             target_width=min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0)),
             viewport_w=float(pos.get("viewport_w") or 1280.0),
@@ -69,7 +72,7 @@ def fill_op(
             target["target_id"],
             float(pos["x"]),
             float(pos["y"]),
-            humanized=humanize_input,
+            humanized=use_human,
             speed=speed,
             target_width=min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0)),
             viewport_w=float(pos.get("viewport_w") or 1280.0),
@@ -89,7 +92,7 @@ def fill_op(
                     target["target_id"],
                     float(pos["x"]),
                     float(pos["y"]),
-                    humanized=humanize_input,
+                    humanized=use_human,
                     speed=speed,
                     target_width=min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0)),
                     viewport_w=float(pos.get("viewport_w") or 1280.0),
@@ -102,7 +105,7 @@ def fill_op(
                 f"(() => {{ const el = {find_expr}; if (el && el.focus) {{ try {{ el.focus({{ preventScroll: true }}); }} catch (_) {{ el.focus(); }} }} }})()",
             )
         if clear and pos.get("has_value", True):
-            yield from trusted_clear_focused_op(sid, humanized=humanize_input)
+            yield from trusted_clear_focused_op(sid, humanized=use_human)
             still_non_empty = not frame_widget and (
                 yield eval_isolated(
                     sid,
@@ -129,7 +132,7 @@ def fill_op(
                 )
         text_str = str(value)
         if text_str:
-            if humanize_input:
+            if use_human:
                 keystrokes = yield from dispatch_typing_plan_op(sid, text_str, speed=speed)
             else:
                 yield call("Input.insertText", {"text": text_str}, session_id=sid)
@@ -161,15 +164,17 @@ def fill_op(
                 """,
             )
     if submit:
-        if humanize_input:
+        if use_human:
             yield sleep(0.055 / max(0.25, min(float(speed or 1.0), 4.0)))
-        yield from dispatch_key_op(sid, "Enter", humanized=humanize_input, speed=speed)
+        yield from dispatch_key_op(sid, "Enter", humanized=use_human, speed=speed)
     out: dict[str, Any] = {
         "target_id": target["target_id"],
         "filled": True,
         "verified": verified,
         "selector": selector,
-        "humanized": humanize_input,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
         "keystrokes": keystrokes,
     }
     if recovered:

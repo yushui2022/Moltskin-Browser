@@ -154,13 +154,19 @@ _SNAPSHOT_JS = """
   // Some pages already contain truncated UTF-16 in their DOM. Keep offsets stable.
   const cleanText = value => value.toWellFormed?.() ?? value;
   const clipText = (value, cap) => cleanText(value.slice(0, safeEnd(value, cap)));
-  const visibleRect = (el, win) => {
+  const viewport = __VIEWPORT_ONLY__
+    ? {left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight} : null;
+  const visibleRect = (el, win, clip, offsetX, offsetY) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1) return null;
+    // Reject off-screen candidates before computing labels, selectors or the cap.
+    if (clip && (r.right + offsetX <= clip.left || r.left + offsetX >= clip.right ||
+                 r.bottom + offsetY <= clip.top || r.top + offsetY >= clip.bottom)) return null;
     const style = (win || window).getComputedStyle(el);
     if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
       return null;
     }
-    const r = el.getBoundingClientRect();
-    return r.width > 1 && r.height > 1 ? r : null;
+    return r;
   };
   // An entire table can share one sibling list across hundreds of selector paths.
   // Keep the index local to this synchronous snapshot; the DOM can change between calls.
@@ -294,7 +300,7 @@ _SNAPSHOT_JS = """
   const extraTexts = [];
   const opaqueFrames = [];
   const seenRoots = new Set();
-  const collectRoot = (rootNode, win, prefix, offsetX, offsetY, depth, inShadow, inIframe) => {
+  const collectRoot = (rootNode, win, prefix, offsetX, offsetY, depth, inShadow, inIframe, clip) => {
     if (!rootNode || depth > 4 || elements.length >= __MAX_ELEMENTS__ || seenRoots.has(rootNode)) return;
     seenRoots.add(rootNode);
     let nodes = [];
@@ -305,7 +311,7 @@ _SNAPSHOT_JS = """
     }
     for (const el of nodes) {
       if (elements.length >= __MAX_ELEMENTS__) break;
-      const r = visibleRect(el, win);
+      const r = visibleRect(el, win, clip, offsetX, offsetY);
       if (!r) continue;
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
@@ -363,10 +369,10 @@ _SNAPSHOT_JS = """
       if (host.shadowRoot) {
         const hostSel = cssPathInRoot(host, rootNode);
         const nextPrefix = prefix ? `${prefix} >>> ${hostSel}` : hostSel;
-        collectRoot(host.shadowRoot, win, nextPrefix, offsetX, offsetY, depth + 1, true, inIframe);
+        collectRoot(host.shadowRoot, win, nextPrefix, offsetX, offsetY, depth + 1, true, inIframe, clip);
       }
       if (host.tagName === 'IFRAME' || host.tagName === 'FRAME') {
-        const fr = visibleRect(host, win);
+        const fr = visibleRect(host, win, clip, offsetX, offsetY);
         if (!fr) continue;
         try {
           const childDoc = host.contentDocument;
@@ -384,14 +390,19 @@ _SNAPSHOT_JS = """
             const ft = childDoc.body.innerText.replace(/\\n{3,}/g, '\\n\\n').trim();
             if (ft) extraTexts.push(clipText(ft, 600));
           }
-          collectRoot(childDoc, childWin, nextPrefix, offsetX + fr.left + bl, offsetY + fr.top + bt, depth + 1, inShadow, true);
+          const x = offsetX + fr.left + bl, y = offsetY + fr.top + bt;
+          const childClip = clip && {
+            left: Math.max(clip.left, x), right: Math.min(clip.right, x + childWin.innerWidth),
+            top: Math.max(clip.top, y), bottom: Math.min(clip.bottom, y + childWin.innerHeight),
+          };
+          collectRoot(childDoc, childWin, nextPrefix, x, y, depth + 1, inShadow, true, childClip);
         } catch (_) {
           // Cross-origin iframe; cannot inspect DOM directly.
         }
       }
     }
   };
-  collectRoot(document, window, '', 0, 0, 0, false, false);
+  collectRoot(document, window, '', 0, 0, 0, false, false, viewport);
   let bodyText = __INCLUDE_TEXT__
     ? ((document.body && document.body.innerText) || '').replace(/\\n{3,}/g, '\\n\\n').trim()
     : '';

@@ -7,6 +7,8 @@ import time
 from typing import Any
 import uuid
 
+from moltskin.input_mode import parse_request_input_mode
+
 from .. import (
     bookmarks_warmup,
     cdp,
@@ -249,6 +251,10 @@ def _tool_batch_launch_profiles(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
     tasks = [t for t in (args.get("tasks") or []) if isinstance(t, dict) and t.get("profile_id")]
     layout = str(args.get("arrange_layout") or "none")
+    try:
+        batch_mode = parse_request_input_mode(args, default="auto")
+    except ValueError as exc:
+        raise AgentError(str(exc)) from exc
 
     # Ensure target windows are launched quietly in background first
     for t in tasks[:10]:
@@ -297,29 +303,33 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
                         speed=1.2,
                     )
                     steps_done.append("填入 " + "/".join(af.get("filled_fields") or ["账密"]))
+            task_mode = parse_request_input_mode(task, default=batch_mode)
             if task.get("click_selector"):
                 csel = str(task["click_selector"]).strip()
-                cdp.click(pdir, selector=csel, humanize_input=True, speed=1.1)
-                time.sleep(0.25)
-                steps_done.append(f"拟人点击 {csel}")
+                click_res = cdp.click(pdir, selector=csel, humanize_input=task_mode, speed=1.1)
+                used_human = bool(click_res.get("humanized", True))
+                time.sleep(0.25 if used_human else 0.05)
+                steps_done.append(f"{'拟人' if used_human else '快速'}点击 {csel}")
             if task.get("text"):
                 txt = str(task["text"])
-                social_accounts.paste_as_human_typing(
+                type_res = social_accounts.paste_as_human_typing(
                     str(pdir),
                     txt,
                     selector=str(task.get("selector") or ""),
                     clear=bool(task.get("clear", False)),
                     submit=False,
                     speed=1.25,
+                    humanize_input=task_mode,
                 )
-                steps_done.append(f"拟人输入「{txt[:28]}{'…' if len(txt) > 28 else ''}」")
+                used_human = bool(type_res.get("humanized", True))
+                steps_done.append(f"{'拟人' if used_human else '快速'}输入「{txt[:28]}{'…' if len(txt) > 28 else ''}」")
             if task.get("scroll_y") is not None:
                 dy = float(task["scroll_y"])
-                cdp.scroll(pdir, delta_y=dy, humanize_input=True, speed=1.15)
+                cdp.scroll(pdir, delta_y=dy, humanize_input=task_mode, speed=1.15)
                 steps_done.append(f"滑动 {int(dy)}px")
             if task.get("key"):
                 k_val = str(task["key"])
-                cdp.press_key(pdir, k_val, humanize_input=True, speed=1.15)
+                cdp.press_key(pdir, k_val, humanize_input=task_mode, speed=1.15)
                 steps_done.append(f"按键 {k_val}")
             snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
             cur = live_view.live_manager.get_last_cursor(pid)
@@ -394,7 +404,15 @@ def _tool_compare_windows_snapshots(args: dict[str, Any]) -> dict[str, Any]:
             row["error"] = str(exc)
             return row, None
         try:
-            page = cdp.snapshot(pdir, max_elements=20, text_offset=args.get("text_offset", 0), requested_fields=fields)
+            scope = str(args.get("scope") or "all")
+            snap_kw: dict[str, Any] = {
+                "max_elements": 20,
+                "text_offset": args.get("text_offset", 0),
+                "requested_fields": fields,
+            }
+            if scope != "all":
+                snap_kw["scope"] = scope
+            page = cdp.snapshot(pdir, **snap_kw)
             target_id = page["target_id"]
             row.update(target_id=target_id, url=page["url"], title=page["title"], text_excerpt=page["text"],
                        text_offset=page["text_offset"], next_text_offset=page["next_text_offset"],

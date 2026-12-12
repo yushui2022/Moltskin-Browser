@@ -67,6 +67,18 @@ log(snapshot_text(scope="viewport"))
 EOF
 ```
 
+For a long page, use `snapshot_text(scope="viewport", max_elements=20, include_text=False)` after scrolling.
+The limit applies to controls in view. Keep `include_text=True` when you also need document text.
+To wait for a spinner to disappear, use `wait_for("#spinner", state="hidden", timeout=5)`.
+Use `state="attached"` for a node that may be hidden. The default is `visible`.
+If a numbered ref disappears or changes during a retry, take a new snapshot and check the label before acting again.
+
+Input cadence defaults to `--mode auto`: social media and high-risk commerce/payment/auth pages automatically use
+biometric Fitts/Bézier mouse trajectories, digraph keystroke cadence, and natural inter-action pacing, while normal
+pages, docs, forms, and local QA tasks automatically run in low-latency fast mode. Use `run --fast` (or `--mode fast`)
+to force direct CDP input with zero pauses everywhere, `run --human` (or `--mode human`) to force biometric input
+everywhere, or call `set_input_mode("auto" | "fast" | "human")` / per-call `humanize=True|False` inside a script.
+
 ### Rich Interactive Primitives (Forms, Uploads, Dialogs, Popups, Downloads, Shadow/iframe)
 
 - **Shadow DOM & same-origin `<iframe>` piercing**: `snapshot_text()` automatically inspects open Shadow DOM (`[shadow]`) and visible same-origin iframes (`[iframe]`), generating `>>>` selectors that `click()` / `fill()` / `hover()` interact with natively.

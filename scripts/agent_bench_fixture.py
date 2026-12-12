@@ -25,6 +25,27 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 
+FORM_HTML = b"""<!doctype html><meta charset="utf-8"><title>Local Agent QA</title>
+<style>
+body{font:18px system-ui;max-width:720px;margin:20px auto}
+button,input,select{font:inherit;margin:6px;padding:6px}
+</style>
+<h1>QA Receipts</h1>
+<label>Name <input id="name" name="name"></label><label>City <input id="city" name="city"></label><br>
+<label>Country <select id="country"><option value="sg">Singapore</option><option value="de">Germany</option></select></label>
+<label><input type="checkbox" id="notify">Notify</label><br>
+<button id="save">Save receipt</button><button id="more">Show details</button>
+<div id="result" role="status">Ready</div>
+<script>
+const el = id => document.getElementById(id);
+let clicks = 0;
+el('save').onclick = () => {
+  el('result').innerText = [++clicks, el('name').value, el('city').value, el('country').value, el('notify').checked].join('|');
+};
+el('more').onclick = () => setTimeout(() => el('result').innerText = 'Details loaded', 140);
+</script>"""
+
+
 def _build_main_html(origin_b: str) -> bytes:
     dl_b64 = base64.b64encode(b"BENCH_BLOB_DOWNLOAD_OK_2026\n").decode("ascii")
     html = f"""<!doctype html>
@@ -247,6 +268,8 @@ def _make_handler(origin_b: str, is_origin_b: bool = False):
 
             if path == "/" or path == "/index.html":
                 self._send(200, "text/html; charset=utf-8", _build_main_html(origin_b))
+            elif path == "/form":
+                self._send(200, "text/html; charset=utf-8", FORM_HTML)
             elif path == "/same-origin-frame":
                 self._send(200, "text/html; charset=utf-8", SAME_ORIGIN_FRAME_HTML)
             elif path == "/popup-target":

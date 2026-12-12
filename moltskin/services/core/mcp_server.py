@@ -24,6 +24,10 @@ import httpx
 from mcp.server.mcpserver import Image, MCPServer
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from moltskin.input_mode import normalize_input_mode
 
 
 def _candidate_data_dirs() -> list[Path]:
@@ -702,10 +706,12 @@ def snapshot_page(
     include_text: bool = True,
     text_offset: int = 0,
     requested_fields: list[str] | None = None,
+    scope: str = "all",
 ) -> dict[str, Any]:
     """Read tab text and interactive selectors. Continue with next_text_offset on the same target_id.
 
     Supply requested_fields to locate literal labels in the page text and retrieve their context.
+    Set scope="viewport" to limit controls to the visible area before applying max_elements.
     """
     return _request(
         "POST",
@@ -716,8 +722,25 @@ def snapshot_page(
             "include_text": include_text,
             "text_offset": text_offset,
             "requested_fields": requested_fields,
+            "scope": scope,
         },
     )
+
+
+def _mcp_input_payload(
+    payload: dict[str, Any],
+    *,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
+) -> dict[str, Any]:
+    raw_mode: bool | str | None = humanize if humanize is not None else input_mode
+    mode = normalize_input_mode(raw_mode, default="auto")
+    payload["input_mode"] = mode
+    if mode == "human":
+        payload["humanize"] = True
+    elif mode == "fast":
+        payload["humanize"] = False
+    return payload
 
 
 @mcp.tool()
@@ -726,14 +749,19 @@ def move_mouse(
     x: float,
     y: float,
     target_id: str = "",
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Move the mouse cursor to `(x, y)` along a humanized Fitts/Bézier trajectory (`humanize=True` by default)."""
+    """Move the mouse cursor to `(x, y)` (`input_mode`: `auto` selects biometric Fitts/Bézier on social/high-risk sites and `fast` on normal tasks; override with `human`/`fast` or `humanize`)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/move",
-        json={"x": x, "y": y, "target_id": target_id, "humanize": humanize, "speed": speed},
+        json=_mcp_input_payload(
+            {"x": x, "y": y, "target_id": target_id, "speed": speed},
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 
@@ -746,23 +774,27 @@ def click_page(
     target_id: str = "",
     button: str = "left",
     click_count: int = 1,
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Click an element (`CSS` or `text=...`) or `(x, y)` with humanized cursor trajectory, Gaussian hitbox & press dwell."""
+    """Click an element (`CSS` or `text=...`) or `(x, y)` (`input_mode`: `auto` selects biometric on social/high-risk sites, `fast` on normal tasks; override with `human`/`fast` or `humanize`)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/click",
-        json={
-            "selector": selector or None,
-            "x": x,
-            "y": y,
-            "target_id": target_id,
-            "button": button,
-            "click_count": click_count,
-            "humanize": humanize,
-            "speed": speed,
-        },
+        json=_mcp_input_payload(
+            {
+                "selector": selector or None,
+                "x": x,
+                "y": y,
+                "target_id": target_id,
+                "button": button,
+                "click_count": click_count,
+                "speed": speed,
+            },
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 
@@ -773,21 +805,25 @@ def hover_page(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Glide the cursor onto an element (`CSS` or `text=...`) or `(x, y)` to trigger hover menus/tooltips."""
+    """Glide the cursor onto an element (`CSS` or `text=...`) or `(x, y)` to trigger hover menus/tooltips (`input_mode`: `auto`|`human`|`fast`)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/hover",
-        json={
-            "selector": selector or None,
-            "x": x,
-            "y": y,
-            "target_id": target_id,
-            "humanize": humanize,
-            "speed": speed,
-        },
+        json=_mcp_input_payload(
+            {
+                "selector": selector or None,
+                "x": x,
+                "y": y,
+                "target_id": target_id,
+                "speed": speed,
+            },
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 
@@ -801,24 +837,28 @@ def drag_page(
     target_x: float | None = None,
     target_y: float | None = None,
     target_id: str = "",
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Drag from `source_selector` / `(source_x, source_y)` to `target_selector` / `(target_x, target_y)` with humanized motion."""
+    """Drag from `source_selector` / `(source_x, source_y)` to `target_selector` / `(target_x, target_y)` (`input_mode`: `auto`|`human`|`fast`)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/drag",
-        json={
-            "source_selector": source_selector or None,
-            "target_selector": target_selector or None,
-            "source_x": source_x,
-            "source_y": source_y,
-            "target_x": target_x,
-            "target_y": target_y,
-            "target_id": target_id,
-            "humanize": humanize,
-            "speed": speed,
-        },
+        json=_mcp_input_payload(
+            {
+                "source_selector": source_selector or None,
+                "target_selector": target_selector or None,
+                "source_x": source_x,
+                "source_y": source_y,
+                "target_x": target_x,
+                "target_y": target_y,
+                "target_id": target_id,
+                "speed": speed,
+            },
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 
@@ -831,23 +871,27 @@ def scroll_page(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Scroll the page (or container `selector`) using inertial momentum mouseWheel frames (`delta_y > 0` scrolls down)."""
+    """Scroll the page (or container `selector`; `delta_y > 0` scrolls down; `input_mode`: `auto`|`human`|`fast`)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/scroll",
-        json={
-            "delta_x": delta_x,
-            "delta_y": delta_y,
-            "selector": selector or None,
-            "x": x,
-            "y": y,
-            "target_id": target_id,
-            "humanize": humanize,
-            "speed": speed,
-        },
+        json=_mcp_input_payload(
+            {
+                "delta_x": delta_x,
+                "delta_y": delta_y,
+                "selector": selector or None,
+                "x": x,
+                "y": y,
+                "target_id": target_id,
+                "speed": speed,
+            },
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 
@@ -859,22 +903,26 @@ def fill_page(
     target_id: str = "",
     clear: bool = True,
     submit: bool = False,
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Focus, clear via trusted key commands, and type text with biometric keystroke cadence (`humanize=True`)."""
+    """Focus, clear via trusted key commands, and input text (`input_mode`: `auto` selects biometric keystroke cadence on social/high-risk sites and `fast` direct insert on normal tasks)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/fill",
-        json={
-            "selector": selector,
-            "value": value,
-            "target_id": target_id,
-            "clear": clear,
-            "submit": submit,
-            "humanize": humanize,
-            "speed": speed,
-        },
+        json=_mcp_input_payload(
+            {
+                "selector": selector,
+                "value": value,
+                "target_id": target_id,
+                "clear": clear,
+                "submit": submit,
+                "speed": speed,
+            },
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 
@@ -883,14 +931,19 @@ def press_key(
     profile_id: str,
     key: str,
     target_id: str = "",
-    humanize: bool = True,
+    humanize: bool | None = None,
+    input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Press a keyboard key (e.g. Enter, Tab, Escape, Backspace, ArrowDown, Space) with realistic press dwell."""
+    """Press a keyboard key (e.g. Enter, Tab, Escape, Backspace, ArrowDown, Space; `input_mode`: `auto`|`human`|`fast`)."""
     return _request(
         "POST",
         f"/profiles/{profile_id}/pages/press",
-        json={"key": key, "target_id": target_id, "humanize": humanize, "speed": speed},
+        json=_mcp_input_payload(
+            {"key": key, "target_id": target_id, "speed": speed},
+            humanize=humanize,
+            input_mode=input_mode,
+        ),
     )
 
 

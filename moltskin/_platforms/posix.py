@@ -10,6 +10,11 @@ from pathlib import Path
 
 from .base import PlatformAdapter
 
+try:
+    import psutil
+except ImportError:  # Older source checkouts and minimal installations still have ps.
+    psutil = None
+
 
 class PosixPlatformAdapter(PlatformAdapter):
     supports_chromium = True
@@ -28,6 +33,17 @@ class PosixPlatformAdapter(PlatformAdapter):
             return False
 
     def process_command(self, pid: int) -> str | None:
+        # Every page action verifies process ownership. Read the live argv each
+        # time, without spawning ps or caching a PID that could be recycled.
+        if psutil is not None:
+            try:
+                argv = psutil.Process(pid).cmdline()
+                if argv:
+                    return " ".join(argv)
+            except psutil.NoSuchProcess:
+                return None
+            except (psutil.Error, OSError, ValueError):
+                pass
         try:
             result = subprocess.run(
                 ["ps", "-ww", "-p", str(pid), "-o", "command="],

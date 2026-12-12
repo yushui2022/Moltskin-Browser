@@ -1616,7 +1616,7 @@ class AgentOrchestrator:
             try:
                 pdir = _running_profile_dir(pid)
                 live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=80)
-                cdp.hover(pdir, selector=sel, humanize_input=True, speed=1.25)
+                cdp.hover(pdir, selector=sel, humanize_input="auto", speed=1.25)
                 snap = _capture_preview_jpeg(pid)
                 prof_pub = _strip_dir(_profile_brief(pid))
                 cur = live_view.live_manager.get_last_cursor(pid)

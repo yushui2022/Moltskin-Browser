@@ -6,6 +6,26 @@ import pytest
 from moltskin import client
 
 
+@pytest.mark.parametrize(("endpoint", "trust_env"), [
+    ("http://127.0.0.1:8123", False),
+    ("http://localhost:8123", False),
+    ("http://[::1]:8123", False),
+    ("https://localhost:8123", True),
+    ("http://localhost.example.com", True),
+    ("http://127.0.0.1@other.example.com", True),
+])
+def test_only_plain_loopback_http_skips_proxy_discovery(monkeypatch, endpoint, trust_env):
+    real_client = httpx.Client
+
+    def build(**kwargs):
+        assert kwargs["trust_env"] is trust_env
+        return real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200)), **kwargs)
+
+    monkeypatch.setattr(client.httpx, "Client", build)
+    with client.MoltskinClient(base_url=endpoint, token="example"):
+        pass
+
+
 @pytest.mark.parametrize("valid_proof", [True, False])
 def test_connection_discovery_reuses_transport_and_isolates_each_probe(tmp_path, monkeypatch, valid_proof):
     for key in ("MOLTSKIN_API", "MOLTSKIN_TOKEN"):

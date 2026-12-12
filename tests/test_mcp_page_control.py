@@ -200,8 +200,9 @@ def test_snapshot_clients_forward_cursor_and_labels_to_same_tab(data_dir, monkey
     from moltskin.services.core import main
     from moltskin.services.core.security import get_token
 
-    def snapshot(directory, *, target_id, max_elements, include_text, text_offset, requested_fields):
+    def snapshot(directory, *, target_id, max_elements, include_text, text_offset, requested_fields, scope):
         assert directory == data_dir
+        assert scope == expected_scope
         assert target_id == "tab-2"
         assert text_offset == 4000
         assert requested_fields == ["Field A"]
@@ -217,9 +218,11 @@ def test_snapshot_clients_forward_cursor_and_labels_to_same_tab(data_dir, monkey
         monkeypatch.setattr(mcp_server, "_request", request)
         with MoltskinClient(base_url="http://testserver", token=token) as sdk:
             monkeypatch.setattr(sdk, "_request", request)
-            for read in (sdk.snapshot, mcp_server.snapshot_page):
-                result = read("example", target_id="tab-2", text_offset=4000, requested_fields=["Field A"])
-                assert result == {"text": "continued", "next_text_offset": None}
+            for expected_scope in ("all", "viewport"):
+                for read in (sdk.snapshot, mcp_server.snapshot_page):
+                    result = read("example", target_id="tab-2", text_offset=4000,
+                                  requested_fields=["Field A"], scope=expected_scope)
+                    assert result == {"text": "continued", "next_text_offset": None}
 
 
 def test_page_endpoints_reject_stopped_or_unsupported_engine_profiles(data_dir):
@@ -244,12 +247,96 @@ def test_page_endpoints_reject_stopped_or_unsupported_engine_profiles(data_dir):
 
 
 @pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs the installed Chromium build")
-def test_snapshot_reindexes_mixed_siblings_after_reorder(tmp_path):
+def test_viewport_limits_before_cap_and_wait_states(tmp_path):
+    from moltskin._platforms import current
     from playwright.sync_api import sync_playwright
 
+    binary = current.resolve_chromium_binary(default_binary())
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch_persistent_context(
-            str(tmp_path), executable_path=str(default_binary()), args=["--remote-debugging-port=0"],
+            str(tmp_path), executable_path=str(binary), args=["--remote-debugging-port=0"],
+        )
+        try:
+            page = browser.pages[0]
+            page.set_content("""
+                <button>Top</button><div style="height:3000px"></div>
+                <button style="position:absolute;left:3000px">Outside</button>
+                <iframe srcdoc="<button>In frame</button><div style='height:900px'></div><button>Clipped</button>">
+                </iframe>
+                <div id="later" hidden>Loading</div>
+            """)
+            page.frame_locator("iframe").get_by_text("In frame").wait_for()
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            assert cdp.snapshot(tmp_path, max_elements=1)["elements"][0]["label"] == "Top"
+            view = cdp.snapshot(tmp_path, max_elements=1, scope="viewport")
+            assert view["scope"] == "viewport"
+            assert [el["label"] for el in view["elements"]] == ["In frame"]
+            assert len(cdp.snapshot(tmp_path, scope="viewport")["elements"]) == 1
+            assert cdp.wait_for(tmp_path, selector="#later", state="attached")["matched"]
+            assert cdp.wait_for(tmp_path, selector="#later", state="hidden")["matched"]
+            page.evaluate("""() => setTimeout(() => {
+                const el = document.querySelector('#later');
+                el.hidden = false;
+                el.textContent = 'Ready';
+            }, 150)""")
+            assert cdp.wait_for(tmp_path, selector="#later", text="Ready", timeout=1)["matched"]
+            with pytest.raises(cdp.CDPError) as missed:
+                cdp.wait_for(tmp_path, selector="#absent", timeout=0.12)
+            assert missed.value.code == "WAIT_TIMEOUT"
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs the installed Chromium build")
+def test_fast_click_preserves_mouse_order_and_selection_events(tmp_path):
+    from moltskin._platforms import current
+    from playwright.sync_api import sync_playwright
+
+    binary = current.resolve_chromium_binary(default_binary())
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=str(binary), args=["--remote-debugging-port=0"],
+        )
+        try:
+            page = browser.pages[0]
+            page.set_content("""
+                <button id="save">Save</button>
+                <select id="country"><option>DE</option><option>SG</option></select>
+                <button id="blocked" onmouseover="alert('stop')">Do not press</button>
+                <script>
+                  window.seen = [];
+                  for (const ev of ['mousemove', 'mousedown', 'mouseup', 'click', 'input', 'change']) {
+                    document.addEventListener(ev, e => {
+                      if (e.target.id) seen.push(e.target.id + ':' + e.type);
+                    });
+                  }
+                </script>
+            """)
+            for value in ("SG", "DE", "SG"):
+                cdp.click(tmp_path, "#save", humanize_input=False)
+                assert cdp.fill(tmp_path, "#country", value, humanize_input=False)["verified"]
+            assert page.evaluate("window.seen") == [
+                "save:mousemove", "save:mousedown", "save:mouseup", "save:click",
+                "country:mousemove", "country:input", "country:change",
+            ] * 3
+            # An alert on pointer entry must stop the action before mousedown.
+            with pytest.raises(cdp.CDPError) as unexpected:
+                cdp.click(tmp_path, "#blocked", humanize_input=False)
+            assert unexpected.value.code == "UNEXPECTED_DIALOG"
+            assert "blocked:mousedown" not in page.evaluate("window.seen")
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs the installed Chromium build")
+def test_snapshot_reindexes_mixed_siblings_after_reorder(tmp_path):
+    from moltskin._platforms import current
+    from playwright.sync_api import sync_playwright
+
+    binary = current.resolve_chromium_binary(default_binary())
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=str(binary), args=["--remote-debugging-port=0"],
         )
         try:
             page = browser.pages[0]
@@ -522,26 +609,27 @@ def test_stealth_page_control_defeats_cdp_traps_and_drives_biometric_ui(data_dir
                 nav = mcp_server.navigate_page(pid, f"http://127.0.0.1:{port}/", wait_until="load")
                 assert nav["title"] == "Stealth Trap & Biometrics"
 
-                # 1. Humanized hover + isolated-world wait
-                hov = mcp_server.hover_page(pid, selector="#hoverMenu", speed=1.8)
+                # 1. Humanized hover + isolated-world wait (explicit human mode on localhost)
+                hov = mcp_server.hover_page(pid, selector="#hoverMenu", input_mode="human", speed=1.8)
                 assert hov["hovered"] is True
+                assert hov["input_mode"] == "human"
                 assert hov["trajectory_steps"] >= 5
                 waited = mcp_server.wait_for_page(pid, selector="#asyncBadge", text="Async Menu Ready", timeout=5.0)
                 assert waited["matched"] is True
 
                 # 2. Humanized drag-and-drop (buttons=1 trajectory)
                 dragged = mcp_server.drag_page(
-                    pid, source_selector="#dragChip", target_selector="#dropZone", speed=1.8
+                    pid, source_selector="#dragChip", target_selector="#dropZone", input_mode="human", speed=1.8
                 )
                 assert dragged["dragged"] is True
                 assert dragged["trajectory_steps"] >= 8
 
                 # 3. Inertial multi-frame momentum scroll
-                scrolled = mcp_server.scroll_page(pid, delta_y=480, speed=1.8)
+                scrolled = mcp_server.scroll_page(pid, delta_y=480, input_mode="human", speed=1.8)
                 assert scrolled["scrolled"] is True
                 assert scrolled["wheel_ticks"] >= 5
                 assert scrolled["scroll_y"] > 0
-                mcp_server.scroll_page(pid, delta_y=-480, speed=2.0)
+                mcp_server.scroll_page(pid, delta_y=-480, input_mode="human", speed=2.0)
 
                 # 4. Snapshot redacts password input
                 snap = mcp_server.snapshot_page(pid)
@@ -550,13 +638,19 @@ def test_stealth_page_control_defeats_cdp_traps_and_drives_biometric_ui(data_dir
 
                 # 5. Humanized fill (trusted selectAll+Backspace clear + biometric keystrokes) & click
                 filled = mcp_server.fill_page(
-                    pid, selector="#userInput", value="Agent_01", clear=True, speed=2.0
+                    pid, selector="#userInput", value="Agent_01", clear=True, input_mode="human", speed=2.0
                 )
                 assert filled["keystrokes"] == len("Agent_01")
-                mcp_server.fill_page(pid, selector="#roleSelect", value="admin", speed=2.0)
-                clicked = mcp_server.click_page(pid, selector="#actionBtn", speed=1.8)
+                mcp_server.fill_page(pid, selector="#roleSelect", value="admin", input_mode="human", speed=2.0)
+                clicked = mcp_server.click_page(pid, selector="#actionBtn", input_mode="human", speed=1.8)
                 assert clicked["clicked"] is True
                 assert clicked["trajectory_steps"] >= 5
+
+                # 5b. Default auto mode on localhost automatically selects fast direct input
+                auto_hov = mcp_server.hover_page(pid, selector="#hoverMenu")
+                assert auto_hov["input_mode"] == "fast"
+                assert auto_hov["humanized"] is False
+                assert auto_hov["trajectory_steps"] == 1
 
                 # 6. Verify all anti-bot probes AND full behavioral biometrics telemetry!
                 probe = client.post(

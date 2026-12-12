@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from moltskin.input_mode import normalize_input_mode
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -151,10 +153,13 @@ class MoltskinClient:
         caller = detect_caller_agent(agent_source)
         if caller:
             headers["X-Moltskin-Agent"] = caller
+        endpoint = httpx.URL(self.base_url)
+        local_http = endpoint.scheme == "http" and endpoint.host in {"127.0.0.1", "::1", "localhost"}
         self._client = httpx.Client(
             base_url=f"{self.base_url}/api/v1",
             headers=headers,
             timeout=timeout,
+            trust_env=not local_http,
         )
 
     def close(self) -> None:
@@ -200,11 +205,13 @@ class MoltskinClient:
         order: str = "desc",
         *,
         identity_only: bool = False,
+        page: int = 1,
     ) -> list[dict[str, Any]]:
         data = self._request(
             "GET",
             "/profiles",
             params={
+                "page": page,
                 "page_size": page_size,
                 "status": status,
                 "q": q,
@@ -771,8 +778,9 @@ class MoltskinClient:
         include_text: bool = True,
         text_offset: int = 0,
         requested_fields: list[str] | None = None,
+        scope: str = "all",
     ) -> dict[str, Any]:
-        """Read a page of text. Pass next_text_offset to continue on the same tab."""
+        """Read text and controls. Scope limits controls, not the text cursor."""
         return self._request(
             "POST",
             f"/profiles/{profile_id}/pages/snapshot",
@@ -782,8 +790,27 @@ class MoltskinClient:
                 "include_text": include_text,
                 "text_offset": text_offset,
                 "requested_fields": requested_fields,
+                "scope": scope,
             },
         )
+
+    @staticmethod
+    def _apply_input_mode(
+        payload: dict[str, Any],
+        *,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
+    ) -> dict[str, Any]:
+        mode = normalize_input_mode(
+            input_mode if (input_mode is not None and str(input_mode).strip()) else humanize,
+            default="auto",
+        )
+        payload["input_mode"] = mode
+        if mode == "human":
+            payload["humanize"] = True
+        elif mode == "fast":
+            payload["humanize"] = False
+        return payload
 
     def move_mouse(
         self,
@@ -792,14 +819,16 @@ class MoltskinClient:
         y: float,
         *,
         target_id: str = "",
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/move",
-            json={"x": x, "y": y, "target_id": target_id, "humanize": humanize, "speed": speed},
+        payload = self._apply_input_mode(
+            {"x": x, "y": y, "target_id": target_id, "speed": speed},
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/move", json=payload)
 
     def click(
         self,
@@ -811,21 +840,25 @@ class MoltskinClient:
         target_id: str = "",
         button: str = "left",
         click_count: int = 1,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
         dialog: str | None = None,
         prompt_text: str = "",
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "selector": selector,
-            "x": x,
-            "y": y,
-            "target_id": target_id,
-            "button": button,
-            "click_count": click_count,
-            "humanize": humanize,
-            "speed": speed,
-        }
+        payload = self._apply_input_mode(
+            {
+                "selector": selector,
+                "x": x,
+                "y": y,
+                "target_id": target_id,
+                "button": button,
+                "click_count": click_count,
+                "speed": speed,
+            },
+            humanize=humanize,
+            input_mode=input_mode,
+        )
         if dialog is not None:
             payload["dialog"] = dialog
             payload["prompt_text"] = prompt_text
@@ -839,21 +872,22 @@ class MoltskinClient:
         x: float | None = None,
         y: float | None = None,
         target_id: str = "",
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/hover",
-            json={
+        payload = self._apply_input_mode(
+            {
                 "selector": selector,
                 "x": x,
                 "y": y,
                 "target_id": target_id,
-                "humanize": humanize,
                 "speed": speed,
             },
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/hover", json=payload)
 
     def drag(
         self,
@@ -866,13 +900,12 @@ class MoltskinClient:
         target_x: float | None = None,
         target_y: float | None = None,
         target_id: str = "",
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/drag",
-            json={
+        payload = self._apply_input_mode(
+            {
                 "source_selector": source_selector,
                 "target_selector": target_selector,
                 "source_x": source_x,
@@ -880,10 +913,12 @@ class MoltskinClient:
                 "target_x": target_x,
                 "target_y": target_y,
                 "target_id": target_id,
-                "humanize": humanize,
                 "speed": speed,
             },
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/drag", json=payload)
 
     def scroll(
         self,
@@ -895,23 +930,24 @@ class MoltskinClient:
         x: float | None = None,
         y: float | None = None,
         target_id: str = "",
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/scroll",
-            json={
+        payload = self._apply_input_mode(
+            {
                 "delta_x": delta_x,
                 "delta_y": delta_y,
                 "selector": selector,
                 "x": x,
                 "y": y,
                 "target_id": target_id,
-                "humanize": humanize,
                 "speed": speed,
             },
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/scroll", json=payload)
 
     def fill(
         self,
@@ -922,22 +958,23 @@ class MoltskinClient:
         target_id: str = "",
         clear: bool = True,
         submit: bool = False,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/fill",
-            json={
+        payload = self._apply_input_mode(
+            {
                 "selector": selector,
                 "value": value,
                 "target_id": target_id,
                 "clear": clear,
                 "submit": submit,
-                "humanize": humanize,
                 "speed": speed,
             },
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/fill", json=payload)
 
     def press_key(
         self,
@@ -945,14 +982,16 @@ class MoltskinClient:
         key: str,
         *,
         target_id: str = "",
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/press",
-            json={"key": key, "target_id": target_id, "humanize": humanize, "speed": speed},
+        payload = self._apply_input_mode(
+            {"key": key, "target_id": target_id, "speed": speed},
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/press", json=payload)
 
     def activate_page(self, profile_id: str, target_id: str = "") -> dict[str, Any]:
         return self._request("POST", f"/profiles/{profile_id}/pages/activate", json={"target_id": target_id})
@@ -1029,24 +1068,25 @@ class MoltskinClient:
         x: float | None = None,
         y: float | None = None,
         target_id: str = "",
-        humanize: bool = True,
+        humanize: bool | str | None = None,
+        input_mode: str | None = None,
         speed: float = 1.0,
         timeout: float = 30.0,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/profiles/{profile_id}/pages/download",
-            json={
+        payload = self._apply_input_mode(
+            {
                 "selector": selector,
                 "download_dir": download_dir,
                 "x": x,
                 "y": y,
                 "target_id": target_id,
-                "humanize": humanize,
                 "speed": speed,
                 "timeout": timeout,
             },
+            humanize=humanize,
+            input_mode=input_mode,
         )
+        return self._request("POST", f"/profiles/{profile_id}/pages/download", json=payload)
 
     def raw_cdp(
         self,

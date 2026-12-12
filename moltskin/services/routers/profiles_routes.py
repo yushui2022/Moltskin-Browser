@@ -66,8 +66,9 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
                   op: str = "contains", sort: str = "last_opened", order: str = "desc",
                   page: int = 1, page_size: int = 50, identity_only: bool = False, status_only: bool = False):
     """环境列表：支持关键词 + 字段/运算符、分组、标签、打开状态、排序与分页。"""
-    # Idle panel polls only read status. The lifecycle watcher and full reads handle reaping.
-    if not status_only:
+    # Agent identity lookups only return id/name. Validate the selected process
+    # at /status and each page action instead of polling every running window.
+    if not status_only and (not identity_only or status or sort == "status"):
         launcher.reap_stale()
     where, params = [], []
 
@@ -157,7 +158,7 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     with db.session() as conn:
         total = conn.execute("SELECT COUNT(*) AS n" + filtered_profiles, params).fetchone()["n"]
         rows = conn.execute(
-            listing + f" ORDER BY {sort_sql} {order_sql}, p.name ASC LIMIT ? OFFSET ?",
+            listing + f" ORDER BY {sort_sql} {order_sql}, p.name ASC, p.id ASC LIMIT ? OFFSET ?",
             (*params, page_size, offset),
         ).fetchall()
         if not (identity_only or status_only):

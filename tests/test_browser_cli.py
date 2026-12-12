@@ -46,9 +46,10 @@ class _FakeClient:
         self.calls: list[tuple[str, Any]] = []
         self.fail_click_times = 0
 
-    def list_profiles(self, *, identity_only: bool = False) -> list[dict[str, Any]]:
+    def list_profiles(self, *, identity_only: bool = False, page: int = 1, page_size: int = 200) -> list[dict[str, Any]]:
         if identity_only:
-            return [{"id": p["id"], "name": p["name"]} for p in self.profiles.values()]
+            rows = list(self.profiles.values())[(page - 1) * page_size:page * page_size]
+            return [{"id": p["id"], "name": p["name"]} for p in rows]
         return list(self.profiles.values())
 
     def create_profile(self, **kwargs: Any) -> dict[str, Any]:
@@ -117,6 +118,7 @@ class _FakeClient:
 
     def click(self, profile_id: str, selector: str | None = None, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("click", selector))
+        self.last_kwargs = dict(kwargs)
         if self.fail_click_times > 0:
             self.fail_click_times -= 1
             raise MoltskinError("ELEMENT_NOT_FOUND", "Element temporarily detached", status=422)
@@ -124,10 +126,22 @@ class _FakeClient:
 
     def fill(self, profile_id: str, selector: str, value: str, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("fill", (selector, value)))
+        self.last_kwargs = dict(kwargs)
         return {"ok": True, "selector": selector, "value": value}
+
+    def hover(self, profile_id: str, selector: str | None = None, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("hover", selector))
+        self.last_kwargs = dict(kwargs)
+        return {"ok": True, "selector": selector}
+
+    def scroll(self, profile_id: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("scroll", kwargs.get("delta_y")))
+        self.last_kwargs = dict(kwargs)
+        return {"ok": True}
 
     def press_key(self, profile_id: str, key: str, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("press", key))
+        self.last_kwargs = dict(kwargs)
         return {"ok": True}
 
     def evaluate(self, profile_id: str, expression: str, **kwargs: Any) -> Any:
@@ -173,6 +187,47 @@ def test_use_profile_existing_and_autocreate() -> None:
     assert exc_info.value.transient is False
 
 
+def test_profile_lookup_finds_existing_window_past_first_page() -> None:
+    client = _FakeClient()
+    client.profiles["p1"]["name"] = "design"
+    for index in range(2, 204):
+        client.profiles[f"p{index}"] = {"id": f"p{index}", "name": f"profile {index}", "running": True}
+    client.profiles["p203"]["name"] = "Design"
+    session = MoltskinBrowserSession(client)
+    assert session.use_profile("Design")["id"] == "p203"
+    assert session.use_profile("p202")["id"] == "p202"
+    assert session.use_profile("PROFILE 201")["id"] == "p201"
+    assert client.calls == []
+
+
+@pytest.mark.parametrize("other_launched", [False, True])
+def test_joining_concurrent_launch_requires_a_running_profile(monkeypatch, other_launched):
+    client = _FakeClient()
+    client.profiles["p1"]["running"] = False
+
+    def locked(pid, **_kwargs):
+        client.profiles[pid]["running"] = other_launched
+        raise MoltskinError("PROFILE_LOCKED", "in use", 409)
+
+    monkeypatch.setattr(client, "launch", locked)
+    session = MoltskinBrowserSession(client)
+    if other_launched:
+        assert session.use_profile("p1")["running"]
+    else:
+        with pytest.raises(MoltskinError, match="PROFILE_LOCKED"):
+            session.use_profile("p1")
+        assert not session.active_profile_id
+
+
+def test_joining_profile_in_startup_waits_without_another_launch(monkeypatch):
+    client = _FakeClient()
+    states = iter([{"status": "stopped", "state": "starting"}, {"state": "running"}])
+    monkeypatch.setattr(client, "status", lambda pid: next(states))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    assert MoltskinBrowserSession(client).use_profile("p1")["running"]
+    assert client.calls == []
+
+
 def test_open_or_reuse_tab_idempotency() -> None:
     client = _FakeClient()
     sess = MoltskinBrowserSession(client, profile_id="p1")  # type: ignore[arg-type]
@@ -184,6 +239,118 @@ def test_open_or_reuse_tab_idempotency() -> None:
     res2 = sess.open_or_reuse_tab("https://github.com/yushui2022/Moltskin-Browser")
     assert res2["target_id"] == "tab-2"
     assert len(client.pages["p1"]) == 2
+
+
+def test_reuse_preserves_other_queries_and_does_not_strip_hash_or_query_slashes():
+    client = _FakeClient()
+    session = MoltskinBrowserSession(client, profile_id="p1")
+    urls = ["https://example.com/?p=1", "https://example.com/?p=2"]
+    client.pages["p1"] = [{"target_id": str(n), "url": url} for n, url in enumerate(urls)]
+    selected = session.open_or_reuse_tab(urls[1])
+    assert selected["target_id"] == "1" and not selected["navigated"]
+    assert [tab["url"] for tab in client.pages["p1"]] == urls
+    selected = session.open_or_reuse_tab("https://example.com?p=2")
+    assert selected["target_id"] == "1" and not selected["navigated"]
+    assert [tab["url"] for tab in client.pages["p1"]] == urls
+    for url in (urls[0] + "/", "https://example.com/#item", "https://example.com/#item/"):
+        assert session.open_or_reuse_tab(url)["navigated"]
+    session.open_or_reuse_tab("http://example.com/")
+    assert len(client.pages["p1"]) == 3
+
+
+def test_choose_tab_prefers_exact_match_when_trailing_slash_variants_coexist():
+    client = _FakeClient()
+    session = MoltskinBrowserSession(client, profile_id="p1")
+    client.pages["p1"] = [
+        {"target_id": "t-noslash", "url": "https://example.com/docs"},
+        {"target_id": "t-slash", "url": "https://example.com/docs/"},
+        {"target_id": "t-query", "url": "https://example.com/?p=2"},
+    ]
+    assert session.open_or_reuse_tab("https://example.com/docs/")["target_id"] == "t-slash"
+    assert session.open_or_reuse_tab("https://example.com/docs")["target_id"] == "t-noslash"
+    # Case-insensitive scheme/host still matches normalized bare-origin query tab
+    reused = session.open_or_reuse_tab("HTTPS://Example.COM?p=2")
+    assert reused["target_id"] == "t-query" and not reused["navigated"]
+
+
+def test_input_modes_auto_fast_human_and_cli_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    from moltskin import browser_cli
+
+    client = _FakeClient()
+    sleeps: list[float] = []
+    monkeypatch.setattr("moltskin.browser_cli.time.sleep", sleeps.append)
+
+    # 1. Fast mode disables BOTH pacing AND humanize across all interaction helpers
+    fast_sess = MoltskinBrowserSession(client, profile_id="p1", input_mode="fast")  # type: ignore[arg-type]
+    fast_sess.snapshot_text()
+    fast_sess.fill("@2", "hello")
+    assert client.last_kwargs["humanize"] is False
+    fast_sess.select_option("@2", "de")
+    assert client.last_kwargs["humanize"] is False
+    fast_sess.click("@1")
+    assert client.last_kwargs["humanize"] is False
+    fast_sess.hover("@1")
+    assert client.last_kwargs["humanize"] is False
+    fast_sess.scroll(300)
+    assert client.last_kwargs["humanize"] is False
+    fast_sess.press("Enter")
+    assert client.last_kwargs["humanize"] is False
+    assert sleeps == []
+    # Explicit per-call override still works inside fast session
+    fast_sess.click("@1", humanize=True)
+    assert client.last_kwargs["humanize"] is True
+
+    # 2. Auto mode: normal URL -> sends "auto" & no pacing; social URL -> sends "auto" & paces
+    sleeps.clear()
+    auto_sess = MoltskinBrowserSession(client, profile_id="p1", input_mode="auto")  # type: ignore[arg-type]
+    auto_sess.open_or_reuse_tab("https://example.com/")
+    auto_sess.click("#a")
+    assert client.last_kwargs["humanize"] == "auto"
+    auto_sess.press("Enter")
+    assert sleeps == []
+
+    auto_sess.open_or_reuse_tab("https://x.com/home")
+    auto_sess.click("#post")
+    assert client.last_kwargs["humanize"] == "auto"
+    auto_sess.press("Enter")
+    assert len(sleeps) >= 1
+    assert all(0.2 <= s <= 0.75 for s in sleeps)
+
+    # 3. Switching mode at runtime with set_input_mode updates both biometrics & pacing
+    sleeps.clear()
+    assert auto_sess.set_input_mode("fast") == "fast"
+    auto_sess.click("#post")
+    assert client.last_kwargs["humanize"] is False
+    auto_sess.press("Enter")
+    assert sleeps == []
+
+    # 4. execute_steps inherits session mode, supports select_option and per-step overrides
+    execute_steps(
+        fast_sess,
+        [
+            {"action": "select_option", "target": "#country", "value": "de"},
+            {"action": "click", "target": "#save", "input_mode": "human"},
+        ],
+    )
+    assert client.last_kwargs["humanize"] is True
+
+    # 5. CLI flag parsing: --fast, --human, --mode, and mutually exclusive --fast --human
+    class _CtxClient(_FakeClient):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    seen_modes: list[str] = []
+    monkeypatch.setattr(browser_cli, "MoltskinClient", lambda **kw: _CtxClient())
+    orig_run = browser_cli.run_script
+    monkeypatch.setattr(browser_cli, "run_script", lambda code, sess: (seen_modes.append(sess.input_mode), orig_run(code, sess))[1])
+    assert browser_cli.main(["run", "--fast", "-c", "pass"]) == 0
+    assert browser_cli.main(["run", "--human", "-c", "pass"]) == 0
+    assert browser_cli.main(["run", "-c", "pass"]) == 0
+    assert seen_modes == ["fast", "human", "auto"]
+    assert browser_cli.main(["run", "--fast", "--human", "-c", "pass"]) == 1
 
 
 def test_click_does_not_repeat_an_unacknowledged_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -279,6 +446,60 @@ def test_missing_snapshot_locator_does_not_retry_unchanged_refs(monkeypatch, met
     with pytest.raises(BrowserCLIError) as error:
         getattr(session, method)(*args)
     assert error.value.code == "ELEMENT_NOT_FOUND"
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+def test_missing_ref_does_not_retry_or_renumber_other_refs(tmp_path, monkeypatch, replacement):
+    client = _FakeClient()
+    cache = tmp_path / "refs.json"
+    session = MoltskinBrowserSession(client, profile_id="p1", refs_store_path=cache)
+    session.snapshot_text()
+    snapshot = client.snapshot
+
+    def changed(*args, **kwargs):
+        data = snapshot(*args, **kwargs)
+        if replacement:
+            data["elements"][0]["label"] = "Different action"
+        else:
+            data["elements"].pop(0)
+        return data
+
+    monkeypatch.setattr(client, "snapshot", changed)
+    monkeypatch.setattr(time, "sleep", lambda _: pytest.fail("should not wait on stale ref"))
+    client.fail_click_times = 1
+    with pytest.raises(BrowserCLIError, match="snapshot_text") as error:
+        session.click("@e1")
+    assert error.value.code == "ELEMENT_NOT_FOUND"
+    assert client.calls.count(("click", "a#more")) == 1
+    resumed = MoltskinBrowserSession(client, profile_id="p1", refs_store_path=cache)
+    for s in (session, resumed):
+        with pytest.raises(BrowserCLIError, match="Unknown ref"):
+            s.resolve_target("@1")
+        assert s.resolve_target("@3") == "button.go"
+
+
+def test_wait_states_and_viewport_apply_to_batch_steps(monkeypatch):
+    client = _FakeClient()
+    snapshot = client.snapshot
+    received = []
+
+    def scoped(pid, **kwargs):
+        received.append(kwargs["scope"])
+        return {**snapshot(pid, **kwargs), "scope": "viewport"}
+
+    def wait(pid, **kwargs):
+        received.append((kwargs["state"], kwargs["selector"]))
+        return {"matched": True}
+
+    monkeypatch.setattr(client, "snapshot", scoped)
+    monkeypatch.setattr(client, "wait_for", wait, raising=False)
+    session = MoltskinBrowserSession(client, profile_id="p1")
+    execute_steps(session, [
+        {"action": "snapshot_text", "scope": "viewport"},
+        {"action": "wait_for", "target": "@3", "state": "hidden"},
+    ])
+    session.wait_for("#hidden", state="attached")
+    assert received == ["viewport", ("hidden", "button.go"), ("attached", "#hidden")]
 
 
 def test_api_help_and_install_skills(tmp_path: Path) -> None:

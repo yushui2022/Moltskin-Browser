@@ -75,6 +75,19 @@ def test_profile_identity_list_preserves_filters_order_and_page(api):
     assert compact["total"] == 3
 
 
+def test_profile_name_lookup_skips_unrelated_processes(api, monkeypatch):
+    from moltskin.services.core import launcher
+
+    calls = []
+    monkeypatch.setattr(launcher, "reap_stale", lambda: calls.append(1))
+    uri = "/api/v1/profiles"
+    api.get(uri, params={"identity_only": True}).raise_for_status()
+    assert not calls
+    for params in ({"identity_only": True, "status": "running"}, {"identity_only": True, "sort": "status"}, {}):
+        api.get(uri, params=params).raise_for_status()
+    assert len(calls) == 3
+
+
 def test_profile_model_and_export_field_sets_match(api):
     profile_fields = set(main.ProfileCreate.model_fields)
     update_fields = set(main.ProfileUpdate.model_fields)

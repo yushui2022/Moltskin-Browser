@@ -8,6 +8,7 @@ from threading import Thread
 import pytest
 
 from chromium.native import default_binary
+from moltskin._platforms import current
 from moltskin.services.core import cdp, cdp_async, frame_controls
 
 
@@ -50,7 +51,9 @@ def test_visible_oopif_controls_and_stale_refs(tmp_path, use_async):
     <button onclick="parent.postMessage(document.querySelector('input').value, '*')"><span>Send note</span></button>
     <button hidden>Hidden control</button>
     """
-    binary = os.getenv("MOLTSKIN_CHROMIUM_BINARY") or default_binary()
+    from pathlib import Path
+
+    binary = current.resolve_chromium_binary(Path(os.getenv("MOLTSKIN_CHROMIUM_BINARY") or default_binary()))
     with serve_html(child) as child_port:
         child_origin = f"http://localhost:{child_port}"
         parent = f"""
@@ -68,6 +71,7 @@ def test_visible_oopif_controls_and_stale_refs(tmp_path, use_async):
                     "--headless",
                     "--no-first-run",
                     "--no-default-browser-check",
+                    *current.disposable_keychain_args(),
                     "about:blank",
                 ],
                 stdout=subprocess.DEVNULL,
@@ -81,6 +85,7 @@ def test_visible_oopif_controls_and_stale_refs(tmp_path, use_async):
                     return getattr(cdp, name)(tmp_path, *args, **kwargs)
 
                 tab = invoke("navigate", f"http://127.0.0.1:{parent_port}/")["target_id"]
+                assert invoke("snapshot", target_id=tab, scope="viewport")["elements"] == []
                 data = invoke("snapshot", target_id=tab)
                 widgets = {e["label"]: e for e in data["elements"]}
                 assert set(widgets) == {"Embedded note", "Send note"}
@@ -88,6 +93,8 @@ def test_visible_oopif_controls_and_stale_refs(tmp_path, use_async):
                 field = widgets["Embedded note"]["selector"]
                 button = widgets["Send note"]["selector"]
                 assert invoke("fill", field, "T4 worked", target_id=tab, humanize_input=False)["verified"]
+                visible = invoke("snapshot", target_id=tab, scope="viewport")
+                assert {el["label"] for el in visible["elements"]} == set(widgets)
                 assert invoke("click", button, target_id=tab, humanize_input=False)["clicked"]
                 assert (
                     invoke("evaluate", "document.querySelector('output').textContent", target_id=tab)["result"]

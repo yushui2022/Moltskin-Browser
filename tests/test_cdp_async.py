@@ -284,6 +284,45 @@ def test_dispatch_respects_sync_monkeypatch(monkeypatch, tmp_path):
     assert called["kw"]["max_elements"] == 50
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_wait_during_navigation_does_not_follow_a_different_tab(closed, monkeypatch):
+    from moltskin.services.core import cdp_ops
+    from moltskin.services.core.cdp_ops import runner
+
+    class Session:
+        attempts = 0
+
+        def attach_page(self, target_id):
+            assert not target_id
+            return "session", {"target_id": "original"}
+
+        def eval_isolated(self, sid, expression):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise cdp.CDPError("CDP_COMMAND_ERROR", "context lost")
+            return {"matched": True, "url": "https://example.test"}
+
+        def resolve_page_target(self, target_id, *, create_if_empty):
+            assert target_id == "original" and not create_if_empty
+            if closed:
+                raise cdp.CDPError("TARGET_NOT_FOUND", "closed", 404)
+            return {"target_id": target_id}
+
+    session = Session()
+    waits = []
+    monkeypatch.setattr(runner.time, "sleep", waits.append)
+    operation = cdp_ops.wait_for_op(selector="#ready")
+    if closed:
+        with pytest.raises(cdp.CDPError) as exc:
+            cdp_ops.run_sync(session, operation)
+        assert exc.value.code == "TARGET_NOT_FOUND"
+        assert not waits
+        assert session.attempts == 1
+    else:
+        assert cdp_ops.run_sync(session, operation)["target_id"] == "original"
+        assert session.attempts == 2
+
+
 def test_async_and_sync_capture_network_json_loopback(tmp_path):
     """Both cdp.capture_network_json and cdp_async.capture_network_json passively read JSON without Runtime.enable."""
     async def _run():

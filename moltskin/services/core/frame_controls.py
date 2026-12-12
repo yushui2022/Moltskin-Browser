@@ -125,7 +125,9 @@ def _ax_properties(node):
     return {prop["name"]: prop.get("value", {}).get("value") for prop in node.get("properties", [])}
 
 
-def append_widgets(main_sid: str, target_id: str, hosts: list[str], elements: list[dict], cap: int):
+def append_widgets(
+    main_sid: str, target_id: str, hosts: list[str], elements: list[dict], cap: int, viewport: dict | None = None
+):
     document = yield _Command(main_sid, "DOM.getDocument", {"depth": 0})
     for selector in hosts:
         if len(elements) >= cap:
@@ -145,6 +147,11 @@ def append_widgets(main_sid: str, target_id: str, hosts: list[str], elements: li
                 continue
             outer = yield from _content_box(main_sid, owner)
             size = yield from _viewport(sid)
+            if viewport:
+                left, right = max(0, min(outer[::2])), min(viewport["width"], max(outer[::2]))
+                top, bottom = max(0, min(outer[1::2])), min(viewport["height"], max(outer[1::2]))
+                if right <= left or bottom <= top:
+                    continue
             tree = yield _Command(sid, "Accessibility.getFullAXTree")
             for item in tree["nodes"]:
                 role = item["role"]["value"]
@@ -159,6 +166,11 @@ def append_widgets(main_sid: str, target_id: str, hosts: list[str], elements: li
                     raise
                 rect = _bounds([_point(outer, size, x, y) for x, y in zip(child[::2], child[1::2])])
                 if rect["width"] <= 1 or rect["height"] <= 1:
+                    continue
+                if viewport and (
+                    rect["x"] >= right or rect["x"] + rect["width"] <= left
+                    or rect["y"] >= bottom or rect["y"] + rect["height"] <= top
+                ):
                     continue
                 entry = {
                     "selector": f"{PREFIX}{target_id}:{frame_id}:{loader}:{backend}",

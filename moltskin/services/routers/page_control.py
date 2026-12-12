@@ -13,9 +13,18 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
+from moltskin.input_mode import parse_request_input_mode
+
 from ..core import cdp, cdp_async, live_view, social_ops
 
 router = APIRouter()
+
+
+def _payload_input_mode(body: dict[str, Any] | None) -> str:
+    try:
+        return parse_request_input_mode(body, default="auto")
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_INPUT_MODE", "message": str(exc)}) from exc
 
 
 def _running_chromium_dir(profile_id: str):
@@ -126,6 +135,7 @@ async def snapshot_profile_page(profile_id: str, payload: dict[str, Any] | None 
                 include_text=bool(body.get("include_text", True)),
                 text_offset=body.get("text_offset", 0),
                 requested_fields=body.get("requested_fields"),
+                scope=str(body.get("scope") or "all"),
             )
         }
     except cdp.CDPError as exc:
@@ -150,7 +160,7 @@ async def click_profile_page(profile_id: str, payload: dict[str, Any]):
                 target_id=str(payload.get("target_id") or ""),
                 button=str(payload.get("button") or "left"),
                 click_count=int(payload.get("click_count") or 1),
-                humanize_input=bool(payload.get("humanize", True)),
+                humanize_input=_payload_input_mode(payload),
                 speed=float(payload.get("speed") or 1.0),
                 dialog=str(dialog) if dialog is not None else None,
                 prompt_text=str(payload.get("prompt_text") or ""),
@@ -173,7 +183,7 @@ async def fill_profile_page(profile_id: str, payload: dict[str, Any]):
                 target_id=str(payload.get("target_id") or ""),
                 clear=bool(payload.get("clear", True)),
                 submit=bool(payload.get("submit", False)),
-                humanize_input=bool(payload.get("humanize", True)),
+                humanize_input=_payload_input_mode(payload),
                 speed=float(payload.get("speed") or 1.0),
             )
         }
@@ -220,7 +230,7 @@ async def press_profile_page(profile_id: str, payload: dict[str, Any]):
                 directory,
                 str(payload.get("key") or ""),
                 target_id=str(payload.get("target_id") or ""),
-                humanize_input=bool(payload.get("humanize", True)),
+                humanize_input=_payload_input_mode(payload),
                 speed=float(payload.get("speed") or 1.0),
             )
         }
@@ -351,7 +361,7 @@ async def download_from_profile_page(profile_id: str, payload: dict[str, Any]):
                     x=float(x) if x is not None else None,
                     y=float(y) if y is not None else None,
                     target_id=str(payload.get("target_id") or ""),
-                    humanize_input=bool(payload.get("humanize", True)),
+                    humanize_input=_payload_input_mode(payload),
                     speed=float(payload.get("speed") or 1.0),
                     timeout=float(payload.get("timeout") or 30.0),
                 )
@@ -427,7 +437,7 @@ async def move_profile_mouse(profile_id: str, payload: dict[str, Any]):
                 float(payload["x"]),
                 float(payload["y"]),
                 target_id=str(payload.get("target_id") or ""),
-                humanize_input=bool(payload.get("humanize", True)),
+                humanize_input=_payload_input_mode(payload),
                 speed=float(payload.get("speed") or 1.0),
             )
         }
@@ -561,7 +571,7 @@ async def hover_profile_page(profile_id: str, payload: dict[str, Any]):
                 x=float(x) if x is not None else None,
                 y=float(y) if y is not None else None,
                 target_id=str(payload.get("target_id") or ""),
-                humanize_input=bool(payload.get("humanize", True)),
+                humanize_input=_payload_input_mode(payload),
                 speed=float(payload.get("speed") or 1.0),
             )
         }
@@ -588,7 +598,7 @@ async def drag_profile_page(profile_id: str, payload: dict[str, Any]):
                 target_x=float(tx) if tx is not None else None,
                 target_y=float(ty) if ty is not None else None,
                 target_id=str(payload.get("target_id") or ""),
-                humanize_input=bool(payload.get("humanize", True)),
+                humanize_input=_payload_input_mode(payload),
                 speed=float(payload.get("speed") or 1.0),
             )
         }
@@ -614,7 +624,7 @@ async def scroll_profile_page(profile_id: str, payload: dict[str, Any] | None = 
                 x=float(x) if x is not None else None,
                 y=float(y) if y is not None else None,
                 target_id=str(body.get("target_id") or ""),
-                humanize_input=bool(body.get("humanize", True)),
+                humanize_input=_payload_input_mode(body),
                 speed=float(body.get("speed") or 1.0),
             )
         }

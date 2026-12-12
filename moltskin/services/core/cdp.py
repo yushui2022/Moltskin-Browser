@@ -472,6 +472,7 @@ def snapshot(
     include_text: bool = True,
     text_offset: int = 0,
     requested_fields: list[str] | None = None,
+    scope: str = "all",
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
         return cdp_ops.run_sync(
@@ -482,6 +483,7 @@ def snapshot(
                 include_text=include_text,
                 text_offset=text_offset,
                 requested_fields=requested_fields,
+                scope=scope,
             ),
         )
 
@@ -495,7 +497,7 @@ def click(
     target_id: str = "",
     button: str = "left",
     click_count: int = 1,
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
     dialog: str | None = None,
     prompt_text: str = "",
@@ -526,7 +528,7 @@ def fill(
     target_id: str = "",
     clear: bool = True,
     submit: bool = False,
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     if not selector:
@@ -552,7 +554,7 @@ def move_mouse(
     y: float,
     *,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
@@ -569,7 +571,7 @@ def hover(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
@@ -591,7 +593,7 @@ def drag(
     target_x: float | None = None,
     target_y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
@@ -620,7 +622,7 @@ def scroll(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
@@ -687,7 +689,7 @@ def press_key(
     key: str,
     *,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
@@ -734,7 +736,7 @@ def download_click(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
     timeout: float = 30.0,
 ) -> dict[str, Any]:

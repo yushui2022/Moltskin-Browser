@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from ..cdp_common import CDPError
-from .input_ops import dispatch_click_op, locate_control_op
+from .input_ops import dispatch_click_op, locate_control_op, resolve_target_input_mode
 from .runner import attach_page, call, recv_event, send_async
 
 
@@ -36,19 +36,21 @@ def download_click_op(
     x: float | None = None,
     y: float | None = None,
     target_id: str = "",
-    humanize_input: bool = True,
+    humanize_input: bool | str | None = True,
     speed: float = 1.0,
     wait_sec: float = 30.0,
 ):
     """Keep a single CDP WebSocket open across setDownloadBehavior -> click -> downloadProgress(completed)."""
     sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
     yield call(
         "Browser.setDownloadBehavior",
         {"behavior": "allow", "downloadPath": str(dl_dir), "eventsEnabled": True},
     )
     tw, vw, vh = 36.0, 1280.0, 800.0
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=humanize_input)
+        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
         if pos is None:
             raise CDPError("ELEMENT_NOT_FOUND", f"未找到下载触发元素：{selector}", 404)
         if pos.get("hidden"):
@@ -67,7 +69,7 @@ def download_click_op(
         target["target_id"],
         cx,
         cy,
-        humanized=humanize_input,
+        humanized=use_human,
         speed=speed,
         target_width=tw,
         viewport_w=vw,
@@ -112,6 +114,9 @@ def download_click_op(
                 "name": chosen.name,
                 "size": chosen.stat().st_size,
                 "dir": str(dl_dir),
+                "humanized": use_human,
+                "input_mode": decision.mode,
+                "input_mode_reason": decision.reason,
             }
     raise CDPError("DOWNLOAD_TIMEOUT", f"等待文件下载超时（{wait_sec:.1f}s）：{dl_dir}", 408)
 

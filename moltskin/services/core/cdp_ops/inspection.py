@@ -17,8 +17,11 @@ def snapshot_op(
     include_text: bool = True,
     text_offset: int = 0,
     requested_fields: list[str] | None = None,
+    scope: str = "all",
 ):
     cap = max(1, min(int(max_elements), 500))
+    if scope not in ("all", "viewport"):
+        raise CDPError("INVALID_SNAPSHOT_SCOPE", "scope 须为 all 或 viewport")
     if type(text_offset) is not int or not 0 <= text_offset <= 2**53 - 1:
         raise CDPError("INVALID_TEXT_OFFSET", "text_offset 必须为非负安全整数")
     fields = normalize_snapshot_fields(requested_fields)
@@ -26,6 +29,7 @@ def snapshot_op(
         raise CDPError("INVALID_SNAPSHOT_FIELDS", "核对正文字段需要开启 include_text")
     script = (
         _SNAPSHOT_JS.replace("__MAX_ELEMENTS__", str(cap))
+        .replace("__VIEWPORT_ONLY__", "true" if scope == "viewport" else "false")
         .replace("__INCLUDE_TEXT__", "true" if include_text else "false")
         .replace("__TEXT_OFFSET__", str(text_offset))
         .replace("__REQUESTED_FIELDS__", json.dumps(fields))
@@ -35,8 +39,11 @@ def snapshot_op(
     if not isinstance(data, dict) or not isinstance(data.get("text"), str) or not data.get("url"):
         raise CDPError("SNAPSHOT_UNAVAILABLE", "页面未返回正文快照和 URL")
     hosts = data.pop("opaque_frames", [])
+    if scope == "viewport":
+        data["scope"] = scope
     if hosts and len(data["elements"]) < cap:
-        yield frame_op(frame_controls.append_widgets(sid, target["target_id"], hosts, data["elements"], cap))
+        viewport = data["viewport"] if scope == "viewport" else None
+        yield frame_op(frame_controls.append_widgets(sid, target["target_id"], hosts, data["elements"], cap, viewport))
     return {"target_id": target["target_id"], **data}
 
 

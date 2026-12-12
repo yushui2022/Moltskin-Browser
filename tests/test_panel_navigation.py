@@ -1546,6 +1546,7 @@ def test_snapshot_unicode_boundaries_in_form_fields(panel):
             document.querySelector('iframe').contentDocument.body.innerText = text(599);
         }""")
         script = (_SNAPSHOT_JS.replace("__MAX_ELEMENTS__", "30").replace("__INCLUDE_TEXT__", "true")
+                  .replace("__VIEWPORT_ONLY__", "false")
                   .replace("__TEXT_OFFSET__", "0").replace("__REQUESTED_FIELDS__", "[]"))
         snap = json.loads(page.evaluate("() => JSON.stringify(" + script + ")"))
         JSONResponse({"data": snap})

@@ -115,7 +115,7 @@ def wait_for_op(
     find_expr = _find_element_iife(sel) if sel else "null"
     url_expr = f"location.href.includes({json.dumps(url_sub)})" if url_sub else "true"
     check_script = f"""
-    (() => {{
+    () => {{
       const urlOk = {url_expr};
       if (!urlOk) return {{ matched: false, url: location.href, title: document.title || '' }};
       const textNeedle = {json.dumps(txt)};
@@ -140,15 +140,50 @@ def wait_for_op(
         if (!selOk) return {{ matched: false, url: location.href, title: document.title || '' }};
       }}
       return {{ matched: true, url: location.href, title: document.title || '' }};
-    }})()
+    }}
+    """
+    # Keep short waits inside the isolated world. DOM changes wake the check;
+    # CSS transitions, nested roots and URL changes still get a periodic check.
+    # Return to CDP regularly, and immediately if the tab becomes backgrounded
+    # (Chromium throttles timers there). No listener survives a completed wait.
+    observe = """
+    (check, budget) => {
+      const initial = check();
+      if (initial.matched || document.hidden || budget <= 0) return initial;
+      return new Promise(resolve => {
+        let queued;
+        const finish = result => {
+          observer.disconnect();
+          clearTimeout(queued);
+          clearTimeout(end);
+          clearInterval(poll);
+          document.removeEventListener('visibilitychange', visibility);
+          resolve({...result, observed: true});
+        };
+        const test = () => {
+          const result = check();
+          if (result.matched) finish(result);
+        };
+        const visibility = () => finish(check());
+        const observer = new MutationObserver(() => {
+          if (!queued) queued = setTimeout(() => { queued = 0; test(); }, 10);
+        });
+        observer.observe(document, {childList: true, attributes: true, characterData: true, subtree: true});
+        document.addEventListener('visibilitychange', visibility);
+        const poll = setInterval(test, 80);
+        const end = setTimeout(() => finish(check()), budget);
+      });
+    }
     """
     started = time.monotonic()
     deadline = started + wait_sec
     last_info: dict[str, Any] = {}
+    yield set_deadline(deadline)
     sid, target = yield attach_page(target_id)
-    while True:
+    while time.monotonic() < deadline:
+        budget_ms = max(0, min(500, int((deadline - time.monotonic()) * 1000) - 8))
         try:
-            res = yield eval_isolated(sid, check_script)
+            res = yield eval_isolated(sid, f"({observe})({check_script}, {budget_ms})")
             if isinstance(res, dict):
                 last_info = res
                 if res.get("matched"):
@@ -159,15 +194,22 @@ def wait_for_op(
                         "title": res.get("title", ""),
                         "elapsed_ms": int((time.monotonic() - started) * 1000),
                     }
-        except CDPError:
-            pass
-        if time.monotonic() >= deadline:
-            raise CDPError(
-                "WAIT_TIMEOUT",
-                f"等待页面条件超时（{wait_sec:.1f}s）：当前 URL={last_info.get('url', '')}",
-                408,
-            )
-        yield sleep(0.08)
+                if res.get("observed"):
+                    continue
+        except CDPError as exc:
+            if exc.code == "CDP_TIMEOUT":
+                break
+            if exc.code != "CDP_COMMAND_ERROR":
+                raise
+            # Navigation can replace the execution context. Retry only while
+            # that same tab exists, even when the caller didn't specify an ID.
+            yield resolve_page_target(target["target_id"], create_if_empty=False)
+        yield sleep(min(0.08, max(0, deadline - time.monotonic())))
+    raise CDPError(
+        "WAIT_TIMEOUT",
+        f"等待页面条件超时（{wait_sec:.1f}s）：当前 URL={last_info.get('url', '')}",
+        408,
+    )
 
 
 def navigate_history_op(

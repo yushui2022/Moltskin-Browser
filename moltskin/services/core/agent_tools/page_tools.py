@@ -7,6 +7,8 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+from moltskin.input_mode import parse_request_input_mode
+
 from .. import cdp, db, live_view, social_accounts
 from ..agent_memory import _profile_brief, _strip_dir, upsert_window_memory
 from ..agent_providers import AgentError, get_agent_config
@@ -20,6 +22,13 @@ from .common import (
     redact_pii_for_cloud_llm,
 )
 from .gates import _EPHEMERAL_AUTOFILL, _EPHEMERAL_AUTOFILL_LOCK, _is_high_impact_or_publish
+
+def _tool_input_mode(args: dict[str, Any], *, default: str = "auto") -> str:
+    try:
+        return parse_request_input_mode(args, default=default)  # type: ignore[arg-type]
+    except ValueError as exc:
+        raise AgentError(str(exc)) from exc
+
 
 def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
@@ -44,8 +53,16 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
-    res = cdp.snapshot(pdir, max_elements=60, target_id=args.get("target_id", ""), text_offset=args.get("text_offset", 0),
-                       requested_fields=args.get("requested_fields"))
+    scope = str(args.get("scope") or "all")
+    snap_kw: dict[str, Any] = {
+        "max_elements": 60,
+        "target_id": args.get("target_id", ""),
+        "text_offset": args.get("text_offset", 0),
+        "requested_fields": args.get("requested_fields"),
+    }
+    if scope != "all":
+        snap_kw["scope"] = scope
+    res = cdp.snapshot(pdir, **snap_kw)
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid, target_id=res["target_id"])
     mem = None
     if res.get("url"):
@@ -94,13 +111,20 @@ def _tool_screenshot_page(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_wait_for_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
-    res = cdp.wait_for(
-        pdir,
-        selector=args.get("selector") or None,
-        text=args.get("text") or None,
-        timeout=min(float(args.get("timeout") or 8.0), 25.0),
-    )
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    wait_kw: dict[str, Any] = {
+        "selector": args.get("selector") or None,
+        "text": args.get("text") or None,
+        "timeout": min(float(args.get("timeout") or 8.0), 25.0),
+    }
+    if args.get("url_contains"):
+        wait_kw["url_contains"] = str(args["url_contains"])
+    state = str(args.get("state") or "visible")
+    if state != "visible":
+        wait_kw["state"] = state
+    if args.get("target_id"):
+        wait_kw["target_id"] = str(args["target_id"])
+    res = cdp.wait_for(pdir, **wait_kw)
+    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid, target_id=str(res.get("target_id") or ""))
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": res,
@@ -217,6 +241,7 @@ def _tool_type_text_human(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
     text = str(args.get("text") or "")
+    input_mode = _tool_input_mode(args, default="auto")
     res = social_accounts.paste_as_human_typing(
         str(pdir),
         text,
@@ -224,14 +249,21 @@ def _tool_type_text_human(args: dict[str, Any]) -> dict[str, Any]:
         clear=bool(args.get("clear", False)),
         submit=False,
         speed=1.2,
+        humanize_input=input_mode,
     )
+    used_human = bool(res.get("humanized", True))
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
     cur = live_view.live_manager.get_last_cursor(pid)
-    _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"拟人输入文案「{text[:42]}{'…' if len(text) > 42 else ''}」")
+    action_label = "拟人输入" if used_human else "快速输入"
+    _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"{action_label}文案「{text[:42]}{'…' if len(text) > 42 else ''}」")
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": {**res, "actual_typed_text": text},
-        "summary": f"已拟人逐字输入 {len(text)} 个字符（零剪贴板粘贴事件）",
+        "summary": (
+            f"已拟人逐字输入 {len(text)} 个字符（零剪贴板粘贴事件）"
+            if used_human
+            else f"已快速输入 {len(text)} 个字符（零剪贴板粘贴事件）"
+        ),
         "preview_image": snap,
         "window_frames": [{"profile": prof_pub, "preview_image": snap}] if (snap and prof_pub) else [],
         "cursors": {pid: cur} if cur else {},
@@ -245,8 +277,10 @@ def _tool_click_element(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
     sel = str(args.get("selector") or "")
-    res = cdp.click(pdir, selector=sel, humanize_input=True, speed=1.05)
-    time.sleep(0.32)
+    input_mode = _tool_input_mode(args, default="auto")
+    res = cdp.click(pdir, selector=sel, humanize_input=input_mode, speed=1.05)
+    used_human = bool(res.get("humanized", True))
+    time.sleep(0.32 if used_human else 0.05)
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
     cur = live_view.live_manager.get_last_cursor(pid)
     if _is_high_impact_or_publish("click_element", args):
@@ -254,7 +288,7 @@ def _tool_click_element(args: dict[str, Any]) -> dict[str, Any]:
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": res,
-        "summary": f"已拟人点击 {sel}",
+        "summary": f"已{'拟人' if used_human else '快速'}点击 {sel}",
         "preview_image": snap,
         "window_frames": [{"profile": prof_pub, "preview_image": snap}] if (snap and prof_pub) else [],
         "cursors": {pid: cur} if cur else {},
@@ -268,7 +302,8 @@ def _tool_scroll_page(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
     dy = float(args.get("delta_y") if args.get("delta_y") is not None else 520.0)
-    res = cdp.scroll(pdir, delta_y=dy, humanize_input=True, speed=1.15)
+    input_mode = _tool_input_mode(args, default="auto")
+    res = cdp.scroll(pdir, delta_y=dy, humanize_input=input_mode, speed=1.15)
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
     cur = live_view.live_manager.get_last_cursor(pid)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
@@ -288,8 +323,10 @@ def _tool_press_key(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=120)
     key = str(args.get("key") or "Enter")
-    res = cdp.press_key(pdir, key, humanize_input=True, speed=1.15)
-    time.sleep(0.25)
+    input_mode = _tool_input_mode(args, default="auto")
+    res = cdp.press_key(pdir, key, humanize_input=input_mode, speed=1.15)
+    used_human = bool(res.get("humanized", True))
+    time.sleep(0.25 if used_human else 0.05)
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
     cur = live_view.live_manager.get_last_cursor(pid)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
@@ -309,6 +346,7 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
 
     pid = str(args["profile_id"])
     steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+    batch_mode = _tool_input_mode(args, default="auto")
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=120)
 
@@ -319,6 +357,9 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
         def new_page(self, _pid: str, url: str = "about:blank") -> dict[str, Any]:
             safe_url = "about:blank" if url == "about:blank" else _validate_agent_navigation_url(url)
             return cdp.new_page(pdir, url=safe_url)
+
+        def activate_page(self, _pid: str, target_id: str = "") -> dict[str, Any]:
+            return cdp.activate_page(pdir, target_id=target_id)
 
         def close_page(self, _pid: str, target_id: str) -> dict[str, Any]:
             return cdp.close_page(pdir, target_id)
@@ -334,12 +375,17 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
             )
 
         def snapshot(self, _pid: str, **kw: Any) -> dict[str, Any]:
-            return cdp.snapshot(
-                pdir,
-                target_id=str(kw.get("target_id") or ""),
-                max_elements=int(kw.get("max_elements", 80)),
-                include_text=bool(kw.get("include_text", True)),
-            )
+            snap_kw: dict[str, Any] = {
+                "target_id": str(kw.get("target_id") or ""),
+                "max_elements": int(kw.get("max_elements", 80)),
+                "include_text": bool(kw.get("include_text", True)),
+                "scope": str(kw.get("scope") or "all"),
+            }
+            if kw.get("text_offset"):
+                snap_kw["text_offset"] = int(kw["text_offset"])
+            if kw.get("requested_fields") is not None:
+                snap_kw["requested_fields"] = kw["requested_fields"]
+            return cdp.snapshot(pdir, **snap_kw)
 
         def click(self, _pid: str, selector: str | None = None, **kw: Any) -> dict[str, Any]:
             return cdp.click(
@@ -348,8 +394,8 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 target_id=str(kw.get("target_id") or ""),
                 button=str(kw.get("button") or "left"),
                 click_count=int(kw.get("click_count", 1)),
-                humanize_input=bool(kw.get("humanize", True)),
-                speed=1.15,
+                humanize_input=parse_request_input_mode(kw, default=batch_mode),
+                speed=float(kw.get("speed") or 1.15),
             )
 
         def fill(self, _pid: str, selector: str, value: str, **kw: Any) -> dict[str, Any]:
@@ -360,8 +406,8 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 target_id=str(kw.get("target_id") or ""),
                 clear=bool(kw.get("clear", True)),
                 submit=bool(kw.get("submit", False)),
-                humanize_input=bool(kw.get("humanize", True)),
-                speed=1.15,
+                humanize_input=parse_request_input_mode(kw, default=batch_mode),
+                speed=float(kw.get("speed") or 1.15),
             )
 
         def hover(self, _pid: str, selector: str | None = None, **kw: Any) -> dict[str, Any]:
@@ -369,8 +415,8 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 pdir,
                 selector=selector,
                 target_id=str(kw.get("target_id") or ""),
-                humanize_input=bool(kw.get("humanize", True)),
-                speed=1.15,
+                humanize_input=parse_request_input_mode(kw, default=batch_mode),
+                speed=float(kw.get("speed") or 1.15),
             )
 
         def press_key(self, _pid: str, key: str, **kw: Any) -> dict[str, Any]:
@@ -378,8 +424,8 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 pdir,
                 key,
                 target_id=str(kw.get("target_id") or ""),
-                humanize_input=bool(kw.get("humanize", True)),
-                speed=1.15,
+                humanize_input=parse_request_input_mode(kw, default=batch_mode),
+                speed=float(kw.get("speed") or 1.15),
             )
 
         def scroll(self, _pid: str, **kw: Any) -> dict[str, Any]:
@@ -388,8 +434,8 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 delta_x=float(kw.get("delta_x", 0.0)),
                 delta_y=float(kw.get("delta_y", 600.0)),
                 target_id=str(kw.get("target_id") or ""),
-                humanize_input=bool(kw.get("humanize", True)),
-                speed=1.15,
+                humanize_input=parse_request_input_mode(kw, default=batch_mode),
+                speed=float(kw.get("speed") or 1.15),
             )
 
         def wait_for(self, _pid: str, **kw: Any) -> dict[str, Any]:
@@ -398,14 +444,15 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 selector=str(kw.get("selector") or ""),
                 text=str(kw.get("text") or ""),
                 url_contains=str(kw.get("url_contains") or ""),
+                state=str(kw.get("state") or "visible"),
                 timeout=float(kw.get("timeout", 15.0)),
                 target_id=str(kw.get("target_id") or ""),
             )
 
-    sess = browser_cli.MoltskinBrowserSession(_LocalCDPClient(), profile_id=pid, pace=True)  # type: ignore[arg-type]
+    sess = browser_cli.MoltskinBrowserSession(_LocalCDPClient(), profile_id=pid, input_mode=batch_mode)  # type: ignore[arg-type]
     try:
         rep = browser_cli.execute_steps(sess, steps)
-    except browser_cli.BrowserCLIError as exc:
+    except (browser_cli.BrowserCLIError, ValueError) as exc:
         raise AgentError(str(exc)) from exc
 
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)

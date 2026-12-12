@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from moltskin.client import MoltskinClient, MoltskinError, detect_caller_agent
+from moltskin.input_mode import InputMode, normalize_input_mode, parse_request_input_mode, resolve_input_mode
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SOURCE_DIR = ROOT / "skills" / "moltskin-browser"
@@ -94,28 +95,28 @@ API_SCHEMA: dict[str, dict[str, str]] = {
         ),
     },
     "interact": {
-        "click(target=None, x=None, y=None, button='left', click_count=1, humanize=True, speed=1.0, dialog=None, prompt_text='', retries=3)": (
-            "Click @N, a locator, selector, or (x, y). Returns new tabs in popups. "
-            "Pass dialog='accept'|'dismiss' for an expected dialog. An unexpected dialog is dismissed and reported as UNEXPECTED_DIALOG."
+        "click(target=None, x=None, y=None, button='left', click_count=1, humanize=None, speed=1.0, dialog=None, prompt_text='', retries=3)": (
+            "Click @N, a locator, selector, or (x, y). Follows session input_mode (default 'auto': biometric on social/high-risk sites, fast on normal tasks) unless humanize=True/False/'fast'/'human'. "
+            "Returns new tabs in popups. Pass dialog='accept'|'dismiss' for an expected dialog."
         ),
-        "fill(target, value, clear=True, submit=False, humanize=True, speed=1.0, retries=3)": (
+        "fill(target, value, clear=True, submit=False, humanize=None, speed=1.0, retries=3)": (
             "Fill input/textarea/select resolved via @N, loc=..., or selector (with post-fill verification & recovery)."
         ),
-        "select_option(target, value, humanize=True, retries=3)": "Select a <select> option by value or visible label.",
+        "select_option(target, value, humanize=None, retries=3)": "Select a <select> option by value or visible label.",
         "upload(target, files)": "Upload one or more local file paths into an <input type='file'>.",
-        "hover(target=None, x=None, y=None, humanize=True, speed=1.0, retries=2)": "Hover over element or (x, y) coordinates.",
-        "move_mouse(x, y, humanize=True, speed=1.0)": "Move mouse cursor to viewport (x, y) coordinates.",
-        "drag(source=None, target=None, source_x=None, source_y=None, target_x=None, target_y=None, humanize=True, speed=1.0)": (
+        "hover(target=None, x=None, y=None, humanize=None, speed=1.0, retries=2)": "Hover over element or (x, y) coordinates.",
+        "move_mouse(x, y, humanize=None, speed=1.0)": "Move mouse cursor to viewport (x, y) coordinates.",
+        "drag(source=None, target=None, source_x=None, source_y=None, target_x=None, target_y=None, humanize=None, speed=1.0)": (
             "Drag and drop between two selectors/@N refs or (x, y) coordinate pairs."
         ),
-        "press(key, humanize=True, speed=1.0)": "Press keyboard key (e.g. 'Enter', 'Escape', 'Tab', 'Backspace').",
-        "scroll(delta_y=600, delta_x=0, target=None, x=None, y=None, humanize=True, speed=1.0)": "Scroll the active page or a specific container.",
+        "press(key, humanize=None, speed=1.0)": "Press keyboard key (e.g. 'Enter', 'Escape', 'Tab', 'Backspace').",
+        "scroll(delta_y=600, delta_x=0, target=None, x=None, y=None, humanize=None, speed=1.0)": "Scroll the active page or a specific container.",
         "handle_dialog(accept=True, prompt_text='')": "Accept or dismiss an already-open JS alert/confirm/prompt dialog.",
-        "wait_for_download(action, save_dir=None, timeout=30.0)": (
+        "wait_for_download(action, save_dir=None, timeout=30.0, humanize=None)": (
             "Configure download directory, invoke action (callable or target to click), wait for completion, and return {path, name, size}."
         ),
-        "wait_for(selector=None, text=None, url_contains=None, timeout=15.0)": (
-            "Wait until selector, visible text, or URL substring appears."
+        "wait_for(selector=None, text=None, url_contains=None, state='visible', timeout=15.0)": (
+            "Wait for a selector (visible, attached or hidden), page text or URL substring."
         ),
         "wait_for_human(reason='请完成人工验证', url_contains=None, selector=None, text=None, timeout=180.0)": (
             "Notify user to handle 2FA/login/CAPTCHA in the visible window and auto-resume once condition is met."
@@ -125,7 +126,8 @@ API_SCHEMA: dict[str, dict[str, str]] = {
         "log(*args)": "Print structured message to stdout.",
         "help(topic='')": "Print API reference (topics: profiles, tabs, inspect, interact, util).",
         "sleep(seconds)": "Pause briefly between steps.",
-        "set_pace(enabled)": "Toggle randomized inter-action human pacing.",
+        "set_input_mode(mode)": "Set input mode: 'auto' (social/high-risk biometric, normal fast), 'fast', or 'human'.",
+        "set_pace(enabled)": "Override randomized inter-action human pacing on/off.",
     },
 }
 
@@ -176,16 +178,55 @@ def _is_transient_error(exc: Exception) -> bool:
     return False
 
 
+def _same_tab_url(url_a: str, url_b: str) -> bool:
+    if url_a == url_b:
+        return True
+    a, b = urlparse(url_a), urlparse(url_b)
+    if a.scheme.lower() in ("http", "https") and a.scheme.lower() == b.scheme.lower():
+        if a.netloc.lower() != b.netloc.lower():
+            return False
+        if not any(c in url_a or c in url_b for c in "?#"):
+            return (a.path.rstrip("/") or "/") == (b.path.rstrip("/") or "/")
+        # Chromium inserts "/" before a query or fragment on a bare origin.
+        # Never strip a slash from the query or fragment itself.
+        return (
+            (a.path or "/") == (b.path or "/")
+            and a.params == b.params
+            and a.query == b.query
+            and a.fragment == b.fragment
+        )
+    if not any(c in url_a or c in url_b for c in "?#"):
+        return url_a.rstrip("/") == url_b.rstrip("/")
+    return False
+
+
 def _normalize_url_match(url_a: str, url_b: str) -> bool:
     if not url_a or not url_b:
         return False
-    if url_a.rstrip("/") == url_b.rstrip("/"):
+    if _same_tab_url(url_a, url_b):
         return True
     pa, pb = urlparse(url_a), urlparse(url_b)
-    if pa.scheme and pb.scheme and pa.netloc and pa.netloc == pb.netloc:
+    if pa.scheme and pa.scheme.lower() == pb.scheme.lower() and pa.netloc and pa.netloc.lower() == pb.netloc.lower():
         if (pa.path or "/").rstrip("/") == (pb.path or "/").rstrip("/"):
             return True
     return False
+
+
+def _choose_tab(tabs: list[dict[str, Any]], url: str) -> tuple[dict[str, Any] | None, bool]:
+    """Prefer an exact URL, then a trailing-slash normalized match, then same route, then a blank tab."""
+    same = related = blank = None
+    for tab in tabs:
+        current = str(tab.get("url") or "")
+        if current == url:
+            return tab, True
+        if same is None and current and _same_tab_url(current, url):
+            same = tab
+        if related is None and _normalize_url_match(current, url):
+            related = tab
+        if blank is None and current in ("", "about:blank", "chrome://newtab/", "chrome://new-tab-page/"):
+            blank = tab
+    chosen = same or related or blank
+    return chosen, (same is not None or related is not None)
 
 
 _REF_CACHE_TTL_SEC = 1800.0
@@ -310,6 +351,19 @@ class _RefCacheStore:
             return selected
         return None
 
+    def discard_ref(self, profile_id: str, target_id: str, ref: str, expected: dict[str, Any]) -> None:
+        def discard(data: dict[str, Any]) -> bool:
+            entry = data.get(profile_id)
+            targets = entry.get("targets") if isinstance(entry, dict) else None
+            target = targets.get(target_id) if isinstance(targets, dict) else None
+            refs = target.get("refs") if isinstance(target, dict) else None
+            if not isinstance(refs, dict) or refs.get(ref) != expected:
+                return False
+            del refs[ref]
+            return True
+
+        self._update(discard)
+
     def clear_target(self, profile_id: str, target_id: str = "") -> None:
         def clear(data: dict[str, Any]) -> bool:
             if not target_id:
@@ -336,7 +390,8 @@ class MoltskinBrowserSession:
         *,
         profile_id: str = "",
         target_id: str = "",
-        pace: bool = True,
+        pace: bool | None = None,
+        input_mode: str | None = None,
         output_stream: Any = None,
         persist_refs: bool = False,
         refs_store_path: Path | None = None,
@@ -344,7 +399,17 @@ class MoltskinBrowserSession:
         self.client = client
         self.active_profile_id = profile_id
         self.active_target_id = target_id
-        self.pace = pace
+        self.active_url: str = ""
+        if input_mode is not None and str(input_mode).strip():
+            self.input_mode: InputMode = normalize_input_mode(input_mode, default="auto")
+            self._pace_override: bool | None = bool(pace) if pace is not None else None
+        elif pace is not None:
+            self.input_mode = "human" if pace else "fast"
+            self._pace_override = bool(pace)
+        else:
+            self.input_mode = "auto"
+            self._pace_override = None
+        self._last_action_humanized: bool | None = None
         self._last_action_at: float = 0.0
         self._refs: dict[str, dict[str, Any]] = {}
         self._last_snapshot: dict[str, Any] | None = None
@@ -352,6 +417,55 @@ class MoltskinBrowserSession:
         self._ref_store: _RefCacheStore | None = _RefCacheStore(refs_store_path) if (persist_refs or refs_store_path) else None
         if self._ref_store is not None and self.active_profile_id:
             self._restore_persisted_state()
+
+    @property
+    def pace(self) -> bool:
+        if self._pace_override is not None:
+            return self._pace_override
+        return self._should_pace_for_mode(self.input_mode)
+
+    @pace.setter
+    def pace(self, enabled: bool) -> None:
+        self._pace_override = bool(enabled)
+
+    def _should_pace_for_mode(self, mode: InputMode) -> bool:
+        if mode == "fast":
+            return False
+        if mode == "human":
+            return True
+        if self.active_url:
+            return resolve_input_mode(self.active_url, mode="auto").humanized
+        return bool(self._last_action_humanized)
+
+    def _resolve_action_input(
+        self,
+        humanize: bool | str | None = None,
+        *,
+        input_mode: str | None = None,
+    ) -> tuple[bool | str, bool]:
+        """Return (client_humanize_arg, should_pace) respecting per-call override and session input_mode."""
+        if input_mode is not None and str(input_mode).strip():
+            req_mode: InputMode = normalize_input_mode(input_mode, default=self.input_mode)
+        elif humanize is not None:
+            req_mode = normalize_input_mode(humanize, default=self.input_mode)
+        else:
+            req_mode = self.input_mode
+
+        if self._pace_override is not None:
+            should_pace = self._pace_override
+        else:
+            should_pace = self._should_pace_for_mode(req_mode)
+
+        if req_mode == "human":
+            return True, should_pace
+        if req_mode == "fast":
+            return False, should_pace
+        return "auto", should_pace
+
+    def _record_action_outcome(self, res: Any) -> None:
+        if isinstance(res, dict) and isinstance(res.get("humanized"), bool):
+            self._last_action_humanized = res["humanized"]
+        self._last_action_at = time.monotonic()
 
     def _restore_persisted_state(self) -> None:
         if self._ref_store is None or not self.active_profile_id:
@@ -370,6 +484,8 @@ class MoltskinBrowserSession:
             if str(page.get("target_id") or page.get("id") or "") == last_tid:
                 self.active_target_id = last_tid
                 current_url = str(page.get("url") or "")
+                if current_url:
+                    self.active_url = current_url
                 if saved_document and current_url and self._ref_store.document_key(current_url) != saved_document:
                     self._select_tab(last_tid, url=current_url)
                 else:
@@ -379,6 +495,10 @@ class MoltskinBrowserSession:
     def _select_tab(self, target_id: str, *, invalidate: bool = False, url: str = "") -> None:
         if invalidate or target_id != self.active_target_id:
             self._refs.clear()
+        if url:
+            self.active_url = url
+        elif target_id != self.active_target_id:
+            self.active_url = ""
         if self._ref_store is not None and target_id:
             saved = self._ref_store.select_target(
                 self.active_profile_id, target_id, refs={} if invalidate else None, url=url,
@@ -387,8 +507,9 @@ class MoltskinBrowserSession:
                 self._refs = saved
         self.active_target_id = target_id
 
-    def _pace_before_action(self) -> None:
-        if not self.pace:
+    def _pace_before_action(self, *, enabled: bool | None = None) -> None:
+        should_pace = self.pace if enabled is None else enabled
+        if not should_pace:
             return
         now = time.monotonic()
         if self._last_action_at > 0:
@@ -399,8 +520,13 @@ class MoltskinBrowserSession:
         self._last_action_at = time.monotonic()
 
     def set_pace(self, enabled: bool) -> bool:
-        self.pace = bool(enabled)
-        return self.pace
+        self._pace_override = bool(enabled)
+        return self._pace_override
+
+    def set_input_mode(self, mode: str) -> str:
+        self.input_mode = normalize_input_mode(mode, default="auto")
+        self._pace_override = None
+        return self.input_mode
 
     def _require_profile(self) -> str:
         if not self.active_profile_id:
@@ -473,11 +599,7 @@ class MoltskinBrowserSession:
         pid = str(created["id"])
         running = False
         if launch:
-            try:
-                self.client.launch(pid, background=background)
-            except BrowserCLIError as exc:
-                if exc.code != "PROFILE_LOCKED":
-                    raise
+            self._launch_or_join(pid, background=background)
             running = True
             self.active_profile_id = pid
             self.active_target_id = ""
@@ -488,6 +610,51 @@ class MoltskinBrowserSession:
             "running": running,
             "proxy_id": created.get("proxy_id") or "",
         }
+
+    def _profile_running(self, pid: str) -> bool:
+        # A concurrent launch can own the lock before its CDP endpoints are usable.
+        deadline = time.monotonic() + 5.0
+        while True:
+            status = self.client.status(pid)
+            state = str(status.get("state") or status.get("status") or "").lower()
+            if state != "starting":
+                return state == "running" or (not state and bool(status.get("running")))
+            if time.monotonic() >= deadline:
+                raise BrowserCLIError("PROFILE_START_TIMEOUT", "The profile is still starting.", transient=True)
+            time.sleep(0.05)
+
+    def _launch_or_join(self, pid: str, *, background: bool) -> None:
+        try:
+            self.client.launch(pid, background=background)
+        except (MoltskinError, BrowserCLIError) as exc:
+            if exc.code != "PROFILE_LOCKED":
+                raise
+            # A second agent may have just launched it. A lock by itself is
+            # not evidence that our service owns a usable browser.
+            if not self._profile_running(pid):
+                raise
+
+    def _find_profile(self, needle: str) -> dict[str, Any] | None:
+        # A profile limit of zero permits more than one page. Never create a
+        # duplicate just because the requested window is outside the first 200.
+        page = 1
+        page_size = 200
+        folded = needle.lower()
+        fallback = None
+        last_id = None
+        while True:
+            profiles = self.client.list_profiles(identity_only=True, page=page, page_size=page_size)
+            for profile in profiles:
+                if profile.get("id") == needle or profile.get("name") == needle:
+                    return profile
+                if fallback is None and str(profile.get("name") or "").lower() == folded:
+                    fallback = profile
+            if len(profiles) < page_size:
+                return fallback
+            if profiles[-1]["id"] == last_id:
+                raise BrowserCLIError("PROFILE_LIST_CHANGED", "Unable to finish paging profiles.", transient=True)
+            last_id = profiles[-1]["id"]
+            page += 1
 
     def use_profile(
         self,
@@ -503,18 +670,7 @@ class MoltskinBrowserSession:
         if not needle:
             raise BrowserCLIError("INVALID_PROFILE", "Profile name or id must not be empty.", transient=False)
 
-        profiles = self.client.list_profiles(identity_only=True)
-        matched: dict[str, Any] | None = None
-        for p in profiles:
-            if p.get("id") == needle or p.get("name") == needle:
-                matched = p
-                break
-        if matched is None:
-            lower = needle.lower()
-            for p in profiles:
-                if str(p.get("name") or "").lower() == lower:
-                    matched = p
-                    break
+        matched = self._find_profile(needle)
 
         if matched is None:
             if not create:
@@ -537,16 +693,11 @@ class MoltskinBrowserSession:
             matched = self.client.create_profile(**create_kwargs)
 
         pid = str(matched["id"])
-        st = self.client.status(pid)
-        is_running = bool(st.get("running")) or str(st.get("status") or "").lower() in ("running", "starting")
-        if not is_running:
-            try:
-                self.client.launch(pid, background=background)
-            except BrowserCLIError as exc:
-                if exc.code != "PROFILE_LOCKED":
-                    raise
+        if not self._profile_running(pid):
+            self._launch_or_join(pid, background=background)
         self.active_profile_id = pid
         self.active_target_id = ""
+        self.active_url = ""
         self._refs.clear()
         if self._ref_store is not None:
             self._restore_persisted_state()
@@ -559,6 +710,7 @@ class MoltskinBrowserSession:
             self._ref_store.clear_target(pid, "")
         if pid == self.active_profile_id:
             self.active_target_id = ""
+            self.active_url = ""
             self._refs.clear()
         return res
 
@@ -585,7 +737,7 @@ class MoltskinBrowserSession:
     def new_tab(self, url: str = "about:blank") -> dict[str, Any]:
         pid = self._require_profile()
         tab = self.client.new_page(pid, url=url)
-        self._select_tab(str(tab.get("target_id") or tab.get("id") or ""), invalidate=True)
+        self._select_tab(str(tab.get("target_id") or tab.get("id") or ""), invalidate=True, url=str(tab.get("url") or url))
         if self.active_target_id and hasattr(self.client, "activate_page"):
             try:
                 self.client.activate_page(pid, self.active_target_id)
@@ -603,6 +755,7 @@ class MoltskinBrowserSession:
             self._ref_store.clear_target(pid, tid)
         if tid == self.active_target_id:
             self.active_target_id = ""
+            self.active_url = ""
             self._refs.clear()
         return res
 
@@ -611,8 +764,11 @@ class MoltskinBrowserSession:
         self._select_tab(self.active_target_id, invalidate=True)
         result = self.client.navigate_history(pid, direction, target_id=self.active_target_id, timeout=timeout)
         tid = result.get("target_id")
+        final_url = str(result.get("url") or "") if isinstance(result, dict) else ""
         if tid and tid != self.active_target_id:
-            self._select_tab(str(tid), invalidate=True)
+            self._select_tab(str(tid), invalidate=True, url=final_url)
+        elif final_url:
+            self.active_url = final_url
         return result
 
     def go_back(self, *, timeout: float = 15.0) -> dict[str, Any]:
@@ -626,21 +782,11 @@ class MoltskinBrowserSession:
 
     def open_or_reuse_tab(self, url: str, *, wait: bool = True, timeout: float = 20.0) -> dict[str, Any]:
         pid = self._require_profile()
-        tabs = self.client.list_pages(pid)
-        reused: dict[str, Any] | None = None
-        blank_tab: dict[str, Any] | None = None
-        for t in tabs:
-            t_url = str(t.get("url") or "")
-            if _normalize_url_match(t_url, url):
-                reused = t
-                break
-            if t_url in ("", "about:blank", "chrome://newtab/", "chrome://new-tab-page/") and blank_tab is None:
-                blank_tab = t
-
-        tab = reused or blank_tab or self.client.new_page(pid, url="about:blank")
+        tab, reused = _choose_tab(self.client.list_pages(pid), url)
+        tab = tab or self.client.new_page(pid, url="about:blank")
         tid = str(tab.get("target_id") or tab.get("id") or "")
         previous_url = str(tab.get("url") or "")
-        if reused is not None and previous_url.rstrip("/") == url.rstrip("/"):
+        if reused and _same_tab_url(previous_url, url):
             self._select_tab(tid, url=previous_url)
             if hasattr(self.client, "activate_page"):
                 try:
@@ -656,11 +802,14 @@ class MoltskinBrowserSession:
                 "previous_url": "",
             }
 
-        self._select_tab(tid, invalidate=True)
+        self._select_tab(tid, invalidate=True, url=url)
         nav = self.client.navigate(pid, url, target_id=tid, wait_until="load" if wait else "none", timeout=timeout)
+        final_url = str(nav.get("url") or url) if isinstance(nav, dict) else url
         if isinstance(nav, dict) and nav.get("target_id") and nav["target_id"] != tid:
-            self._select_tab(str(nav["target_id"]), invalidate=True)
-        if reused is not None:
+            self._select_tab(str(nav["target_id"]), invalidate=True, url=final_url)
+        else:
+            self.active_url = final_url
+        if reused:
             details = nav if isinstance(nav, dict) else {"target_id": tid, "url": url}
             return {**details, "reused": True, "navigated": True, "previous_url": previous_url}
         return nav
@@ -676,23 +825,10 @@ class MoltskinBrowserSession:
         settle_seconds: float = 0.35,
     ) -> dict[str, Any]:
         pid = self._require_profile()
-        tabs = self.client.list_pages(pid)
-        chosen_tid = ""
-        for t in tabs:
-            t_url = str(t.get("url") or "")
-            if _normalize_url_match(t_url, url):
-                chosen_tid = str(t.get("target_id") or t.get("id") or "")
-                break
-        if not chosen_tid:
-            for t in tabs:
-                t_url = str(t.get("url") or "")
-                if t_url in ("", "about:blank", "chrome://newtab/", "chrome://new-tab-page/"):
-                    chosen_tid = str(t.get("target_id") or t.get("id") or "")
-                    break
-        if not chosen_tid:
-            tab = self.client.new_page(pid, url="about:blank")
-            chosen_tid = str(tab.get("target_id") or tab.get("id") or "")
-        self._select_tab(chosen_tid, invalidate=True)
+        tab, _ = _choose_tab(self.client.list_pages(pid), url)
+        tab = tab or self.client.new_page(pid, url="about:blank")
+        chosen_tid = str(tab.get("target_id") or tab.get("id") or "")
+        self._select_tab(chosen_tid, invalidate=True, url=url)
         return self.client.capture_network_json(
             pid,
             url,
@@ -715,11 +851,13 @@ class MoltskinBrowserSession:
         scope: str = "all",
     ) -> str:
         pid = self._require_profile()
+        viewport_only = str(scope or "all").strip().lower() == "viewport"
         data = self.client.snapshot(
             pid,
             target_id=self.active_target_id,
             max_elements=max_elements,
             include_text=include_text,
+            scope="viewport" if viewport_only else "all",
         )
         if data.get("target_id"):
             self.active_target_id = str(data["target_id"])
@@ -727,11 +865,14 @@ class MoltskinBrowserSession:
         self._refs.clear()
 
         url = str(data.get("url") or "")
+        if url:
+            self.active_url = url
         title = str(data.get("title") or "")
         vp = data.get("viewport") or {}
         vp_h = float(vp.get("height") or 800)
         elements = list(data.get("elements") or [])
-        if str(scope or "all").strip().lower() == "viewport":
+        if viewport_only and data.get("scope") != "viewport":
+            # Older managers ignore scope and always return the full document.
             filtered: list[dict[str, Any]] = []
             for el in elements:
                 r = el.get("rect") or {}
@@ -858,7 +999,30 @@ class MoltskinBrowserSession:
 
         return raw
 
-    def _with_retry(self, fn: Any, *, retries: int = 3, retry_cdp_timeout: bool = True) -> Any:
+    def _check_missing_ref(self, ref: str) -> None:
+        expected = self._refs.get(ref)
+        if not expected:
+            return
+        # Only re-inspect after a miss. A new snapshot must never silently
+        # renumber a script's existing @N handles or redirect a retry.
+        current = self.client.snapshot(
+            self.active_profile_id, target_id=self.active_target_id, max_elements=500, include_text=False,
+        )
+        keys = ("selector", "tag", "type", "role", "label", "href")
+        if current.get("target_id") == self.active_target_id and any(
+            all(item.get(key) == expected.get(key) for key in keys) for item in current.get("elements", [])
+        ):
+            return
+        del self._refs[ref]
+        if self._ref_store:
+            self._ref_store.discard_ref(self.active_profile_id, self.active_target_id, ref, expected)
+        raise BrowserCLIError(
+            "ELEMENT_NOT_FOUND", f"{ref} disappeared or changed. Call snapshot_text() to refresh refs.", transient=False
+        )
+
+    def _with_retry(
+        self, fn: Any, *, retries: int = 3, retry_cdp_timeout: bool = True, target: str | None = None,
+    ) -> Any:
         attempts = max(1, int(retries))
         last_err: Exception | None = None
         for attempt in range(attempts):
@@ -868,6 +1032,11 @@ class MoltskinBrowserSession:
                 last_err = exc
                 if not retry_cdp_timeout and isinstance(exc, MoltskinError) and exc.code == "CDP_TIMEOUT":
                     raise
+                match = _REF_RE.fullmatch(target.strip()) if target else None
+                if match and isinstance(exc, MoltskinError) and exc.code in ("ELEMENT_NOT_FOUND", "ELEMENT_DETACHED"):
+                    self._check_missing_ref(f"@{match.group(1)}")
+                    if attempt + 1 < attempts:
+                        continue
                 if attempt + 1 >= attempts or not _is_transient_error(exc):
                     raise
                 time.sleep(0.35 * (attempt + 1))
@@ -885,14 +1054,15 @@ class MoltskinBrowserSession:
         y: float | None = None,
         button: str = "left",
         click_count: int = 1,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
         speed: float = 1.0,
         dialog: str | None = None,
         prompt_text: str = "",
         retries: int = 3,
     ) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
         sel = self.resolve_target(target) if target is not None else None
 
         def _do() -> dict[str, Any]:
@@ -900,7 +1070,7 @@ class MoltskinBrowserSession:
                 "target_id": self.active_target_id,
                 "button": button,
                 "click_count": click_count,
-                "humanize": humanize,
+                "humanize": hum_arg,
             }
             if x is not None and y is not None:
                 kw["x"] = x
@@ -913,8 +1083,8 @@ class MoltskinBrowserSession:
             return self.client.click(pid, selector=sel, **kw)
 
         # A lost acknowledgement can follow the mouse release. Replaying the click could submit twice.
-        res = self._with_retry(_do, retries=retries, retry_cdp_timeout=False)
-        self._last_action_at = time.monotonic()
+        res = self._with_retry(_do, retries=retries, retry_cdp_timeout=False, target=target)
+        self._record_action_outcome(res)
         return res
 
     def fill(
@@ -924,12 +1094,13 @@ class MoltskinBrowserSession:
         *,
         clear: bool = True,
         submit: bool = False,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
         speed: float = 1.0,
         retries: int = 3,
     ) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
         sel = self.resolve_target(target)
 
         def _do() -> dict[str, Any]:
@@ -937,15 +1108,15 @@ class MoltskinBrowserSession:
                 "target_id": self.active_target_id,
                 "clear": clear,
                 "submit": submit,
-                "humanize": humanize,
+                "humanize": hum_arg,
             }
             if speed != 1.0:
                 kw["speed"] = speed
             return self.client.fill(pid, selector=sel, value=value, **kw)
 
         # Enter can submit the form before Chromium acknowledges the key event.
-        res = self._with_retry(_do, retries=retries, retry_cdp_timeout=not submit)
-        self._last_action_at = time.monotonic()
+        res = self._with_retry(_do, retries=retries, retry_cdp_timeout=not submit, target=target)
+        self._record_action_outcome(res)
         return res
 
     def select_option(
@@ -953,7 +1124,7 @@ class MoltskinBrowserSession:
         target: str,
         value: str,
         *,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
         retries: int = 3,
     ) -> dict[str, Any]:
         return self.fill(target, str(value), clear=False, submit=False, humanize=humanize, retries=retries)
@@ -973,16 +1144,17 @@ class MoltskinBrowserSession:
         *,
         x: float | None = None,
         y: float | None = None,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
         speed: float = 1.0,
         retries: int = 2,
     ) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
         sel = self.resolve_target(target) if target is not None else None
 
         def _do() -> dict[str, Any]:
-            kw: dict[str, Any] = {"target_id": self.active_target_id, "humanize": humanize}
+            kw: dict[str, Any] = {"target_id": self.active_target_id, "humanize": hum_arg}
             if x is not None and y is not None:
                 kw["x"] = x
                 kw["y"] = y
@@ -990,15 +1162,16 @@ class MoltskinBrowserSession:
                 kw["speed"] = speed
             return self.client.hover(pid, selector=sel, **kw)
 
-        res = self._with_retry(_do, retries=retries)
-        self._last_action_at = time.monotonic()
+        res = self._with_retry(_do, retries=retries, target=target)
+        self._record_action_outcome(res)
         return res
 
-    def move_mouse(self, x: float, y: float, *, humanize: bool = True, speed: float = 1.0) -> dict[str, Any]:
+    def move_mouse(self, x: float, y: float, *, humanize: bool | str | None = None, speed: float = 1.0) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
-        res = self.client.move_mouse(pid, float(x), float(y), target_id=self.active_target_id, humanize=humanize, speed=speed)
-        self._last_action_at = time.monotonic()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
+        res = self.client.move_mouse(pid, float(x), float(y), target_id=self.active_target_id, humanize=hum_arg, speed=speed)
+        self._record_action_outcome(res)
         return res
 
     def drag(
@@ -1010,11 +1183,12 @@ class MoltskinBrowserSession:
         source_y: float | None = None,
         target_x: float | None = None,
         target_y: float | None = None,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
         src_sel = self.resolve_target(source) if source is not None else None
         tgt_sel = self.resolve_target(target) if target is not None else None
         res = self.client.drag(
@@ -1026,20 +1200,21 @@ class MoltskinBrowserSession:
             target_x=target_x,
             target_y=target_y,
             target_id=self.active_target_id,
-            humanize=humanize,
+            humanize=hum_arg,
             speed=speed,
         )
-        self._last_action_at = time.monotonic()
+        self._record_action_outcome(res)
         return res
 
-    def press(self, key: str, *, humanize: bool = True, speed: float = 1.0) -> dict[str, Any]:
+    def press(self, key: str, *, humanize: bool | str | None = None, speed: float = 1.0) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
-        kw: dict[str, Any] = {"target_id": self.active_target_id, "humanize": humanize}
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
+        kw: dict[str, Any] = {"target_id": self.active_target_id, "humanize": hum_arg}
         if speed != 1.0:
             kw["speed"] = speed
         res = self.client.press_key(pid, key, **kw)
-        self._last_action_at = time.monotonic()
+        self._record_action_outcome(res)
         return res
 
     def scroll(
@@ -1050,17 +1225,18 @@ class MoltskinBrowserSession:
         target: str | None = None,
         x: float | None = None,
         y: float | None = None,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
         speed: float = 1.0,
     ) -> dict[str, Any]:
         pid = self._require_profile()
-        self._pace_before_action()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
+        self._pace_before_action(enabled=should_pace)
         sel = self.resolve_target(target) if target is not None else None
         kw: dict[str, Any] = {
             "delta_y": delta_y,
             "delta_x": delta_x,
             "target_id": self.active_target_id,
-            "humanize": humanize,
+            "humanize": hum_arg,
         }
         if sel is not None:
             kw["selector"] = sel
@@ -1070,7 +1246,7 @@ class MoltskinBrowserSession:
         if speed != 1.0:
             kw["speed"] = speed
         res = self.client.scroll(pid, **kw)
-        self._last_action_at = time.monotonic()
+        self._record_action_outcome(res)
         return res
 
     def handle_dialog(self, *, accept: bool = True, prompt_text: str = "") -> dict[str, Any]:
@@ -1083,23 +1259,24 @@ class MoltskinBrowserSession:
         *,
         save_dir: str | Path | None = None,
         timeout: float = 30.0,
-        humanize: bool = True,
+        humanize: bool | str | None = None,
     ) -> dict[str, Any]:
         pid = self._require_profile()
+        hum_arg, should_pace = self._resolve_action_input(humanize)
         dl_dir = Path(save_dir).expanduser().resolve() if save_dir else Path(tempfile.mkdtemp(prefix="moltskin-dl-"))
         dl_dir.mkdir(parents=True, exist_ok=True)
         if isinstance(action, str) and action.strip() and hasattr(self.client, "download_click"):
             sel = self.resolve_target(action)
-            self._pace_before_action()
+            self._pace_before_action(enabled=should_pace)
             res = self.client.download_click(
                 pid,
                 selector=sel,
                 download_dir=str(dl_dir),
                 target_id=self.active_target_id,
-                humanize=humanize,
+                humanize=hum_arg,
                 timeout=timeout,
             )
-            self._last_action_at = time.monotonic()
+            self._record_action_outcome(res)
             return res
         if not (callable(action) or isinstance(action, str) and action.strip()):
             raise BrowserCLIError("INVALID_ACTION", "wait_for_download expects a callable or click target.", transient=False)
@@ -1108,7 +1285,7 @@ class MoltskinBrowserSession:
             if callable(action):
                 action()
             else:
-                self.click(action, humanize=humanize)
+                self.click(action, humanize=hum_arg)
 
             deadline = time.monotonic() + max(1.0, float(timeout))
             stable_candidate: tuple[Path, int, float] | None = None
@@ -1151,6 +1328,7 @@ class MoltskinBrowserSession:
         *,
         text: str | None = None,
         url_contains: str | None = None,
+        state: str = "visible",
         timeout: float = 15.0,
     ) -> dict[str, Any]:
         pid = self._require_profile()
@@ -1160,6 +1338,7 @@ class MoltskinBrowserSession:
             selector=resolved,
             text=text,
             url_contains=url_contains,
+            state=state,
             target_id=self.active_target_id,
             timeout=timeout,
         )
@@ -1294,6 +1473,7 @@ class MoltskinBrowserSession:
             "js": self.js,
             "cdp": self.cdp,
             "screenshot": self.screenshot,
+            "set_input_mode": self.set_input_mode,
             "set_pace": self.set_pace,
             "site": self.site,
             "log": self.log,
@@ -1316,6 +1496,7 @@ ALLOWED_BATCH_ACTIONS = frozenset(
         "snapshot_text",
         "click",
         "fill",
+        "select_option",
         "hover",
         "press",
         "scroll",
@@ -1323,6 +1504,12 @@ ALLOWED_BATCH_ACTIONS = frozenset(
         "sleep",
     }
 )
+
+
+def _step_input_override(step: dict[str, Any], default: InputMode) -> InputMode | None:
+    if any(key in step and step[key] is not None for key in ("input_mode", "fast", "humanize")):
+        return parse_request_input_mode(step, default=default)
+    return None
 
 
 def execute_steps(
@@ -1364,47 +1551,62 @@ def execute_steps(
                 max_elements=int(step.get("max_elements", 80)),
                 include_text=bool(step.get("include_text", True)),
                 text_limit=int(step.get("text_limit", 2400)),
+                scope=str(step.get("scope") or "all"),
             )
             last_snapshot = snap
             results.append({"step": idx, "action": action, "chars": len(snap)})
         elif action == "click":
             target = str(step.get("target") or step.get("selector") or "").strip()
+            step_mode = _step_input_override(step, session.input_mode)
             res = session.click(
                 target,
                 button=str(step.get("button") or "left"),
                 click_count=int(step.get("click_count", 1)),
-                humanize=bool(step.get("humanize", True)),
+                humanize=step_mode,
+                speed=float(step.get("speed") or 1.0),
             )
             results.append({"step": idx, "action": action, "target": target, "ok": True, "selector": res.get("selector", "")})
         elif action == "fill":
             target = str(step.get("target") or step.get("selector") or "").strip()
             val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
+            step_mode = _step_input_override(step, session.input_mode)
             res = session.fill(
                 target,
                 val,
                 clear=bool(step.get("clear", True)),
                 submit=bool(step.get("submit", False)),
-                humanize=bool(step.get("humanize", True)),
+                humanize=step_mode,
+                speed=float(step.get("speed") or 1.0),
             )
             results.append({"step": idx, "action": action, "target": target, "chars": len(val), "ok": True})
+        elif action == "select_option":
+            target = str(step.get("target") or step.get("selector") or "").strip()
+            val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
+            step_mode = _step_input_override(step, session.input_mode)
+            session.select_option(target, val, humanize=step_mode)
+            results.append({"step": idx, "action": action, "target": target, "value": val, "ok": True})
         elif action == "hover":
             target = str(step.get("target") or step.get("selector") or "").strip()
-            session.hover(target, humanize=bool(step.get("humanize", True)))
+            step_mode = _step_input_override(step, session.input_mode)
+            session.hover(target, humanize=step_mode, speed=float(step.get("speed") or 1.0))
             results.append({"step": idx, "action": action, "target": target, "ok": True})
         elif action == "press":
             key = str(step.get("key") or "Enter")
-            session.press(key, humanize=bool(step.get("humanize", True)))
+            step_mode = _step_input_override(step, session.input_mode)
+            session.press(key, humanize=step_mode, speed=float(step.get("speed") or 1.0))
             results.append({"step": idx, "action": action, "key": key, "ok": True})
         elif action == "scroll":
             dy = float(step.get("delta_y", 600))
             dx = float(step.get("delta_x", 0))
-            session.scroll(delta_y=dy, delta_x=dx, humanize=bool(step.get("humanize", True)))
+            step_mode = _step_input_override(step, session.input_mode)
+            session.scroll(delta_y=dy, delta_x=dx, humanize=step_mode, speed=float(step.get("speed") or 1.0))
             results.append({"step": idx, "action": action, "delta_y": dy, "ok": True})
         elif action == "wait_for":
             res = session.wait_for(
                 selector=step.get("selector") or step.get("target"),
                 text=step.get("text"),
                 url_contains=step.get("url_contains"),
+                state=str(step.get("state") or "visible"),
                 timeout=float(step.get("timeout", 15.0)),
             )
             results.append({"step": idx, "action": action, "ok": True, "matched": res})
@@ -1609,6 +1811,16 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_cli_input_mode(args: argparse.Namespace) -> InputMode:
+    if getattr(args, "fast", False) and getattr(args, "human", False):
+        raise ValueError("Cannot pass both --fast and --human.")
+    if getattr(args, "fast", False):
+        return "fast"
+    if getattr(args, "human", False):
+        return "human"
+    return normalize_input_mode(getattr(args, "mode", "auto"), default="auto")
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     if args.code is not None:
         code = args.code
@@ -1623,9 +1835,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("No script provided on stdin.", file=sys.stderr)
         return 2
 
+    input_mode = _resolve_cli_input_mode(args)
     agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
     with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
-        session = MoltskinBrowserSession(client, pace=not args.fast, persist_refs=True)
+        session = MoltskinBrowserSession(client, input_mode=input_mode, persist_refs=True)
         if args.profile:
             session.use_profile(
                 args.profile,
@@ -1660,9 +1873,10 @@ def _cmd_site(args: argparse.Namespace) -> int:
             print(site_cli.format_site_output(fast, fmt))
             return 0
 
+    input_mode = _resolve_cli_input_mode(args)
     agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
     with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
-        session = MoltskinBrowserSession(client, pace=not args.fast)
+        session = MoltskinBrowserSession(client, input_mode=input_mode)
         res = site_cli.run_site_action(
             session,
             args.platform,
@@ -1712,7 +1926,14 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--os", dest="os_family", default="auto", choices=("auto", "macos", "windows", "linux"), help="OS fingerprint preset when auto-creating a profile")
     p_run.add_argument("--kernel", default="", help="Chromium kernel version when auto-creating a profile (e.g. 159.0.8154.59)")
     p_run.add_argument("--proxy", default="", help="Proxy URI or pool ID (px_...) when auto-creating a profile")
-    p_run.add_argument("--fast", action="store_true", help="Disable randomized inter-action human pacing (local QA only)")
+    p_run.add_argument(
+        "--mode",
+        default="auto",
+        choices=("auto", "fast", "human"),
+        help="Input mode: auto (biometric on social/high-risk sites, fast on normal tasks), fast, or human",
+    )
+    p_run.add_argument("--fast", action="store_true", help="Shorthand for --mode fast (direct CDP input + no inter-action pause)")
+    p_run.add_argument("--human", action="store_true", help="Shorthand for --mode human (always use biometric trajectories, typing & pacing)")
     p_run.add_argument("-c", "--code", default=None, help="Inline Python snippet")
     p_run.add_argument("-f", "--file", default="", help="Path to Python script file")
     p_run.set_defaults(func=_cmd_run)
@@ -1730,7 +1951,14 @@ def main(argv: list[str] | None = None) -> int:
     p_site.add_argument("--timeout", type=float, default=10.0, help="Max seconds to wait for results (default 10)")
     p_site.add_argument("--kernel", default="", help="Chromium kernel version when auto-creating a profile")
     p_site.add_argument("--proxy", default="", help="Proxy URL when auto-creating a profile")
-    p_site.add_argument("--fast", action="store_true", help="Disable randomized inter-action human pacing")
+    p_site.add_argument(
+        "--mode",
+        default="auto",
+        choices=("auto", "fast", "human"),
+        help="Input mode: auto (biometric on social/high-risk sites, fast on normal tasks), fast, or human",
+    )
+    p_site.add_argument("--fast", action="store_true", help="Shorthand for --mode fast (direct CDP input + no inter-action pause)")
+    p_site.add_argument("--human", action="store_true", help="Shorthand for --mode human (always use biometric trajectories, typing & pacing)")
     p_site.set_defaults(func=_cmd_site)
 
     p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity & Cursor")
