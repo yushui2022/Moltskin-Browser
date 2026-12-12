@@ -1,0 +1,239 @@
+"""Sales & High-Net-Worth Social Inquiry Workspace API routes."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
+
+from ..core import sales_ops, security
+
+router = APIRouter(tags=["sales-ops"])
+
+
+def _enforce_profile_acl(request: Request, profile_id: str) -> None:
+    pid = (profile_id or "").strip()
+    if not pid:
+        return
+    auth = getattr(request.state, "auth", None)
+    if auth is not None:
+        ok_acl, acl_code, acl_msg = security.check_profile_acl(auth, [pid])
+        if not ok_acl:
+            raise HTTPException(403, detail={"code": acl_code or "PROFILE_ACL_DENIED", "message": acl_msg})
+
+
+@router.get("/api/v1/sales-ops/overview")
+def sales_overview(
+    q: str = "",
+    channel: str = "",
+    tier: str = "",
+    stage: str = "",
+    profile_id: str = "",
+    overdue_only: bool = False,
+):
+    data = sales_ops.list_leads(
+        q=q,
+        channel=channel,
+        tier=tier,
+        stage=stage,
+        profile_id=profile_id,
+        overdue_only=overdue_only,
+    )
+    data["scraper_jobs"] = sales_ops.list_scraper_jobs_for_sales()
+    data["reply_scenarios"] = sales_ops.REPLY_SCENARIOS
+    data["reply_languages"] = sales_ops.REPLY_LANGUAGES
+    return {"data": data}
+
+
+@router.post("/api/v1/sales-ops/leads", status_code=201)
+def create_sales_lead(request: Request, payload: dict[str, Any]):
+    _enforce_profile_acl(request, str(payload.get("profile_id") or ""))
+    try:
+        item = sales_ops.create_lead(payload)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SALES_LEAD", "message": str(exc)}) from exc
+    return {"data": item}
+
+
+@router.get("/api/v1/sales-ops/leads/{lead_id}")
+def get_sales_lead(lead_id: str):
+    try:
+        return {"data": sales_ops.get_lead(lead_id)}
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
+@router.patch("/api/v1/sales-ops/leads/{lead_id}")
+def update_sales_lead(lead_id: str, request: Request, payload: dict[str, Any]):
+    _enforce_profile_acl(request, str(payload.get("profile_id") or ""))
+    try:
+        item = sales_ops.update_lead(lead_id, payload)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SALES_LEAD", "message": str(exc)}) from exc
+    return {"data": item}
+
+
+@router.delete("/api/v1/sales-ops/leads/{lead_id}")
+def delete_sales_lead(lead_id: str):
+    try:
+        sales_ops.delete_lead(lead_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    return {"data": {"deleted": lead_id}}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/activities", status_code=201)
+def add_sales_activity(lead_id: str, request: Request, payload: dict[str, Any]):
+    _enforce_profile_acl(request, str(payload.get("profile_id") or ""))
+    try:
+        item = sales_ops.add_activity(
+            lead_id,
+            kind=str(payload.get("kind") or "note"),
+            direction=str(payload.get("direction") or "outbound"),
+            content=str(payload.get("content") or ""),
+            profile_id=str(payload.get("profile_id") or ""),
+            next_followup_at=payload.get("next_followup_at") if "next_followup_at" in payload else None,
+            new_stage=str(payload.get("stage") or "") or None,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_ACTIVITY", "message": str(exc)}) from exc
+    return {"data": item}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/open-chat")
+def open_sales_lead_chat(lead_id: str, request: Request, payload: dict[str, Any] | None = None):
+    body = payload or {}
+    override_pid = str(body.get("profile_id") or "").strip()
+    try:
+        lead = sales_ops.get_lead(lead_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    _enforce_profile_acl(request, override_pid or str(lead.get("profile_id") or ""))
+    try:
+        res = sales_ops.open_lead_chat(lead_id, override_profile_id=override_pid)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "OPEN_CHAT_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "OPEN_CHAT_FAILED", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/draft-reply")
+def draft_sales_reply(lead_id: str, payload: dict[str, Any] | None = None):
+    body = payload or {}
+    try:
+        res = sales_ops.generate_reply_draft(
+            lead_id,
+            scenario=str(body.get("scenario") or "icebreaker"),
+            language=str(body.get("language") or "en"),
+            offer_context=str(body.get("offer_context") or ""),
+            tone=str(body.get("tone") or "professional_warm"),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/leads/{lead_id}/fill-reply")
+def fill_sales_reply(lead_id: str, request: Request, payload: dict[str, Any]):
+    override_pid = str(payload.get("profile_id") or "").strip()
+    try:
+        lead = sales_ops.get_lead(lead_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    _enforce_profile_acl(request, override_pid or str(lead.get("profile_id") or ""))
+    try:
+        res = sales_ops.fill_reply_to_window(
+            lead_id,
+            str(payload.get("text") or ""),
+            override_profile_id=override_pid,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "FILL_REPLY_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "FILL_REPLY_FAILED", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/parse-text")
+def parse_sales_text(payload: dict[str, Any]):
+    try:
+        return {"data": sales_ops.parse_lead_text(str(payload.get("text") or ""))}
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_TEXT", "message": str(exc)}) from exc
+
+
+@router.post("/api/v1/sales-ops/import-scraper")
+def import_sales_from_scraper(request: Request, payload: dict[str, Any]):
+    pid = str(payload.get("profile_id") or "").strip()
+    _enforce_profile_acl(request, pid)
+    job_id = str(payload.get("job_id") or "").strip()
+    if not job_id:
+        raise HTTPException(422, detail={"code": "MISSING_JOB_ID", "message": "请选择要导入的数据采集任务"})
+    try:
+        res = sales_ops.import_from_scraper_job(
+            job_id,
+            profile_id=pid,
+            only_with_contact=bool(payload.get("only_with_contact", False)),
+            min_followers=int(payload.get("min_followers") or 0),
+            default_tier=str(payload.get("default_tier") or ""),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "IMPORT_ERROR", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.post("/api/v1/sales-ops/import-csv")
+def import_sales_csv(
+    request: Request,
+    file: UploadFile = File(...),
+    profile_id: str = Form(""),
+):
+    pid = (profile_id or "").strip()
+    _enforce_profile_acl(request, pid)
+    raw = file.file.read(5 * 1024 * 1024 + 1)
+    try:
+        res = sales_ops.import_leads_csv(raw, profile_id=pid)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_CSV", "message": str(exc)}) from exc
+    return {"data": res}
+
+
+@router.get("/api/v1/sales-ops/export-csv")
+def export_sales_csv():
+    csv_text = sales_ops.export_leads_csv()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="moltskin-sales-leads-{stamp}.csv"'},
+    )
+
+
+@router.post("/api/v1/sales-ops/scan-window")
+def scan_sales_window(request: Request, payload: dict[str, Any]):
+    pid = str(payload.get("profile_id") or "").strip()
+    if not pid:
+        raise HTTPException(422, detail={"code": "MISSING_PROFILE_ID", "message": "请选择要扫描的运行中指纹窗口"})
+    _enforce_profile_acl(request, pid)
+    try:
+        res = sales_ops.scan_window_for_leads(pid)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "SCAN_ERROR", "message": str(exc)}) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, detail={"code": "SCAN_FAILED", "message": str(exc)}) from exc
+    return {"data": res}

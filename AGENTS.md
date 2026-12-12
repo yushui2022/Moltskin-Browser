@@ -21,7 +21,7 @@ web/index.html, web/runtime.html, web/workbench.html
         │
         ▼
 moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由挂载
-        ├── services/routers/        26 个模块化业务域 FastAPI APIRouter
+        ├── services/routers/        27 个模块化业务域 FastAPI APIRouter
         ├── db.py                    SQLite schema、迁移、事务（纯 Moltskin Chromium 单内核）
         ├── launcher.py              启动、停止、状态回收、会话
         ├── chromium.py              Chromium 启动参数与 35 项能力校验

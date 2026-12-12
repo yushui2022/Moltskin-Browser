@@ -152,7 +152,7 @@ flowchart TB
         AgentUI["Optional Multi-Window LLM Assistant<br/>Approval / Auto / Solo Modes"]
     end
 
-    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (26 Modular APIRouters)"]
+    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (27 Modular APIRouters)"]
         direction LR
         Security["Host Allowlist · Origin Check<br/>Constant-Time Bearer Auth"]
         CDP["Python CDP Layer (cdp.py)<br/>Isolated World · Input Simulation"]
@@ -438,7 +438,7 @@ Moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
 │   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (63 tools)
-│   ├── services/routers/     # 26 modular FastAPI domain APIRouters
+│   ├── services/routers/     # 27 modular FastAPI domain APIRouters
 │   └── client.py             # Python SDK client
 ├── packages/js/              # Zero-dependency Node.js / TypeScript SDK & CLI
 ├── release/                  # macOS notarized DMG packager & Windows launcher/Inno Setup scripts

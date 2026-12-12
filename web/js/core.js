@@ -589,6 +589,7 @@ function go(page) {
   if (["scraper-hub", "scraper-results"].includes(page) && typeof window.loadScraperHub === "function") window.loadScraperHub();
   if (page === "scraper-cli" && typeof window.loadScraperCliHub === "function") window.loadScraperCliHub();
   if (page === "ai-web-hub" && typeof window.loadAiWebHub === "function") window.loadAiWebHub();
+  if (page === "sales-hub" && typeof window.loadSalesHub === "function") window.loadSalesHub();
   if (location.hash !== "#/" + page) history.replaceState(null, "", "#/" + page);
   if (fromDrawer) {
     const title = $("page-" + page).querySelector("h1");

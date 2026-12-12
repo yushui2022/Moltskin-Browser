@@ -1,0 +1,324 @@
+"""Offline unit, API, deduplication & security tests for Sales & High-Value Social Inquiry Workspace."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from moltskin.services.core import db, sales_ops, security
+from moltskin.services.core.main import app
+
+
+def test_parse_high_value_social_lead_text(data_dir: Path):
+    db.init_db()
+    sample = (
+        "Alex Chen - Founder @ NovaAudio | 120K followers\n"
+        "Looking for OEM supplier, MOQ 500, budget $15k\n"
+        "WhatsApp +1 415-888-9000 | alex@novaaudio.io\n"
+        "https://www.linkedin.com/in/alexchen-nova"
+    )
+    parsed = sales_ops.parse_lead_text(sample)
+    assert parsed["name"] == "Alex Chen"
+    assert parsed["email"] == "alex@novaaudio.io"
+    assert parsed["channel"] == "whatsapp"
+    assert parsed["followers_count"] == 120_000
+    assert parsed["estimated_value"] == 15_000.0
+    assert parsed["intent_tier"] == "S"
+    assert "高客单" in parsed["tags"]
+    assert "决策人" in parsed["tags"]
+    assert "明确询盘" in parsed["tags"]
+
+
+def test_sales_ops_crud_cross_window_conflicts_scraper_csv_and_acl(data_dir: Path):
+    db.init_db()
+    master = security.get_token()
+    hdr_admin = {"Authorization": f"Bearer {master}"}
+
+    with TestClient(app) as client:
+        # Create two distinct fingerprint windows
+        p1 = client.post("/api/v1/profiles", json={"name": "LinkedIn-US-01"}, headers=hdr_admin).json()["data"]["id"]
+        p2 = client.post("/api/v1/profiles", json={"name": "WhatsApp-EU-02"}, headers=hdr_admin).json()["data"]["id"]
+
+        # 1. Create high-value lead bound to window p1 (also verify javascript: URL is rejected/stripped)
+        r1 = client.post(
+            "/api/v1/sales-ops/leads",
+            json={
+                "name": "Elena Rostova",
+                "company": "Nordic Home",
+                "role_title": "Head of Procurement",
+                "channel": "linkedin",
+                "social_handle": "@elena_nordic",
+                "email": "elena@nordichome.se",
+                "whatsapp": "+46 70 123 4567",
+                "profile_id": p1,
+                "intent_tier": "S",
+                "estimated_value": 25000,
+                "conversation_url": "javascript:alert(1)",
+                "profile_url": "https://www.linkedin.com/in/elena-nordic",
+                "next_followup_at": "2020-01-01T00:00:00Z",
+                "last_message_snippet": "Interested in 1000 units custom packaging.",
+            },
+            headers=hdr_admin,
+        )
+        assert r1.status_code == 201
+        lead1 = r1.json()["data"]
+        assert lead1["profile_id"] == p1
+        assert lead1["overdue"] is True
+        # Unsafe javascript: URL stripped; falls back to validated profile_url
+        assert lead1["conversation_url"] == "https://www.linkedin.com/in/elena-nordic"
+        assert lead1["conflict_count"] == 0
+
+        # 2. Create a second lead on window p2 with the same email -> triggers cross-window anti-duplicate alert
+        r2 = client.post(
+            "/api/v1/sales-ops/leads",
+            json={
+                "name": "Elena (WA)",
+                "channel": "whatsapp",
+                "email": "ELENA@nordichome.se",
+                "profile_id": p2,
+                "intent_tier": "A",
+            },
+            headers=hdr_admin,
+        )
+        assert r2.status_code == 201
+        lead2 = r2.json()["data"]
+        assert lead2["conflict_count"] == 1
+        assert lead2["conflicts"][0]["lead_id"] == lead1["id"]
+        assert lead2["conflicts"][0]["profile_id"] == p1
+
+        # 3. Log outbound follow-up activity -> automatically advances stage from new -> chatting
+        r_act = client.post(
+            f"/api/v1/sales-ops/leads/{lead1['id']}/activities",
+            json={"kind": "dm", "direction": "outbound", "content": "Sent MOQ 500 quote sheet."},
+            headers=hdr_admin,
+        )
+        assert r_act.status_code == 201
+        updated1 = r_act.json()["data"]
+        assert updated1["stage"] == "chatting"
+        assert updated1["contact_count"] == 1
+        assert len(updated1["activities"]) >= 2
+
+        # 4. Generate offline AI fallback drafts in EN and ZH
+        r_draft_en = client.post(
+            f"/api/v1/sales-ops/leads/{lead1['id']}/draft-reply",
+            json={"scenario": "icebreaker", "language": "en", "offer_context": "7-day sample turnaround"},
+            headers=hdr_admin,
+        )
+        assert r_draft_en.status_code == 200
+        assert "Elena Rostova" in r_draft_en.json()["data"]["draft"]
+        assert "7-day sample turnaround" in r_draft_en.json()["data"]["draft"]
+
+        r_draft_zh = client.post(
+            f"/api/v1/sales-ops/leads/{lead1['id']}/draft-reply",
+            json={"scenario": "quote_offer", "language": "zh"},
+            headers=hdr_admin,
+        )
+        assert r_draft_zh.status_code == 200
+        assert "Elena Rostova" in r_draft_zh.json()["data"]["draft"]
+
+        # 5. Seed scraper job + records and test 1-click deduplicated import
+        now = db.now()
+        with db.session() as conn:
+            conn.execute(
+                "INSERT INTO scraper_jobs(id, name, template_key, status, created_at, updated_at) VALUES (?, ?, 'kol_contact', 'completed', ?, ?)",
+                ("sj_sales_test", "LinkedIn Founders Batch", now, now),
+            )
+            conn.execute(
+                "INSERT INTO scraper_records(id, job_id, source_url, profile_id, data_json, captured_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    "sr_1",
+                    "sj_sales_test",
+                    "https://www.linkedin.com/in/marcus-ceo",
+                    p1,
+                    json.dumps({"name": "Marcus Vance", "role": "CEO", "email": "marcus@vancebrand.io", "followers": "85K"}),
+                    now,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO scraper_records(id, job_id, source_url, profile_id, data_json, captured_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    "sr_2",
+                    "sj_sales_test",
+                    "https://www.instagram.com/tiny_no_contact",
+                    p1,
+                    json.dumps({"name": "Small Account", "followers": "500"}),
+                    now,
+                ),
+            )
+
+        r_imp = client.post(
+            "/api/v1/sales-ops/import-scraper",
+            json={"job_id": "sj_sales_test", "only_with_contact": True, "min_followers": 10000},
+            headers=hdr_admin,
+        )
+        assert r_imp.status_code == 200
+        assert r_imp.json()["data"]["created"] == 1
+        assert r_imp.json()["data"]["skipped_filtered"] == 1
+
+        # Re-importing the same scraper job skips duplicate cleanly
+        r_imp2 = client.post(
+            "/api/v1/sales-ops/import-scraper",
+            json={"job_id": "sj_sales_test", "only_with_contact": True},
+            headers=hdr_admin,
+        )
+        assert r_imp2.status_code == 200
+        assert r_imp2.json()["data"]["created"] == 0
+        assert r_imp2.json()["data"]["skipped_duplicate"] == 1
+
+        # 6. CSV import & export roundtrip
+        csv_bytes = (
+            "\ufeffname,company,role_title,channel,email,estimated_value\n"
+            "Kenji Sato,TokyoTech,Founder,x,kenji@tokyotech.jp,12000\n"
+            "Elena Dup,Nordic,Buyer,email,elena@nordichome.se,5000\n"
+        ).encode("utf-8")
+        r_csv = client.post(
+            "/api/v1/sales-ops/import-csv",
+            files={"file": ("leads.csv", csv_bytes, "text/csv")},
+            data={"profile_id": p1},
+            headers=hdr_admin,
+        )
+        assert r_csv.status_code == 200
+        assert r_csv.json()["data"]["created"] == 1
+        assert r_csv.json()["data"]["skipped_duplicate"] == 1
+
+        r_exp = client.get("/api/v1/sales-ops/export-csv", headers=hdr_admin)
+        assert r_exp.status_code == 200
+        assert "Kenji Sato" in r_exp.text
+        assert "Elena Rostova" in r_exp.text
+
+        # 7. Overview funnel metrics
+        r_ov = client.get("/api/v1/sales-ops/overview", headers=hdr_admin)
+        assert r_ov.status_code == 200
+        summary = r_ov.json()["data"]["summary"]
+        assert summary["total"] == 4
+        assert summary["overdue"] == 1
+        assert summary["conflict_leads"] == 2
+        assert summary["tier_s"] >= 2
+
+        # 8. Security: read-only cannot mutate; per-profile ACL blocks unallowed window actions
+        tok_ro = client.post(
+            "/api/v1/auth/tokens",
+            json={"name": "ro", "scopes": ["read-only"]},
+            headers=hdr_admin,
+        ).json()["data"]["token"]
+        assert client.get("/api/v1/sales-ops/overview", headers={"Authorization": f"Bearer {tok_ro}"}).status_code == 200
+        assert client.post(
+            "/api/v1/sales-ops/leads",
+            json={"name": "Blocked"},
+            headers={"Authorization": f"Bearer {tok_ro}"},
+        ).status_code == 403
+
+        tok_p2_only = client.post(
+            "/api/v1/auth/tokens",
+            json={"name": "p2-only", "scopes": ["browser-control"], "profile_ids": [p2]},
+            headers=hdr_admin,
+        ).json()["data"]["token"]
+        assert client.post(
+            f"/api/v1/sales-ops/leads/{lead1['id']}/open-chat",
+            json={},
+            headers={"Authorization": f"Bearer {tok_p2_only}"},
+        ).status_code == 403
+        assert client.post(
+            "/api/v1/sales-ops/scan-window",
+            json={"profile_id": p1},
+            headers={"Authorization": f"Bearer {tok_p2_only}"},
+        ).status_code == 403
+
+
+def test_sales_ops_window_scan_open_chat_and_fill_reply_signatures(data_dir: Path, monkeypatch):
+    """Verify scan_window_for_leads, open_lead_chat & fill_reply_to_window match real cdp.py signatures."""
+    db.init_db()
+    master = security.get_token()
+    hdr_admin = {"Authorization": f"Bearer {master}"}
+
+    with TestClient(app) as client:
+        p1 = client.post("/api/v1/profiles", json={"name": "LinkedIn-VIP"}, headers=hdr_admin).json()["data"]["id"]
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'running' WHERE id = ?", (p1,))
+
+        lead = client.post(
+            "/api/v1/sales-ops/leads",
+            json={
+                "name": "Sophia Lin",
+                "company": "Apex Labs",
+                "channel": "linkedin",
+                "profile_id": p1,
+                "conversation_url": "https://www.linkedin.com/messaging/thread/abc123/",
+            },
+            headers=hdr_admin,
+        ).json()["data"]
+
+        calls: dict[str, list] = {"snapshot": [], "list_pages": [], "activate_page": [], "new_page": [], "fill": [], "focus": []}
+
+        def fake_snapshot(profile_dir, *, target_id="", max_elements=120, include_text=True, text_offset=0, requested_fields=None):
+            calls["snapshot"].append({"max_elements": max_elements, "include_text": include_text})
+            return {
+                "target_id": "t_live",
+                "url": "https://www.linkedin.com/in/sophia-ceo/",
+                "title": "Sophia Lin - CEO at Apex Labs | LinkedIn",
+                "text": "Founder & CEO at Apex Labs. 95K followers. Email sophia@apexlabs.io or @sophia_apex",
+                "elements": [
+                    {"selector": 'input[placeholder="Search"]', "tag": "input", "type": "search", "role": "searchbox", "label": "Search", "value": ""},
+                    {"selector": 'div[role="textbox"][aria-label="Write a message"]', "tag": "div", "role": "textbox", "label": "Write a message", "value": ""},
+                ],
+            }
+
+        def fake_list_pages(profile_dir):
+            calls["list_pages"].append(str(profile_dir))
+            return [{"target_id": "t_chat_99", "url": "https://www.linkedin.com/messaging/thread/abc123/"}]
+
+        def fake_activate_page(profile_dir, target_id=""):
+            calls["activate_page"].append(target_id)
+            return {"target_id": target_id, "activated": True}
+
+        def fake_new_page(profile_dir, url="about:blank", *, background=True):
+            calls["new_page"].append((url, background))
+            return {"target_id": "t_new_1", "url": url}
+
+        def fake_fill(profile_dir, selector, value, *, target_id="", clear=True, submit=False, humanize_input=True, speed=1.0):
+            calls["fill"].append({"selector": selector, "value": value, "clear": clear, "submit": submit})
+            return {"filled": True}
+
+        from moltskin.services.core import cdp, window_manager
+
+        monkeypatch.setattr(cdp, "snapshot", fake_snapshot)
+        monkeypatch.setattr(cdp, "list_pages", fake_list_pages)
+        monkeypatch.setattr(cdp, "activate_page", fake_activate_page)
+        monkeypatch.setattr(cdp, "new_page", fake_new_page)
+        monkeypatch.setattr(cdp, "fill", fake_fill)
+        monkeypatch.setattr(window_manager, "bring_profile_to_front", lambda d: calls["focus"].append(str(d)))
+
+        # 1) Scan running window uses real cdp.snapshot kwargs & finds primary + extra email/handle
+        r_scan = client.post("/api/v1/sales-ops/scan-window", json={"profile_id": p1}, headers=hdr_admin)
+        assert r_scan.status_code == 200
+        scan_data = r_scan.json()["data"]
+        assert scan_data["channel"] == "linkedin"
+        assert len(scan_data["candidates"]) >= 1
+        assert scan_data["candidates"][0]["email"] == "sophia@apexlabs.io"
+
+        # 2) Open lead chat reuses existing tab via target_id (not opening duplicate tab)
+        r_open = client.post(f"/api/v1/sales-ops/leads/{lead['id']}/open-chat", json={}, headers=hdr_admin)
+        assert r_open.status_code == 200
+        open_data = r_open.json()["data"]
+        assert open_data["navigation"]["reused_tab"] is True
+        assert calls["activate_page"] == ["t_chat_99"]
+        assert calls["new_page"] == []
+
+        # 3) Fill reply skips the Search bar, targets the message textbox, and never auto-submits
+        r_fill = client.post(
+            f"/api/v1/sales-ops/leads/{lead['id']}/fill-reply",
+            json={"text": "Hi Sophia, loved your recent post!"},
+            headers=hdr_admin,
+        )
+        assert r_fill.status_code == 200
+        fill_data = r_fill.json()["data"]
+        assert fill_data["auto_sent"] is False
+        assert fill_data["selector"] == 'div[role="textbox"][aria-label="Write a message"]'
+        assert calls["fill"] == [{
+            "selector": 'div[role="textbox"][aria-label="Write a message"]',
+            "value": "Hi Sophia, loved your recent post!",
+            "clear": False,
+            "submit": False,
+        }]

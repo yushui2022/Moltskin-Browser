@@ -350,6 +350,7 @@ def required_scope_for_request(method: str, path: str) -> str:
     if path.startswith((
         "/api/v1/profiles",
         "/api/v1/social-ops",
+        "/api/v1/sales-ops",
         "/api/v1/schedules",
         "/api/v1/scraper",
         "/api/v1/ai-web",

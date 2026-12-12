@@ -2086,6 +2086,7 @@ async function refresh({ silent = false } = {}) {
     if (state.page === "extensions") renderExtensions();
     if (state.page === "schedules") renderSchedules();
     if (state.page === "ai-web-hub" && typeof window.loadAiWebHub === "function") window.loadAiWebHub();
+    if (state.page === "sales-hub" && typeof window.loadSalesHub === "function") window.loadSalesHub();
     if (["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration"].includes(state.page) && typeof window.loadEcommerceHub === "function") window.loadEcommerceHub();
     renderAgentWelcomeState(false);
     if (agentState.open && !agentState.monitorHiddenByUser) syncRunningWindowsToMonitor();
