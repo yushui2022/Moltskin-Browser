@@ -151,7 +151,7 @@ flowchart TB
         AgentUI["可选多窗口 LLM 助手<br/>审批 / 自动 / Solo 三档模式"]
     end
 
-    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（18 个模块化 APIRouter）"]
+    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（26 个模块化 APIRouter）"]
         direction LR
         Security["Host 白名单 · Origin 校验<br/>恒定时间 Bearer Token 鉴权"]
         CDP["Python CDP 控制层 (cdp.py)<br/>Isolated World · 分段输入模拟"]
@@ -247,7 +247,7 @@ claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
 ```
 
 <details>
-<summary><strong>展开查看 Codex / Cursor / Claude Desktop 配置与 57 个内置 MCP 工具</strong></summary>
+<summary><strong>展开查看 Codex / Cursor / Claude Desktop 配置与 63 个内置 MCP 工具</strong></summary>
 
 #### OpenAI Codex CLI（`~/.codex/config.toml`）
 ```toml
@@ -418,7 +418,7 @@ MOLTSKIN_CHROMIUM_BINARY=/nonexistent uv run pytest -q
 uv run python chromium/run_native_acceptance.py \
   --binary "/path/to/Moltskin Browser.app/Contents/MacOS/Chromium" \
   --evidence-dir data/native-evidence \
-  --min-capabilities 31 --min-tests 100
+  --min-capabilities 35 --min-tests 100
 ```
 
 ---
@@ -428,12 +428,14 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（由原 42 个增量补丁合并）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（100 个 Chromium 文件，+4,582/-73 行 diff）
 ├── moltskin/
-│   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Python CDP 与 MCP
-│   ├── services/routers/     # 18 个模块化业务域 FastAPI APIRouter
+│   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
+│   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
+│   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（63 工具）
+│   ├── services/routers/     # 26 个模块化业务域 FastAPI APIRouter
 │   └── client.py             # Python SDK 客户端
-├── platforms/                # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
+├── packages/js/              # 零依赖 Node.js / TypeScript SDK 与 CLI
 ├── release/                  # macOS 公证 DMG 打包脚本与 Windows 启动器 / Inno Setup 脚本
 ├── web/                      # 零构建控制台前端（index.html）、20 语言 i18n 与起始页
 └── tests/                    # 离线单元/API/安全边界测试与原生 Chromium 回归测试

@@ -152,7 +152,7 @@ flowchart TB
         AgentUI["Optional Multi-Window LLM Assistant<br/>Approval / Auto / Solo Modes"]
     end
 
-    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (18 Modular APIRouters)"]
+    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (26 Modular APIRouters)"]
         direction LR
         Security["Host Allowlist · Origin Check<br/>Constant-Time Bearer Auth"]
         CDP["Python CDP Layer (cdp.py)<br/>Isolated World · Input Simulation"]
@@ -423,7 +423,7 @@ MOLTSKIN_CHROMIUM_BINARY=/nonexistent uv run pytest -q
 uv run python chromium/run_native_acceptance.py \
   --binary "/path/to/Moltskin Browser.app/Contents/MacOS/Chromium" \
   --evidence-dir data/native-evidence \
-  --min-capabilities 31 --min-tests 100
+  --min-capabilities 35 --min-tests 100
 ```
 
 ---
@@ -433,12 +433,14 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Pinned Chromium 159.0.8154.59 build, rebase, SLA & native acceptance scripts
-│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, consolidated from 42)
+│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 100 Chromium files, +4,582/-73 diff lines)
 ├── moltskin/
-│   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Python CDP & MCP server
-│   ├── services/routers/     # 18 modular FastAPI domain APIRouters
+│   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
+│   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
+│   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (63 tools)
+│   ├── services/routers/     # 26 modular FastAPI domain APIRouters
 │   └── client.py             # Python SDK client
-├── platforms/                # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
+├── packages/js/              # Zero-dependency Node.js / TypeScript SDK & CLI
 ├── release/                  # macOS notarized DMG packager & Windows launcher/Inno Setup scripts
 ├── web/                      # Zero-build panel UI (index.html), 20-language i18n & start page
 └── tests/                    # Offline unit/API/security tests & native Chromium regression tests

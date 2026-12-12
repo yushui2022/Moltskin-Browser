@@ -30,7 +30,8 @@ To make single-maintainer / small-team upstream tracking sustainable without clo
    - Queries Google's official Chrome VersionHistory API and Gitiles tag endpoint.
    - Exits immediately with zero LLM/token cost when `chromium/upstream.json` is already current.
 2. **Pure-Git isolated rebase** (`rebase_upstream.py rebase`):
-   - Protected by a non-blocking POSIX file lock (`chromium/.rebase.lock`) so scheduled runs never collide.
+   - Protected by a cross-platform non-blocking file lock (`chromium/.rebase.lock`, using POSIX `fcntl.flock` and Windows `msvcrt.locking`) so scheduled runs never collide.
+   - Enforces `core.autocrlf=false` / `core.eol=lf` on every git call so LF patches apply cleanly on Windows regardless of global git config.
    - Creates an isolated branch `moltskin-rebase-<version>` on the local Chromium checkout and applies every patch as an individual commit (`git apply` → `git apply --3way`).
 3. **Strictly scoped AI conflict assistance** (`--ai-fix`, optional):
    - Only invoked on actual 3-way merge conflicts (`conflict_files`).
@@ -45,4 +46,4 @@ Use [`chromium/schedule_rebase.sh`](schedule_rebase.sh) manually or install [`ch
 
 ## 4. Orthogonal Patch Architecture (Consolidated 42 → 10 Subsystem Patches)
 
-During the `158.0.8127.88 → 159.0.8154.59` milestone upgrade (PR #1), the original 42 chronological patches (~7,800 lines) were consolidated into **10 orthogonal subsystem patches** (`0001-moltskin-switches-and-flags.patch` through `0010-cdp-and-automation-stealth.patch`, ~5,786 lines across 93 Chromium files) so each upstream file is touched by at most one patch, significantly reducing future rebase conflict rates.
+During the `158.0.8127.88 → 159.0.8154.59` milestone upgrade (PR #1), the original 42 chronological patches (~7,800 lines) were consolidated into **10 orthogonal subsystem patches** (`0001-moltskin-switches-and-flags.patch` through `0010-cdp-and-automation-stealth.patch`) so each upstream file is touched by at most one patch, significantly reducing future rebase conflict rates. Following the `v1.0.6` stealth upgrades (`0005` 5-family WebGL tables, `0007` native WebRTC stats de-signature, `0010` Blink/V8 Inspector `Runtime.enable` stealth), the current 10-patch series spans **100 unique Chromium files** with **`+4,582 / -73` diff lines** (`6,911` total patch lines) and **35 native capability probes**.
