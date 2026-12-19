@@ -39,6 +39,11 @@ PROBE_CHANNELS: dict[str, tuple[str, ...]] = {
         "https://api64.ipify.org?format=json",
         "https://checkip.amazonaws.com",
     ),
+    "ip2location": (
+        "https://api.ip2location.io/",
+        "https://ipinfo.io/json",
+        "https://api64.ipify.org?format=json",
+    ),
 }
 
 _DIRECT_CACHE_TTL_SEC = 300.0
@@ -255,6 +260,9 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
         payload = response.json()
         if not isinstance(payload, dict):
             raise ValueError("探测接口 JSON 响应无效")
+        if isinstance(payload.get("error"), dict):
+            err_msg = payload["error"].get("error_message") or payload["error"].get("message") or "API error"
+            raise ValueError(f"探测接口返回错误: {err_msg}")
 
         # Support both flat IPinfo / ip-api payloads AND nested Decodo payloads:
         # e.g. {"ip": {"ip": "48.45.79.140"}, "country": {"code": "US"}, "city": {"name": "..."}, "location": {...}}
@@ -271,7 +279,11 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
         if isinstance(country_field, dict):
             country = _str_field(country_field.get("code") or country_field.get("iso_code"))
         else:
-            country = _str_field(country_field) or _str_field(payload.get("countryCode"))
+            country = (
+                _str_field(country_field)
+                or _str_field(payload.get("countryCode"))
+                or _str_field(payload.get("country_code"))
+            )
             if country and len(country) > 2 and isinstance(payload.get("country_code"), str):
                 country = _str_field(payload.get("country_code"))
 
@@ -279,13 +291,17 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
         if isinstance(region_field, dict):
             region = _str_field(region_field.get("name") or region_field.get("code"))
         else:
-            region = _str_field(region_field) or _str_field(payload.get("regionName"))
+            region = (
+                _str_field(region_field)
+                or _str_field(payload.get("regionName"))
+                or _str_field(payload.get("region_name"))
+            )
 
         city_field = payload.get("city")
         if isinstance(city_field, dict):
             city = _str_field(city_field.get("name"))
         else:
-            city = _str_field(city_field)
+            city = _str_field(city_field) or _str_field(payload.get("city_name"))
 
         location_obj = payload.get("location") if isinstance(payload.get("location"), dict) else {}
         timezone = (
@@ -296,8 +312,20 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
 
         coords = geoip.parse_loc_pair(payload.get("loc"))
         if coords is None:
-            lat = payload.get("lat") if payload.get("lat") is not None else location_obj.get("latitude")
-            lon = payload.get("lon") if payload.get("lon") is not None else location_obj.get("longitude")
+            lat = (
+                payload.get("lat")
+                if payload.get("lat") is not None
+                else payload.get("latitude")
+                if payload.get("latitude") is not None
+                else location_obj.get("latitude")
+            )
+            lon = (
+                payload.get("lon")
+                if payload.get("lon") is not None
+                else payload.get("longitude")
+                if payload.get("longitude") is not None
+                else location_obj.get("longitude")
+            )
             if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
                 coords = geoip.parse_loc_pair(f"{lat},{lon}")
 
@@ -318,11 +346,29 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
             "coords": coords,
             "isp_org": isp_org,
             "is_hosting": payload.get("hosting") if isinstance(payload.get("hosting"), bool) else None,
-            "is_proxy": payload.get("proxy") if isinstance(payload.get("proxy"), bool) else None,
+            "is_proxy": (
+                payload.get("proxy")
+                if isinstance(payload.get("proxy"), bool)
+                else payload.get("is_proxy")
+                if isinstance(payload.get("is_proxy"), bool)
+                else None
+            ),
             "is_mobile": payload.get("mobile") if isinstance(payload.get("mobile"), bool) else None,
         }
     exit_ip = str(ip_address(text.splitlines()[0].strip()))
     return {"exit_ip": exit_ip, "country": None, "region": None, "city": None, "timezone": None, "coords": None, "isp_org": None}
+
+
+def _probe_headers_for_url(url: str) -> dict[str, str]:
+    headers = {"Accept": "application/json", "User-Agent": "curl/8.7.1"}
+    if "api.ip2location.io" in url.lower():
+        api_key = (
+            os.environ.get("IP2LOCATION_API_KEY")
+            or str(db.get_setting("ip2location_api_key", "") or "")
+        ).strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+    return headers
 
 
 def _probe_urls_for_channel(channel: str | None) -> list[str]:
@@ -451,7 +497,7 @@ def check_proxy(
             for url in probe_urls:
                 started = time.perf_counter()
                 try:
-                    resp = client.get(url)
+                    resp = client.get(url, headers=_probe_headers_for_url(url))
                     resp.raise_for_status()
                     parsed = _parse_probe_response(resp)
                     latency_ms = int((time.perf_counter() - started) * 1000)
@@ -540,7 +586,7 @@ def _race_direct_probe_urls(
             "timeout": eff_timeout,
             "trust_env": False,
             "follow_redirects": True,
-            "headers": {"Accept": "application/json", "User-Agent": "curl/8.7.1"},
+            "headers": _probe_headers_for_url(url),
         }
         if candidate_proxy:
             client_kwargs["proxy"] = candidate_proxy

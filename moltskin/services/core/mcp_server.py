@@ -381,7 +381,7 @@ def test_proxy(
 ) -> dict[str, Any]:
     """Test a proxy's connectivity, exit IP, country, timezone, and latency without saving it.
 
-    channel: ipinfo, decodo, ipapi, or ipify.
+    channel: ipinfo, decodo, ipapi, ipify, or ip2location.
     """
     payload: dict[str, Any] = {"channel": channel}
     if proxy_text and proxy_text.strip():

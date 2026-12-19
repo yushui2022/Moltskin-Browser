@@ -33,7 +33,7 @@ class ProxyTestRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
-    channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
+    channel: Literal["ipinfo", "decodo", "ipapi", "ipify", "ip2location"] = "ipinfo"
 
 
 class ProfileProxyAssignRequest(BaseModel):
@@ -47,7 +47,7 @@ class ProfileProxyAssignRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
-    channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
+    channel: Literal["ipinfo", "decodo", "ipapi", "ipify", "ip2location"] = "ipinfo"
     auto_check: bool = True
 
 

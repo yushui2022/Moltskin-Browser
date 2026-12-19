@@ -66,6 +66,8 @@ def _detect_channel_from_text(text: str) -> str:
         return "ipapi"
     if "ipify.org" in lower:
         return "ipify"
+    if "ip2location.io" in lower:
+        return "ip2location"
     return "ipinfo"
 
 
