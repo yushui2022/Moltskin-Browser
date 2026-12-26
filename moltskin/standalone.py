@@ -450,6 +450,9 @@ def launch_browser(
         )
 
         env = host_platform.launch_environment(str(fp.get("browser_timezone") or ""))
+        # A previous run leaves DevToolsActivePort behind; reading it before the new
+        # Chromium process rewrites it would return a dead port and ECONNREFUSED.
+        (profile_dir / "DevToolsActivePort").unlink(missing_ok=True)
         proc = subprocess.Popen(
             args,
             stdin=subprocess.DEVNULL,
