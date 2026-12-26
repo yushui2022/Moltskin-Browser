@@ -200,8 +200,6 @@ def _tool_create_profile(args: dict[str, Any]) -> dict[str, Any]:
         name=final_name,
         engine="chromium",
         module=mod,
-        chromium_canvas_noise=True,
-        chromium_audio_noise=True,
         startup_page="custom" if startup_url else "blank",
         startup_urls=[startup_url] if startup_url else [],
         remark="由 AI 助手自动生成的独立指纹窗口",

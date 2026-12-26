@@ -214,7 +214,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "create_profile",
-            "description": "由 AI 创建一个全新的独立指纹浏览器窗口（自动开启 Canvas/Audio 指纹噪声隔离，默认归入指定模块）。严禁在已有同平台运行中或已有窗口可用时盲目重复新建；仅当用户明确要求新建窗口或当前窗口被风控/地区受限需要全新环境时调用。",
+            "description": "由 AI 创建一个全新的独立指纹浏览器窗口（Canvas/Audio 噪声档位跟随全局新建环境偏好设置，默认归入指定模块）。严禁在已有同平台运行中或已有窗口可用时盲目重复新建；仅当用户明确要求新建窗口或当前窗口被风控/地区受限需要全新环境时调用。",
             "parameters": {
                 "type": "object",
                 "properties": {

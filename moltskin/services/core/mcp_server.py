@@ -632,8 +632,6 @@ def create_profile(
             "browser_window_size",
             "chromium_hardware_concurrency",
             "chromium_device_memory",
-            "chromium_canvas_noise",
-            "chromium_audio_noise",
             "geolocation",
             "webrtc_policy",
         ):
