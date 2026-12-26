@@ -110,12 +110,13 @@ def main() -> int:
     parser.add_argument("--canvas-readback", choices=("standard", "blocked"), help="2D canvas pixel readback policy")
     parser.add_argument("--webgl-debug-info", choices=("standard", "blocked"), help="WebGL debug renderer information policy")
     parser.add_argument(
-        "--binary", type=Path, default=native.default_binary(),
-        help="Moltskin Chromium executable or .app bundle (default: newest supported local build)",
+        "--binary", type=Path, default=None,
+        help="Moltskin Chromium executable or .app bundle (default: newest installed Moltskin Chromium build)",
     )
     args = parser.parse_args()
     try:
-        binary, _, capabilities = native.probe_capabilities(args.binary)
+        target_binary = native.resolve_executable(args.binary)
+        binary, _, capabilities = native.probe_capabilities(target_binary)
         overrides = {key: getattr(args, key) for key in POLICIES if getattr(args, key) is not None}
         if args.profile is None:
             switches = permission_switches(dict.fromkeys(POLICIES, "standard") | overrides, capabilities)

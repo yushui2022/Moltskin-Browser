@@ -220,6 +220,22 @@ def resolve_build(version: str) -> InstalledBuild:
     return builds[version]
 
 
+def resolve_executable(explicit: Path | str | None = None) -> Path:
+    """Resolve an explicit --binary path, or fall back from default_binary() to managed data/kernels/."""
+    if explicit:
+        path = host_platform.resolve_chromium_binary(Path(explicit).expanduser().resolve())
+        if not path.is_file():
+            raise FileNotFoundError(f"Moltskin Chromium binary not found: {path}")
+        return path
+    try:
+        return resolve_build("").binary.resolve()
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            "Could not locate Moltskin Chromium binary. "
+            "Run `moltskin install`, set MOLTSKIN_CHROMIUM_BINARY, or pass --binary."
+        ) from exc
+
+
 def check_access_policies(capabilities: frozenset[str], media_capture: str, geolocation: str,
                           webgl_debug_info: str = "standard", canvas_readback: str = "standard",
                           hardware_reporting: str = "standard", webrtc_policy: str = "standard") -> None:

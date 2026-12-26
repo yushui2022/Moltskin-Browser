@@ -382,8 +382,7 @@ class _ProbeHandler(BaseHTTPRequestHandler):
 
 
 def _host_info() -> dict[str, Any]:
-    catalog, default_ver, _ = chromium_native.build_catalog()
-    binary = catalog[default_ver].binary if (default_ver and default_ver in catalog) else chromium_native.default_binary()
+    binary = chromium_native.resolve_executable()
     _, version, caps = chromium_native.probe_capabilities(binary)
     cpu = platform.processor() or platform.machine()
     ram_gb = 0.0

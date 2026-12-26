@@ -464,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
         "--binary",
         type=Path,
         default=None,
-        help="Path to Moltskin Chromium executable (defaults to MOLTSKIN_CHROMIUM_BINARY or chromium.native.default_binary()).",
+        help="Path to Moltskin Chromium executable (defaults to MOLTSKIN_CHROMIUM_BINARY, default_binary(), or managed data/kernels/).",
     )
     parser.add_argument("--package", type=Path, default=None, help="Optional installer archive (.dmg/.zip/.exe) to hash into manifest.")
     parser.add_argument("--evidence-dir", type=Path, default=None, help="Directory to write full evidence bundle (manifest, junit.xml, pytest.log, reports).")
@@ -478,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("tests", nargs="*", help="Optional subset of test files to run.")
     args = parser.parse_args(argv)
 
-    binary = args.binary or chromium_native.default_binary()
+    binary = chromium_native.resolve_executable(args.binary)
     selected = [Path(t) for t in args.tests] if args.tests else None
 
     report = run_acceptance(
