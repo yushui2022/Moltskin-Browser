@@ -110,7 +110,8 @@ def test_chromium_preset_generator_consistency_across_os_families(api):
     assert updated["chromium_platform"] in config.CHROMIUM_PLATFORM_PRESETS
     assert "Windows NT 10.0" in updated["chromium_user_agent"]
     assert updated["geolocation"] == "auto"
-    assert updated["webrtc_policy"] == "proxy"
+    # Issue #121: a direct profile keeps its standard WebRTC policy instead of being flipped to proxy.
+    assert updated["webrtc_policy"] == "standard"
     assert updated["browser_language"] == ""
     assert updated["browser_timezone"] == ""
     with db.session() as conn:

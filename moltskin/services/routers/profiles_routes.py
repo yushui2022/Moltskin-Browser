@@ -717,8 +717,18 @@ def randomize_chromium_profile(
         changes.pop("browser_timezone", None)
     if row["geolocation"] in ("blocked", "custom"):
         changes.pop("geolocation", None)
-    if row["webrtc_policy"] == "disabled":
-        changes.pop("webrtc_policy", None)
+    # Preserve the existing WebRTC policy and User-Agent unless the target OS family changes.
+    # Randomizing must never silently flip a direct profile from standard WebRTC to proxy or
+    # replace an empty/custom UA on same-OS profiles.
+    existing_platform = str(row["chromium_platform"] or "").strip()
+    existing_os_family = (
+        chromium_presets.infer_os_family(existing_platform)
+        or chromium_presets.infer_os_family(str(row["chromium_user_agent"] or ""))
+        or chromium_presets.host_platform.family
+    )
+    changes.pop("webrtc_policy", None)
+    if str(preset.get("os_family") or "") == existing_os_family:
+        changes.pop("chromium_user_agent", None)
     _check_merged_window(row, changes)
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
