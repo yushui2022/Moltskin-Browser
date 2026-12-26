@@ -111,20 +111,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _resolve_binary(explicit: str | None) -> Path:
-    if explicit:
-        p = Path(explicit).expanduser().resolve()
-        if not p.is_file():
-            raise FileNotFoundError(f"Chromium binary not found: {p}")
-        return p
-    found = chromium_native.default_binary()
-    if found and found.is_file():
-        return found.resolve()
-    catalog, default_ver, _ = chromium_native.build_catalog()
-    if default_ver and default_ver in catalog:
-        return catalog[default_ver].binary.resolve()
-    if catalog:
-        return next(iter(catalog.values())).binary.resolve()
-    raise FileNotFoundError("Could not locate Moltskin Chromium binary; pass --binary")
+    return chromium_native.resolve_executable(explicit)
 
 
 def _host_info(binary: Path) -> dict[str, Any]:

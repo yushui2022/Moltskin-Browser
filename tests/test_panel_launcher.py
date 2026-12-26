@@ -297,3 +297,93 @@ def test_panel_version_meta_and_api_header(tmp_path):
     resp = client.get("/api/v1/health")
     assert resp.status_code == 200
     assert resp.headers.get("X-Moltskin-Version") == __version__
+
+
+def test_open_manager_falls_back_to_managed_kernel_when_default_missing(tmp_path, monkeypatch):
+    port = 18765
+    missing_default = tmp_path / "missing-baseline" / "Chromium.app"
+    managed_bin = tmp_path / "data" / "kernels" / "159.0.8154.113" / "Chromium"
+    managed_bin.parent.mkdir(parents=True)
+    managed_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    probed = []
+    launches = []
+    owners = set()
+
+    def fake_probe(path, *, capability=open_panel.native.CAPABILITY):
+        probed.append((Path(path), capability))
+        if Path(path) == missing_default:
+            raise FileNotFoundError(path)
+        return Path(path), "159.0.8154.113"
+
+    def fake_launch(args, **kwargs):
+        launches.append(args)
+        udd = next(arg.removeprefix("--user-data-dir=") for arg in args if arg.startswith("--user-data-dir="))
+        owners.add(Path(udd))
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(open_panel.sys, "platform", "darwin")
+    monkeypatch.setattr(open_panel, "ensure_service", lambda *args: None)
+    monkeypatch.setattr(open_panel, "_ensure_panel_dock_shim", lambda d: None)
+    monkeypatch.setattr(open_panel.native, "default_binary", lambda: missing_default)
+    monkeypatch.setattr(
+        open_panel.native,
+        "resolve_build",
+        lambda version="": open_panel.native.InstalledBuild(managed_bin, "159.0.8154.113", frozenset({"moltskin-panel"})),
+    )
+    monkeypatch.setattr(open_panel.native, "probe", fake_probe)
+    monkeypatch.setattr(
+        open_panel.native,
+        "probe_capabilities",
+        lambda p: (Path(p), "159.0.8154.113", frozenset({"moltskin-panel"})),
+    )
+    monkeypatch.setattr(open_panel.native, "chromium_owns_directory", lambda folder: Path(folder) in owners)
+    monkeypatch.setattr(open_panel.macos_bundle, "ensure_panel_app", lambda binary, d: binary)
+    monkeypatch.setattr(subprocess, "Popen", fake_launch)
+
+    open_panel.open_manager(port, tmp_path)
+
+    assert probed == [
+        (missing_default, "moltskin-panel"),
+        (managed_bin, "moltskin-panel"),
+    ]
+    assert len(launches) == 1
+    assert launches[0][0] == str(managed_bin)
+
+
+def test_open_manager_prefers_default_binary_when_present(tmp_path, monkeypatch):
+    port = 18765
+    local_bin = tmp_path / "local-build" / "Chromium"
+    local_bin.parent.mkdir(parents=True)
+    local_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    launches = []
+    owners = set()
+
+    def fake_launch(args, **kwargs):
+        launches.append(args)
+        udd = next(arg.removeprefix("--user-data-dir=") for arg in args if arg.startswith("--user-data-dir="))
+        owners.add(Path(udd))
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(open_panel.sys, "platform", "darwin")
+    monkeypatch.setattr(open_panel, "ensure_service", lambda *args: None)
+    monkeypatch.setattr(open_panel, "_ensure_panel_dock_shim", lambda d: None)
+    monkeypatch.setattr(open_panel.native, "default_binary", lambda: local_bin)
+    monkeypatch.setattr(
+        open_panel.native,
+        "resolve_build",
+        lambda version="": pytest.fail("should not fall back to resolve_build when default_binary succeeds"),
+    )
+    monkeypatch.setattr(open_panel.native, "probe", lambda p, **kw: (Path(p), "159.0.8154.113"))
+    monkeypatch.setattr(
+        open_panel.native,
+        "probe_capabilities",
+        lambda p: (Path(p), "159.0.8154.113", frozenset({"moltskin-panel"})),
+    )
+    monkeypatch.setattr(open_panel.native, "chromium_owns_directory", lambda folder: Path(folder) in owners)
+    monkeypatch.setattr(open_panel.macos_bundle, "ensure_panel_app", lambda binary, d: binary)
+    monkeypatch.setattr(subprocess, "Popen", fake_launch)
+
+    open_panel.open_manager(port, tmp_path)
+
+    assert len(launches) == 1
+    assert launches[0][0] == str(local_bin)

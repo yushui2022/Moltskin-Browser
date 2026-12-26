@@ -442,7 +442,10 @@ def open_manager(port: int, data: Path) -> None:
             if sys.platform == "darwin" and busy_panel and existing_panel.is_file():
                 panel_binary = existing_panel
             else:
-                panel_binary, _ = native.probe(native.default_binary(), capability="moltskin-panel")
+                try:
+                    panel_binary, _ = native.probe(native.default_binary(), capability="moltskin-panel")
+                except FileNotFoundError:
+                    panel_binary, _ = native.probe(native.resolve_build("").binary, capability="moltskin-panel")
                 if sys.platform == "darwin" and not busy_panel:
                     panel_binary = macos_bundle.ensure_panel_app(panel_binary, data)
             saved_port.write_text(str(port), encoding="utf-8")
