@@ -121,9 +121,16 @@ def test_launch_browser_end_to_end_mocked_process(data_dir, tmp_path, monkeypatc
     bind_browser = MagicMock()
     monkeypatch.setattr(standalone.ProxyBridge, "bind_browser", bind_browser)
 
+    # Simulate a stale port file left by the previous launch of the same profile.
+    stale_profile_dir, _, _ = standalone._resolve_profile_dir("davvid")
+    stale_port_file = stale_profile_dir / "DevToolsActivePort"
+    stale_port_file.write_text("11111\n/devtools/browser/stale-id\n", encoding="utf-8")
+    stale_seen_by_popen: list[bool] = []
+
     def _fake_popen(args, **_kw):
         captured_cmd.extend(args)
         udd = next(a.split("=", 1)[1] for a in args if a.startswith("--user-data-dir="))
+        stale_seen_by_popen.append((Path(udd) / "DevToolsActivePort").exists())
         (Path(udd) / "DevToolsActivePort").write_text("54321\n/devtools/browser/test-id\n", encoding="utf-8")
         return fake_proc
 
@@ -138,6 +145,7 @@ def test_launch_browser_end_to_end_mocked_process(data_dir, tmp_path, monkeypatc
     ) as browser:
         assert browser.pid == 42424
         bind_browser.assert_called_once_with(42424)
+        assert stale_seen_by_popen == [False], "stale DevToolsActivePort must be removed before Popen"
         assert browser.cdp_url == "http://127.0.0.1:54321"
         assert browser.ws_url == "ws://127.0.0.1:54321/devtools/browser/test-id"
         assert browser.chromium_version == "159.0.8154.59"
