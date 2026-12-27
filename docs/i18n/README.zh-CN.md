@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://moltskin.org/zh/"><img src="https://img.shields.io/badge/官网-moltskin.org-10b981?style=flat-square" alt="官方网站"></a>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.19"><img src="https://img.shields.io/badge/版本-v1.0.19-2563eb?style=flat-square" alt="v1.0.19"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.20"><img src="https://img.shields.io/badge/版本-v1.0.20-2563eb?style=flat-square" alt="v1.0.20"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
@@ -23,7 +23,7 @@
   <a href="https://moltskin.org/zh/"><strong>官方网站</strong></a> ·
   <a href="https://moltskin.org/zh/tutorials/">实战攻略</a> ·
   <a href="#核心功能">核心功能</a> ·
-  <a href="#下载安装v1019">桌面端下载</a> ·
+  <a href="#下载安装v1020">桌面端下载</a> ·
   <a href="#ai-agentmcp-与-playwright">AI 与 MCP</a> ·
   <a href="#文档索引">文档</a> ·
   <a href="#社区共建">社区与微信群</a>
@@ -38,13 +38,13 @@
 > **🤖 直接把仓库交给 Antigravity（`agy`）/ Claude Code / Codex 全自动部署与发帖（免手点面板）？** 直接把这句发给你的 AI：*「把 `https://github.com/yushui2022/Moltskin-Browser` 拉到本地，按仓库里的 [`docs/i18n/AI_QUICKSTART.zh-CN.md`](AI_QUICKSTART.zh-CN.md) 自动装好预编译内核与后台服务，帮我建好隔离窗口执行任务。」* —— **AI 直达入口**：[AI 零面板自动部署与发帖手册](AI_QUICKSTART.zh-CN.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt)
 
 <p align="center">
-  <img src="../screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.19 桌面控制台与多窗口 AI 操控">
+  <img src="../screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.20 桌面控制台与多窗口 AI 操控">
 </p>
 
 ## 核心功能
 
 - **C++ 内核级指纹隔离**：基于 Chromium `159.0.8154.113` 与 10 组正交 C++ 补丁（`40/40` 项原生能力），按窗口隔离操作系统、显卡、屏幕、系统字体、Canvas/WebAudio 与 WebRTC，新建窗口默认无放回抽取同系统自洽硬件（同时保留 100% 纯净原生的个人主浏览器）。
-- **智能代理池与地区对齐**：支持直接粘贴 `SOCKS5` / `HTTP(S)` 链接或代理商 `curl` 命令；内置本地认证代理桥、动态代理旋转刷新 URL、系统代理二级中转、出口 IP 查重提醒及按出口 IP 自动对齐语言与时区。
+- **智能代理池、自定义前置代理与地区对齐**：支持直接粘贴 `SOCKS5` / `HTTP(S)` 链接、代理商 `curl` 命令、Clash/Mihomo `listeners:` YAML 与端口段（`127.0.0.1:42001-42020`）；支持零 TUN/零系统代理的自定义前置代理链路（本机 Clash → 静态住宅 IP）、动态代理旋转刷新 URL、出口 IP 查重提醒及按出口 IP 自动对齐语言与时区。
 - **零插件 Chrome 原生整页翻译**：无需安装扩展即可使用地址栏翻译图标与右键一键整页翻译（支持**原生替换 / 双语对照**与本地 SQLite 缓存），所有翻译请求严格跟随当前窗口绑定的代理转发，且不改动窗口指纹语言头。
 - **批量运维与平滑迁移**：支持主列表批量改代理、批量标签/起始页、保留登录态清缓存、扩展新建自动挂载、本地加密密码保险箱与 2FA 自动填表、多窗口同步器，以及 Excel/CSV/AdsPower/BitBrowser 导入与本地 API 兼容桥。
 - **内置多窗 AI 与外部 Agent 接入**：内置多供应商 API-Key 切换中枢与带高危操作人工审批的右侧 AI 助手；同时提供 `moltskin-browser` CLI、`moltskin-mcp` 及 3 行代码直连 Playwright / `browser-use` / Stagehand。
@@ -52,11 +52,11 @@
 
 ---
 
-## 下载安装（`v1.0.19`）
+## 下载安装（`v1.0.20`）
 
 | 平台 | 安装形态 | 直链下载 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.19`） | [`Moltskin-1.0.19-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.19/Moltskin-1.0.19-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（内置 Chromium `159.0.8154.113` `v118` 内核） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.19/Moltskin-1.0.19-macOS-arm64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.20`） | [`Moltskin-1.0.20-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（内置 Chromium `159.0.8154.113` `v119` 内核） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-macOS-arm64.dmg.sha256) |
 | **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.19`） | [`Moltskin-1.0.19-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.19/Moltskin-1.0.19-Setup-x64.exe) | Windows 10/11 安装包（内置 Chromium `159.0.8154.113` `v118` 内核） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.19/SHA256SUMS.txt) |
 | **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.19`） | [`Moltskin-1.0.19-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.19/Moltskin-1.0.19-Windows-x64.zip) | 解压至无空格英文路径运行 `Moltskin.exe`（内置 `159.0.8154.113` `v118`） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.19/SHA256SUMS.txt) |
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159` · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
@@ -67,7 +67,7 @@
 
 | Chromium 内核 | 通道 | macOS (`arm64`) | Windows (`x64`) |
 | :--- | :--- | :--- | :--- |
-| **`159.0.8154.113`** | **最新稳定版** | [`macos-arm64-v118.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v118.tar.gz) (`187 MB`) | [`windows-x64-v118.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-windows-x64-v118.zip) (`202 MB`) |
+| **`159.0.8154.113`** | **最新稳定版** | [`macos-arm64-v119.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v119.tar.gz) (`187 MB`) | [`windows-x64-v118.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-windows-x64-v118.zip) (`202 MB`) |
 | **`159.0.8154.59`** | 上一补丁 | [`macos-arm64-v116.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v116.tar.gz) (`186 MB`) | [`windows-x64-v116.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v116.zip) (`202 MB`) |
 | **`158.0.8127.88`** | 上一代稳定版（`N-1`） | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-macos-arm64.tar.gz) (`184 MB`) | [`windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-windows-x64.zip) (`199 MB`) |
 | **`156.0.8078.129`** | 企业扩展稳定版（`ES`） | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-macos-arm64.tar.gz) (`178 MB`) | [`windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-windows-x64.zip) (`193 MB`) |
