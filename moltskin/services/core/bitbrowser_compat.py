@@ -664,6 +664,14 @@ def op_browser_update(
             _assert_profile_allowed(str(row["id"]), allowed_profile_ids)
             resolved_rows.append(row)
 
+        # Reject the whole batch before any mutation (proxy/group rows, profile
+        # UPDATEs): db.session() commits on normal exit, so returning a cookie
+        # error from inside the loop below would leave earlier rows committed.
+        if parsed_cookies:
+            for row in resolved_rows:
+                if row["status"] == "running":
+                    return _err("窗口正在运行，无法直接写入 Cookie（请先关闭窗口）")
+
         proxy_id, should_update_proxy, px_err = _resolve_or_create_proxy(conn, body, ts)
         if px_err:
             return _err(px_err)
@@ -718,8 +726,6 @@ def op_browser_update(
             conn.execute(f"UPDATE profiles SET {', '.join(sets)} WHERE id=?", params)
 
             if parsed_cookies:
-                if row["status"] == "running":
-                    return _err("窗口正在运行，无法直接写入 Cookie（请先关闭窗口）")
                 udir = Path(row["user_data_dir"] or (config.PROFILES_DIR / pid))
                 udir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 cookie_store.write_cookies(udir, parsed_cookies, mode="replace", engine="chromium")
