@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <strong>English</strong> · <a href="docs/i18n/README.zh-CN.md">简体中文</a>
+  <strong>English</strong> · <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.fr.md">Français</a>a>
 </p>
 
 <p>
