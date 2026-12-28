@@ -250,3 +250,35 @@ def test_adspower_compat_full_fingerprint_config_create_update_and_meta(api: Tes
             json={"name": "Bad-FP", "fingerprint_config": bad_fp},
         ).raise_for_status().json()
         assert resp["code"] == -1, (bad_fp, resp)
+
+
+def test_adspower_rejected_update_does_not_create_proxy(api):
+    profile = api.post("/api/v1/profiles", json={"name": "Original"}).raise_for_status().json()["data"]
+    profile_id = profile["id"]
+    payload = {
+        "user_id": profile_id,
+        "name": "Updated",
+        "user_proxy_config": {
+            "proxy_type": "http",
+            "proxy_host": "proxy.example",
+            "proxy_port": "8080",
+        },
+    }
+    endpoint = "/api/v1/compat/adspower/api/v1/user/update"
+    rejected = api.post(endpoint, json={**payload, "fingerprint_config": []}).raise_for_status().json()
+    assert rejected["code"] != 0
+    assert "fingerprint_config must be an object" in rejected["msg"]
+
+    with db.session() as conn:
+        row = conn.execute("SELECT name, proxy_id FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        assert (row["name"], row["proxy_id"]) == ("Original", None)
+        assert conn.execute("SELECT 1 FROM proxies WHERE host=?", ("proxy.example",)).fetchone() is None
+
+    accepted = api.post(endpoint, json=payload).raise_for_status().json()
+    assert accepted["code"] == 0
+    with db.session() as conn:
+        row = conn.execute(
+            "SELECT p.name, px.host, px.port FROM profiles p JOIN proxies px ON px.id=p.proxy_id WHERE p.id=?",
+            (profile_id,),
+        ).fetchone()
+        assert tuple(row) == ("Updated", "proxy.example", 8080)

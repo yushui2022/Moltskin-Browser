@@ -995,13 +995,7 @@ def op_user_update(
             vals.append("custom" if urls else "default")
             updates.append("startup_urls=?")
             vals.append(json.dumps(urls, ensure_ascii=False))
-        if "user_proxy_config" in body:
-            px_id, should_upd, px_err = _resolve_adspower_proxy(conn, body.get("user_proxy_config"), ts)
-            if px_err:
-                return _err(px_err)
-            if should_upd:
-                updates.append("proxy_id=?")
-                vals.append(px_id)
+        compat_meta: dict[str, Any] = {}
         if "fingerprint_config" in body and body.get("fingerprint_config") is not None:
             fp_updates, compat_meta, fp_hints, fp_err = _parse_adspower_fingerprint_config(body.get("fingerprint_config"))
             if fp_err:
@@ -1031,9 +1025,17 @@ def op_user_update(
             for col_name, col_val in fp_updates.items():
                 updates.append(f"{col_name}=?")
                 vals.append(col_val)
-            if compat_meta:
-                merged_meta = {**_load_compat_meta(conn, pid), **compat_meta}
-                _save_compat_meta(conn, pid, merged_meta, ts)
+
+        if "user_proxy_config" in body:
+            px_id, should_upd, px_err = _resolve_adspower_proxy(conn, body.get("user_proxy_config"), ts)
+            if px_err:
+                return _err(px_err)
+            if should_upd:
+                updates.append("proxy_id=?")
+                vals.append(px_id)
+        if compat_meta:
+            merged_meta = {**_load_compat_meta(conn, pid), **compat_meta}
+            _save_compat_meta(conn, pid, merged_meta, ts)
 
         conn.execute(f"UPDATE profiles SET {', '.join(updates)} WHERE id=?", (*vals, pid))
 
