@@ -1888,7 +1888,7 @@ function renderExtensions() {
     const mountCnt = Number(e.profiles ?? pids.length);
     return `<article class="ext-card ${e.enabled === false ? "disabled" : ""}">
       <div class="ext-card-top">
-        <div class="ext-icon">${e.icon ? `<img src="${e.icon}" alt="">` : icon("puzzle")}</div>
+        <div class="ext-icon">${e.icon ? `<img src="${esc(e.icon)}" alt="">` : icon("puzzle")}</div>
         <div class="ext-head-main">
           <div class="ext-name" title="${esc(e.name)}">${esc(e.name)}</div>
           <div class="ext-badges">

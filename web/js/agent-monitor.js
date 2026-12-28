@@ -1034,7 +1034,7 @@ function renderAgentMonitor() {
             <button type="button" class="mon-open-btn mon-close-btn" data-mon-close="${esc(pid)}" title="关闭此画面" aria-label="关闭此画面"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
           <div class="agent-monitor-stage">
-            <img class="mon-live-img" src="${hasImg ? item.preview_image : ""}" alt="${esc(p.name || pid)}" ${hasImg ? "" : "hidden"}>
+            <img class="mon-live-img" src="${esc(item.preview_image)}" alt="${esc(p.name || pid)}" ${hasImg ? "" : "hidden"}>
             <div class="mon-stage-placeholder" ${hasImg ? "hidden" : ""}><span>正在同步窗口画面…</span></div>
             <div class="ai-cursor-layer"></div>
           </div>

@@ -32,6 +32,19 @@ def _extract_js_function(source: str, name: str) -> str:
     raise AssertionError(f"Unclosed braces in function {name}")
 
 
+@pytest.mark.parametrize(
+    ("script", "source"),
+    [
+        ("settings.js", "e.icon"),
+        ("agent-cards.js", "it.preview_image"),
+        ("agent-monitor.js", "item.preview_image"),
+    ],
+)
+def test_panel_image_sources_are_html_escaped(script, source):
+    js = (WEB_DIR / "js" / script).read_text(encoding="utf-8")
+    assert f'src="${{esc({source})}}"' in js
+
+
 def test_ime_enter_handlers_guard_is_composing_and_key_code_229():
     scraper_js = ROOT / "moltskin" / "plugins" / "scraper" / "web" / "js" / "ws-scraper.js"
     targets = [

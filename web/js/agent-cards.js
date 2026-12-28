@@ -763,7 +763,7 @@ function renderStructuredCard(card) {
           <div class="agent-prof-line"><span class="agent-prof-seq">#${esc(it.seq ?? "?")}</span><strong>${esc(it.name || it.profile_id)}</strong></div>
           <div class="agent-prof-sub"><span title="${esc(it.detail || it.error || "")}">${esc(it.detail || it.error || "已完成")}</span></div>
         </div>
-        ${it.preview_image ? `<img src="${it.preview_image}" data-focus-frame="${esc(it.profile_id)}" width="52" height="34" alt="窗口预览">` : ""}
+        ${it.preview_image ? `<img src="${esc(it.preview_image)}" data-focus-frame="${esc(it.profile_id)}" width="52" height="34" alt="窗口预览">` : ""}
       </div>`).join("");
     el.innerHTML = `
       ${agentCardHead(card.title || "多窗口执行结果", `共 ${items.length} 个窗口`, pills)}
