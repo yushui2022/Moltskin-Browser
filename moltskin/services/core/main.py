@@ -16,6 +16,7 @@ from threading import Event, Thread
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from moltskin import __version__
 
@@ -234,6 +235,65 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Moltskin", version=__version__, lifespan=lifespan)
 
 
+def body_too_large() -> JSONResponse:
+    return JSONResponse(status_code=413, content={"error": {"code": "PAYLOAD_TOO_LARGE", "message": "请求体超出限制"}})
+
+
+def request_body_limit(request: Request) -> int | None:
+    from ..routers import social_suite, team_sync as sync_routes
+    from . import social_ops, team_sync
+
+    path = request.url.path.rstrip("/")
+    content_type = request.headers.get("content-type", "").lower()
+    if path == "/api/v1/native-translate/batch":
+        limit = translator._MAX_GATEWAY_BODY_BYTES
+    elif path == "/api/v1/social-ops/media":
+        limit = social_suite.media_json_limit() if "application/json" in content_type else social_ops._MAX_MEDIA_BYTES
+    elif path == "/api/v1/sync/import-bundle":
+        if "multipart/form-data" in content_type:
+            return team_sync.MAX_BUNDLE_BYTES + 64 * 1024
+        limit = sync_routes.bundle_json_limit()
+    elif path == "/api/v1/sms-inbox/webhook":
+        limit = 131_072
+    elif path == "/api/v1/backup/restore":
+        limit = 2 * 1024**3 + 64 * 1024
+    else:
+        return None
+    return limit
+
+
+class RequestBodyLimit:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        limit = request_body_limit(Request(scope))
+        if limit is None:
+            return await self.app(scope, receive, send)
+
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and (len(length) > 20 or int(length) > limit):
+            response = body_too_large()
+            return await response(scope, receive, send)
+
+        size = 0
+
+        async def limited_receive():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > limit:
+                raise HTTPException(413, detail={"code": "PAYLOAD_TOO_LARGE", "message": "请求体超出限制"})
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+app.add_middleware(RequestBodyLimit)
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
@@ -320,7 +380,18 @@ async def auth_middleware(request: Request, call_next):
             if needs_body_profile_check:
                 ctype = (request.headers.get("content-type") or "").lower()
                 if "json" in ctype or not ctype:
-                    raw_body = await request.body()
+                    limit = request_body_limit(request)
+                    if limit is None:
+                        raw_body = await request.body()
+                    else:
+                        chunks = bytearray()
+                        async for chunk in request.stream():
+                            if len(chunks) + len(chunk) > limit:
+                                return body_too_large()
+                            chunks.extend(chunk)
+                        raw_body = bytes(chunks)
+                        # Starlette replays the cached body to the downstream handler.
+                        request._body = raw_body
                     if raw_body and raw_body.strip():
                         try:
                             json_body = json.loads(raw_body)

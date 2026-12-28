@@ -386,7 +386,7 @@ async def receive_sms_inbox_webhook(request: Request):
     import json as _json
     from ..core import sms_otp
 
-    raw = (await request.body())[:131_072]
+    raw = await request.body()
     merged: dict[str, Any] = {k: v for k, v in request.query_params.items() if k != "key"}
     ctype = (request.headers.get("content-type") or "").lower()
     if raw:
@@ -717,6 +717,10 @@ def _local_media_scope_denied(request: Request, payload: Any) -> JSONResponse | 
             },
         )
     return None
+
+
+def media_json_limit() -> int:
+    return 4 * ((social_ops._MAX_MEDIA_BYTES + 2) // 3) + 64 * 1024
 
 
 @router.post("/api/v1/social-ops/media", status_code=201)

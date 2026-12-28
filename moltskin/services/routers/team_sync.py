@@ -209,6 +209,10 @@ def export_single_profile_bundle(profile_id: str, payload: BundleExportRequest):
     )
 
 
+def bundle_json_limit() -> int:
+    return 4 * ((team_sync.MAX_BUNDLE_BYTES + 2) // 3) + 64 * 1024
+
+
 @router.post("/api/v1/sync/import-bundle")
 async def import_single_profile_bundle(request: Request):
     """导入 .mskin 加密迁移包并还原窗口指纹、代理、账密与便携 Cookie。"""

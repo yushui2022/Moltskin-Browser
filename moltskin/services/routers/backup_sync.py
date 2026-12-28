@@ -440,8 +440,9 @@ def restore_backup(
         raise HTTPException(
             409, detail={"code": "PROFILES_RUNNING", "message": f"还有 {running} 个环境在运行，请先关闭"}
         )
-    archive = file.file.read()
-    if len(archive) > 2 * 1024 * 1024 * 1024:
+    limit = 2 * 1024 * 1024 * 1024
+    archive = file.file.read(limit + 1)
+    if len(archive) > limit:
         raise HTTPException(413, detail={"code": "TOO_LARGE", "message": "备份文件过大"})
     effective_passphrase = passphrase if (passphrase is not None and passphrase != "") else x_backup_passphrase
     try:
