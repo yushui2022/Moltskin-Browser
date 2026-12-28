@@ -41,7 +41,7 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 
 | 商业风控评估层 | 归属层 | Moltskin 已实现并可量化复现的能力 |
 | :--- | :---: | :--- |
-| **1. 协议栈与内核一致性**<br/>TLS/JA3/H2/H3、跨 API 与 Worker 指纹、CDP 隐身 | **浏览器内核** | 真 Chromium `159` BoringSSL 协议栈 + 10 组 C++ 补丁（`0001`–`0010`）+ V8 控制台预览抑制，`40/40` 原生探针（`v119` 已随 macOS `v1.0.20` 发布；Windows `v1.0.19` 为 `39/39` `v118`）、`20/20` 多表面与主线程/Worker 一致性测试（`benchmark_fingerprint.py`），以及 `rebrowser-bot-detector` 零 `Runtime.enable` 泄漏隐身。 |
+| **1. 协议栈与内核一致性**<br/>TLS/JA3/H2/H3、跨 API 与 Worker 指纹、CDP 隐身 | **浏览器内核** | 真 Chromium `159` BoringSSL 协议栈 + 10 组 C++ 补丁（`0001`–`0010`）+ V8 控制台预览抑制，`40/40` 原生探针（`v119` 已随 macOS `v1.0.20` 发布；Linux `v1.0.20` 为 `38/38` `v120`；Windows `v1.0.19` 为 `39/39` `v118`）、`20/20` 多表面与主线程/Worker 一致性测试（`benchmark_fingerprint.py`），以及 `rebrowser-bot-detector` 零 `Runtime.enable` 泄漏隐身。 |
 | **2. 输入与行为遥测**<br/>`isTrusted` 事件、鼠标动力学、击键节律、惯性滚动 | **操控引擎** | 默认 `--mode auto` 在社媒与高风控登录/支付/电商页自动切换生物特征 `human` 操控（`benchmark_behavioral.py` `6/6` 通过：费茨定律 + 三次贝塞尔曲线、二维高斯热区偏移、双字母组击键节律与惯性滚轮）。 |
 | **3. 环境隔离与风控接管**<br/>独立沙箱、熔断保护、人工接管闭环 | **控制台编排** | 窗口级独立 `user_data_dir`、Cookie 与代理隔离，代理出口时区/语言自动对齐；触发登录墙、限流或人机验证时立即停机熔断，留存任务页现场截图并一键唤起前台交由人工处理（不内置任何验证码破解或绕过机制）。 |
 | **4. IP 声誉与账号权重**<br/>住宅 IP 纯净度、ASN 评分、养号周期、平台实时策略 | **外部部署资产** | 任何开源或商业浏览器内核均无法替脏 IP 或未养号的新账号兜底；真实业务的长期稳定性取决于洁净代理、合规操作节奏与前三层能力的共同配合。 |
@@ -56,7 +56,7 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 | :--- | :--- | :--- | :--- |
 | **macOS (`arm64`)** | **`v1.0.20`** | 主力 10 组补丁 Chromium `159.0.8154.113`（`v119` + V8 隐身；`158`/`156` 按需切换）· Apple Developer ID 签名与公证 `.dmg` | 本机真机编译 + `40/40` C++ 能力探针 + 打包二进制 `142/142` 全量严格原生验收（`dirty=False` @ `7925ab0`）+ `20/20` 指纹抗检测基准 + 成熟检测站真网实测（Rebrowser 0 红 0 黄、Sannysoft `31/0`、BotD `false`、AreYouABot `You are human!`、CreepJS `0% headless / 0% stealth`、BrowserLeaks WebRTC `No Leak`）（[v1.0.20](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.20)） |
 | **Windows (`x64`)** | **`v1.0.19`** | 主力 10 组补丁 Chromium `159.0.8154.113`（`v118` + V8 隐身；`158`/`156` 按需切换）· Inno Setup `.exe` 与便携 `.zip`，全量 `SHA256SUMS.txt` 闭环校验（Azure Trusted Signing 接入方案见 [docs/windows-code-signing.md](../windows-code-signing.md)） | Windows `159.0.8154.113` 内核（`v118`）、`39/39` C++ 能力探针、V8 控制台预览抑制、结构化 D3D11 HLSL、Widevine CDM、`tzdata` 时区修复与 Moltskin 窗口/任务栏图标（[`v1.0.19`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.19)） |
-| **Linux (`x86_64`)** | **`v1.0.8`** | 主力 10 组补丁 Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` 与免安装 `.tar.gz`（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `37/37` C++ 能力探针 + 真实桌面与 Xvfb 验收（[`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8)，附 `SHA256SUMS-linux.txt`） |
+| **Linux (`x86_64`)** | **`v1.0.20`** | 主力 10 组补丁 Chromium `159.0.8154.113`（`v120` + V8 隐身）· Ubuntu/Debian `.deb`、免安装 `.tar.gz` 与独立内核包（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `38/38` C++ 能力探针 + `SHA256SUMS-linux.txt` 校验 + 实机 Playwright WebGL/HLSL 与 Discord `getUserMedia` 验收（[`v1.0.20`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.20)） |
 
 ### 核心底座 vs. 可选插件生态
 
