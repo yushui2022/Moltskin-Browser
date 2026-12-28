@@ -120,6 +120,7 @@ def test_install_skills_on_windows_writes_cmd_wrappers_and_copies_skill_dirs(tmp
     monkeypatch.setattr(sys, "platform", "win32")
     py_exec = r"C:\Users\Test User\AppData\Local\Programs\Moltskin\python\python.exe"
     monkeypatch.setattr(browser_cli, "_find_python_executable", lambda: py_exec)
+    monkeypatch.setattr(browser_cli.shutil, "which", lambda _cmd: None)
 
     res = browser_cli.install_skills(targets=["claude"], home=tmp_path, install_bin=True)
 
