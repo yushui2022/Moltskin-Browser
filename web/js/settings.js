@@ -408,8 +408,17 @@ function renderKernelsList(data) {
     const label = (window.__moltskinLang === "en" ? k.channel_label : k.channel_label_zh) || k.channel_label;
     const desc = (window.__moltskinLang === "en" ? k.description : k.description_zh) || k.description || "";
 
-    const dotClass = busy ? "busy" : (task && task.state === "failed" ? "err" : (k.installed ? "ok" : ""));
+    const dotClass = busy ? "busy" : (task && task.state === "failed" ? "err" : (k.installed ? (k.legacy ? "warn" : "ok") : ""));
     const defaultTag = k.is_default ? `<span class="st-rec-pill">默认</span>` : "";
+    const recTag = !k.is_default && k.recommended
+      ? `<span class="km-sec-pill ok">推荐主力${k.patch_rev ? `<span class="mono" data-no-i18n> · ${esc(k.patch_rev)}</span>` : ""}</span>`
+      : (k.is_default && k.patch_rev && !k.legacy ? `<span class="km-sec-pill ok" data-no-i18n>${esc(k.patch_rev)}</span>` : "");
+    const legacyTag = k.legacy
+      ? `<span class="km-sec-pill warn">历史兼容内核（未含最新防关联补丁）</span>`
+      : "";
+    const legacyNote = k.legacy
+      ? `<div class="km-desc" style="margin-top:3px;color:var(--warn)">${esc((window.__moltskinLang === "en" ? k.legacy_notice : k.legacy_notice_zh) || "历史兼容内核（未含最新防关联补丁），日常与高风控环境建议默认使用 Chromium 159.0.8154.113 (v120)。")}</div>`
+      : "";
 
     const metaParts = [];
     if (desc) metaParts.push(esc(desc));
@@ -425,7 +434,8 @@ function renderKernelsList(data) {
       const stateMap = { downloading: `下载中 ${task.progress_pct || 0}%`, verifying: "校验中…", extracting: "解压中…" };
       actionHtml = `<span class="km-state">${esc(stateMap[task.state] || "处理中…")}</span>`;
     } else if (!k.installed && k.download_available) {
-      actionHtml = `<button class="btn small primary" type="button" data-kernel-install="${esc(k.version)}">下载安装</button>`;
+      const btnCls = k.legacy ? "btn small" : "btn small primary";
+      actionHtml = `<button class="${btnCls}" type="button" data-kernel-install="${esc(k.version)}">下载安装</button>`;
     } else if (k.can_uninstall) {
       const dis = k.running_count > 0 ? "disabled title='请先关闭使用该内核的窗口'" : "";
       actionHtml = `<span class="km-state ok">已安装</span><button class="btn small" type="button" ${dis} data-kernel-uninstall="${esc(k.version)}">卸载</button>`;
@@ -459,9 +469,10 @@ function renderKernelsList(data) {
             <div class="km-title">
               <span class="km-ver mono">Chromium ${esc(k.version)}</span>
               <span class="km-channel">${esc(label)}</span>
-              ${defaultTag}
+              ${defaultTag}${recTag}${legacyTag}
             </div>
             <div class="km-desc">${metaParts.join(" · ")}</div>
+            ${legacyNote}
             ${progressBar}
             ${errLine}
           </div>

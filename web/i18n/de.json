@@ -5926,7 +5926,9 @@
     "— 点一下即可让 AI 自动认识并调用 Moltskin（仅注册只读技能与 CLI，不改 MCP 密钥配置）。": "— Ein Klick genügt, damit sie Moltskin automatisch erkennen und nutzen (registriert nur schreibgeschützten Skill & CLI, keine MCP-Tokens).",
     "一键接入 AI 技能": "KI-Skill verbinden",
     "不再提示": "Nicht mehr anzeigen",
-    "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Skill & CLI für lokale KI-Tools registriert — direkt nutzbar in Codex / Claude Code"
+    "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Skill & CLI für lokale KI-Tools registriert — direkt nutzbar in Codex / Claude Code",
+    "推荐主力": "Empfohlen",
+    "历史兼容内核（未含最新防关联补丁）": "Legacy-Kernel (ohne neueste Anti-Detect-Patches)"
   },
   "tpl": [
     [

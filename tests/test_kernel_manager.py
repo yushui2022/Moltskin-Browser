@@ -85,7 +85,16 @@ def test_list_kernels_api_returns_curated_three_versions():
     assert "159.0.8154.59" in versions
     assert "158.0.8127.88" in versions
     assert "156.0.8078.129" in versions
-    es = next(k for k in data["kernels"] if k["version"] == "156.0.8078.129")
+    by_ver = {k["version"]: k for k in data["kernels"]}
+    assert by_ver["159.0.8154.113"]["recommended"] is True
+    assert by_ver["159.0.8154.113"]["legacy"] is False
+    assert by_ver["159.0.8154.113"]["patch_rev"] == "v120"
+    for legacy_ver in ("159.0.8154.59", "158.0.8127.88", "156.0.8078.129"):
+        assert by_ver[legacy_ver]["recommended"] is False
+        assert by_ver[legacy_ver]["legacy"] is True
+        assert "159.0.8154.113" in by_ver[legacy_ver]["legacy_notice_zh"]
+        assert "159.0.8154.113" in by_ver[legacy_ver]["legacy_notice"]
+    es = by_ver["156.0.8078.129"]
     assert es["channel"] == "extended_stable"
 
 

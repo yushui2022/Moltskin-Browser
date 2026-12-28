@@ -8,9 +8,11 @@
       "channel_label": "Current Stable",
       "channel_label_zh": "最新稳定版",
       "commit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+      "patch_rev": "v120",
       "recommended": true,
-      "description": "Latest Chromium 159 security release (Dec 15-17 CVE backports incl. V8/Skia/ANGLE/Dawn/PDFium) with 10 orthogonal Moltskin C++ patches & V8 stealth.",
-      "description_zh": "最新 Chromium 159 安全版本（含 12 月 15–17 日 252 项含高危 V8/Skia/ANGLE/Dawn 安全修复）与 10 组正交 C++ 补丁 + V8 隐身（macOS 与 Windows 默认主力内核）。",
+      "legacy": false,
+      "description": "Latest Chromium 159 security release (v120) with all 10 orthogonal Moltskin C++ anti-detect patches & V8 stealth (recommended default across macOS, Windows & Linux).",
+      "description_zh": "最新 Chromium 159 安全版本（v120），含全部 10 组最新防关联 C++ 补丁与 V8 隐身（macOS / Windows / Linux 推荐默认主力内核）。",
       "downloads": {
         "macos_arm64": {
           "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v120.tar.gz",
@@ -32,9 +34,13 @@
       "channel_label": "Stable (Previous Patch)",
       "channel_label_zh": "稳定版（上一补丁）",
       "commit": "feb46ee808abee961e9321277b70b55697d3f8ad",
-      "recommended": true,
-      "description": "Chromium 159.0.8154.59 (v116) previous-patch prebuilt kernel (macOS arm64 39/39, Windows x64 38/38).",
-      "description_zh": "Chromium 159.0.8154.59（v116）上一补丁预编译内核（macOS arm64 39/39、Windows x64 38/38）。",
+      "patch_rev": "v116",
+      "recommended": false,
+      "legacy": true,
+      "legacy_notice": "Legacy archived kernel (v116, missing latest v120 anti-detect patches). Use Chromium 159.0.8154.113 (v120) by default.",
+      "legacy_notice_zh": "历史兼容内核（停留在 v116，未含最新防关联补丁），日常与高风控环境建议默认使用 Chromium 159.0.8154.113 (v120)。",
+      "description": "Chromium 159.0.8154.59 (v116) previous-patch prebuilt kernel kept for legacy compatibility.",
+      "description_zh": "Chromium 159.0.8154.59（v116）上一补丁预编译内核，仅用于老环境兼容回退。",
       "downloads": {
         "macos_arm64": {
           "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v116.tar.gz",
@@ -52,9 +58,13 @@
       "channel_label": "Previous Stable (N-1)",
       "channel_label_zh": "上一代稳定版 (N-1)",
       "commit": "0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+      "patch_rev": "legacy",
       "recommended": false,
-      "description": "Previous Stable milestone for smooth rollout and natural N-1 browser version distribution across existing profiles.",
-      "description_zh": "上一代 Stable 里程碑，适合老环境平滑延续与自然版本分布。",
+      "legacy": true,
+      "legacy_notice": "Legacy compatibility kernel (missing latest v120 anti-detect patches). Use Chromium 159.0.8154.113 (v120) by default.",
+      "legacy_notice_zh": "历史兼容内核（未含最新防关联补丁），日常与高风控环境建议默认使用 Chromium 159.0.8154.113 (v120)。",
+      "description": "Legacy Chromium 158 milestone kept for compatibility with older profiles (frozen at initial patch set).",
+      "description_zh": "历史 Chromium 158 兼容内核（停留在早期补丁集，仅作老环境兼容用途）。",
       "downloads": {
         "macos_arm64": {
           "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-macos-arm64.tar.gz",
@@ -76,9 +86,13 @@
       "channel_label": "Extended Stable (ES)",
       "channel_label_zh": "企业扩展稳定版 (ES)",
       "commit": "1a2e4e6fe632976b81792a677a258fff32de7c05",
+      "patch_rev": "legacy",
       "recommended": false,
-      "description": "Google Extended Stable (8-week cycle with bi-weekly CVE security fixes) matching enterprise desktop fleets.",
-      "description_zh": "Google 官方 8 周长周期扩展稳定版（持续合入高危 CVE 安全修复），贴合企业办公终端分布。",
+      "legacy": true,
+      "legacy_notice": "Legacy compatibility kernel (missing latest v120 anti-detect patches). Use Chromium 159.0.8154.113 (v120) by default.",
+      "legacy_notice_zh": "历史兼容内核（未含最新防关联补丁），日常与高风控环境建议默认使用 Chromium 159.0.8154.113 (v120)。",
+      "description": "Legacy Chromium 156 Extended Stable build kept for compatibility (frozen at initial patch set).",
+      "description_zh": "历史 Chromium 156 扩展稳定版兼容内核（停留在早期补丁集，仅作老环境兼容用途）。",
       "downloads": {
         "macos_arm64": {
           "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-macos-arm64.tar.gz",
