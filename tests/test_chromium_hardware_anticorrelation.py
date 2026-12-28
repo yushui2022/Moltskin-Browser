@@ -273,9 +273,13 @@ def test_native_hardware_overrides_and_anticorrelation_surfaces():
     assert [d["groupId"] for d in first["devices"]] != [d["groupId"] for d in second["devices"]]
 
 
+_CI_KERNEL_REV = int(os.getenv("MOLTSKIN_CI_KERNEL_REV") or "0")
+
+
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
-    reason="needs the installed Chromium build",
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1"
+    or (0 < _CI_KERNEL_REV < 120),
+    reason="needs Chromium build with v120+ virtual media deviceId remap (Issue #178)",
 )
 def test_issue_178_virtual_media_device_ids_work_with_exact_getusermedia_and_setsinkid():
     """Issue #178: Discord/WebRTC apps pass exact virtual deviceId/groupId from enumerateDevices()
