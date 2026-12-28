@@ -805,11 +805,13 @@ def _launch_impl(
     except team_sync.TeamSyncError as exc:
         raise LaunchError(exc.code, exc.message, exc.status) from exc
 
+    auto_refreshed_proxy = False
     if proxy and bool(proxy.get("auto_refresh")) and str(proxy.get("refresh_url") or "").strip():
         from . import proxy_checker
 
         try:
             proxy_checker.trigger_proxy_refresh(str(proxy["refresh_url"]), timeout=6.0)
+            auto_refreshed_proxy = True
             db.log("proxy.auto_refresh", proxy["id"], {"profile_id": profile_id})
         except ValueError as exc:
             if db.get_setting("require_proxy_ok", False):
@@ -874,8 +876,11 @@ def _launch_impl(
         )
         has_proxy_country = bool(str(proxy.get("country") or "").strip())
         needs_proxy_geo = (
-            ((locale_auto_flag or not effective_language or not effective_timezone)
-             and ((not px_lang and not has_proxy_country) or not px_tz))
+            auto_refreshed_proxy
+            or (
+                (locale_auto_flag or not effective_language or not effective_timezone)
+                and ((not px_lang and not has_proxy_country) or not px_tz)
+            )
             or (profile["webrtc_policy"] == "proxy" and not str(proxy.get("exit_ip") or "").strip())
             or (
                 profile["geolocation"] == "auto"
@@ -884,6 +889,7 @@ def _launch_impl(
             )
         )
         if needs_proxy_geo and not os.environ.get("PYTEST_CURRENT_TEST"):
+            refreshed_ok = False
             try:
                 from . import proxy_checker as _proxy_checker
                 checked = _proxy_checker.check_and_save(
@@ -892,14 +898,20 @@ def _launch_impl(
                     save_on_failure=False,
                 )
                 if checked.get("status") in ("ok", "slow"):
-                    proxy = {
-                        **proxy,
-                        **{
-                            k: checked.get(k)
-                            for k in ("country", "timezone", "exit_ip", "latitude", "longitude")
-                            if checked.get(k) is not None
-                        },
-                    }
+                    refreshed_ok = True
+                    updated_proxy = dict(proxy)
+                    for k in ("country", "timezone"):
+                        if checked.get(k) is not None:
+                            updated_proxy[k] = checked.get(k)
+                    if auto_refreshed_proxy:
+                        # Never pair a rotated exit IP with stale pre-rotation coordinates.
+                        for k in ("exit_ip", "latitude", "longitude"):
+                            updated_proxy[k] = checked.get(k)
+                    else:
+                        for k in ("exit_ip", "latitude", "longitude"):
+                            if checked.get(k) is not None:
+                                updated_proxy[k] = checked.get(k)
+                    proxy = updated_proxy
                     px_lang, px_tz = profile_defaults.resolve_ip_locale(
                         proxy_country=str(proxy.get("country") or ""),
                         proxy_timezone=str(proxy.get("timezone") or ""),
@@ -908,6 +920,10 @@ def _launch_impl(
                     )
             except Exception:  # noqa: BLE001 - best-effort geo lookup must never block launch
                 pass
+            if auto_refreshed_proxy and not refreshed_ok:
+                # Post-rotation probe failed: clear stale exit IP & coordinates so WebRTC/Geo
+                # never advertise the pre-rotation IP, while preserving country/timezone fallback.
+                proxy = {**proxy, "exit_ip": None, "latitude": None, "longitude": None}
         if locale_auto_flag:
             effective_timezone = px_tz or effective_timezone
             effective_language = px_lang or effective_language

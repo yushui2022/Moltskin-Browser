@@ -261,8 +261,146 @@ index 4083c0f99f..4265f6d1af 100644
    if (current_result_->is_position() &&
        !current_result_->get_position()->is_precise) {
      current_result_->get_position()->heading = mojom::kBadHeading;
+diff --git a/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc b/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc
+index c0dceff85c..2fe5ea21d8 100644
+--- a/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc
++++ b/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc
+@@ -8,6 +8,7 @@
+ #include <utility>
+ 
+ #include "base/functional/callback_helpers.h"
++#include "third_party/blink/public/common/moltskin_hardware.h"
+ #include "third_party/blink/public/platform/task_type.h"
+ #include "third_party/blink/public/platform/web_set_sink_id_callbacks.h"
+ #include "third_party/blink/public/web/modules/media/audio/audio_device_factory.h"
+@@ -114,11 +115,19 @@ void SetSinkIdResolver::Start() {
+ void SetSinkIdResolver::DoSetSinkId() {
+   auto set_sink_id_completion_callback =
+       BindOnce(&SetSinkIdResolver::OnSetSinkIdComplete, WrapPersistent(this));
++  String resolved_sink_id = sink_id_;
++  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
++      hardware_seed != 0 &&
++      resolved_sink_id ==
++          String::FromUtf8(std::string_view(
++              GetMoltskinHardwareHexId(hardware_seed, 0xC03U)))) {
++    resolved_sink_id = String();
++  }
+   WebMediaPlayer* web_media_player = element_->GetWebMediaPlayer();
+   if (web_media_player) {
+     if (web_media_player->SetSinkId(
+-            sink_id_, std::move(set_sink_id_completion_callback))) {
+-      element_->DidAudioOutputSinkChanged(sink_id_);
++            resolved_sink_id, std::move(set_sink_id_completion_callback))) {
++      element_->DidAudioOutputSinkChanged(resolved_sink_id);
+     }
+     return;
+   }
+@@ -132,12 +141,13 @@ void SetSinkIdResolver::DoSetSinkId() {
+   if (WebLocalFrameImpl* web_frame = WebLocalFrameImpl::FromFrame(
+           To<LocalDOMWindow>(context)->GetFrame())) {
+     std::optional<media::OutputDeviceStatus> status =
+-        web_frame->Client()->CheckIfAudioSinkExistsAndIsAuthorized(sink_id_);
++        web_frame->Client()->CheckIfAudioSinkExistsAndIsAuthorized(
++            resolved_sink_id);
+ 
+     if (!status.has_value()) {
+       status = AudioDeviceFactory::GetInstance()
+                    ->GetOutputDeviceInfo(web_frame->GetLocalFrameToken(),
+-                                         sink_id_.Utf8())
++                                         resolved_sink_id.Utf8())
+                    .device_status();
+     }
+     std::move(ConvertToOutputDeviceStatusCB(
+@@ -222,9 +232,17 @@ void HTMLMediaElementAudioOutputDevice::SetSinkId(const String& sink_id) {
+     return;
+ 
+   sink_id_ = sink_id;
++  String resolved_sink_id = sink_id_;
++  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
++      hardware_seed != 0 &&
++      resolved_sink_id ==
++          String::FromUtf8(std::string_view(
++              GetMoltskinHardwareHexId(hardware_seed, 0xC03U)))) {
++    resolved_sink_id = String();
++  }
+ 
+-  if (web_media_player->SetSinkId(sink_id_, base::DoNothing()))
+-    html_media_element->DidAudioOutputSinkChanged(sink_id_);
++  if (web_media_player->SetSinkId(resolved_sink_id, base::DoNothing()))
++    html_media_element->DidAudioOutputSinkChanged(resolved_sink_id);
+ }
+ 
+ void HTMLMediaElementAudioOutputDevice::Trace(Visitor* visitor) const {
+diff --git a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
+index d3d11f398e..3f25cc5e1d 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
++++ b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
+@@ -32,6 +32,7 @@
+ 
+ #include "base/notreached.h"
+ #include "build/build_config.h"
++#include "third_party/blink/public/common/moltskin_hardware.h"
+ #include "third_party/blink/public/platform/web_string.h"
+ #include "third_party/blink/renderer/bindings/core/v8/dictionary.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_boolean_string.h"
+@@ -629,6 +630,27 @@ bool ValidateAndCopyConstraintSet(
+             constraint_buffer.device_id, error_message)) {
+       return false;
+     }
++    if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
++        hardware_seed != 0) {
++      const String audio_in_id = String::FromUtf8(
++          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xA01U)));
++      const String video_in_id = String::FromUtf8(
++          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xB02U)));
++      auto matches_virtual_id = [&](const Vector<String>& values) {
++        for (const String& val : values) {
++          if (val == audio_in_id || val == video_in_id) {
++            return true;
++          }
++        }
++        return false;
++      };
++      if ((constraint_buffer.device_id.HasExact() &&
++           matches_virtual_id(constraint_buffer.device_id.Exact())) ||
++          (constraint_buffer.device_id.HasIdeal() &&
++           matches_virtual_id(constraint_buffer.device_id.Ideal()))) {
++        constraint_buffer.device_id.ResetToUnconstrained();
++      }
++    }
+   }
+ 
+   if (constraints_in->hasGroupId()) {
+@@ -637,6 +659,27 @@ bool ValidateAndCopyConstraintSet(
+             constraint_buffer.group_id, error_message)) {
+       return false;
+     }
++    if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
++        hardware_seed != 0) {
++      const String audio_group_id = String::FromUtf8(
++          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xD04U)));
++      const String video_group_id = String::FromUtf8(
++          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xE05U)));
++      auto matches_virtual_group = [&](const Vector<String>& values) {
++        for (const String& val : values) {
++          if (val == audio_group_id || val == video_group_id) {
++            return true;
++          }
++        }
++        return false;
++      };
++      if ((constraint_buffer.group_id.HasExact() &&
++           matches_virtual_group(constraint_buffer.group_id.Exact())) ||
++          (constraint_buffer.group_id.HasIdeal() &&
++           matches_virtual_group(constraint_buffer.group_id.Ideal()))) {
++        constraint_buffer.group_id.ResetToUnconstrained();
++      }
++    }
+   }
+ 
+   if (constraints_in->hasExposureCompensation()) {
 diff --git a/third_party/blink/renderer/modules/mediastream/media_devices.cc b/third_party/blink/renderer/modules/mediastream/media_devices.cc
-index 55281de489..757af4a3f9 100644
+index 55281de489..92d96c9e56 100644
 --- a/third_party/blink/renderer/modules/mediastream/media_devices.cc
 +++ b/third_party/blink/renderer/modules/mediastream/media_devices.cc
 @@ -4,6 +4,9 @@
@@ -275,7 +413,27 @@ index 55281de489..757af4a3f9 100644
  #include <algorithm>
  #include <utility>
  
-@@ -1495,6 +1498,95 @@ void MediaDevices::DevicesEnumerated(
+@@ -854,9 +857,18 @@ ScriptPromise<MediaDeviceInfo> MediaDevices::selectAudioOutput(
+     return resolver->Promise();
+   }
+ 
++  String selected_device_id =
++      options->hasDeviceId() ? options->deviceId() : String();
++  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
++      hardware_seed != 0 &&
++      selected_device_id ==
++          String::FromUtf8(std::string_view(
++              GetMoltskinHardwareHexId(hardware_seed, 0xC03U)))) {
++    selected_device_id = String();
++  }
+   GetDispatcherHost(window->GetFrame())
+       .SelectAudioOutput(
+-          options->hasDeviceId() ? options->deviceId() : String(),
++          selected_device_id,
+           BindOnce(&MediaDevices::OnSelectAudioOutputResult,
+                    WrapPersistent(this), WrapPersistent(resolver)));
+ 
+@@ -1495,6 +1507,95 @@ void MediaDevices::DevicesEnumerated(
      }
    }
  

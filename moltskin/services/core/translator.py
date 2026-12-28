@@ -146,7 +146,7 @@ def resolve_profile_proxy_url(profile_id: str) -> tuple[bool, str | None]:
     with db.session() as conn:
         prof = conn.execute("SELECT proxy_id FROM profiles WHERE id=?", (pid,)).fetchone()
         if prof is None:
-            return False, None
+            raise RuntimeError("当前窗口记录不存在，已阻止翻译直连外发以防真实 IP 泄露")
         px_id = str(prof["proxy_id"] or "").strip()
         if not px_id:
             return False, None
@@ -980,6 +980,11 @@ def render_native_element_js(
     'OPTION', 'CODE', 'PRE', 'KBD', 'SAMP', 'SVG', 'MATH', 'CANVAS', 'IFRAME'
   ]);
   const SKIP_TEXT_RE = /^\\s*(?:[\\d\\s.,:;!?/%+\\-—–•·$€£¥₹@#&*()\\[\\]{{}}<>|\\\\/~^`'"=]+|https?:\\/\\/\\S+|www\\.\\S+)\\s*$/;
+  const biElements = new WeakSet();
+  const BI_SPAN_STYLE =
+    'display:inline;margin-left:0.35em;padding:0.04em 0.32em;border-radius:4px;' +
+    'background:rgba(59,130,246,0.08);border-left:2px solid rgba(59,130,246,0.45);' +
+    'color:inherit;font-size:0.94em;opacity:0.92;';
 
   function isAlreadyTargetLang(txt, dst) {{
     if (!dst || !txt) return false;
@@ -1000,7 +1005,7 @@ def render_native_element_js(
       if (SKIP_TAGS.has(tag)) return true;
       if (cur.isContentEditable) return true;
       if (cur.getAttribute && cur.getAttribute('contenteditable') === 'true') return true;
-      if (cur.classList && cur.classList.contains('moltskin-tr-bi')) return true;
+      if (biElements.has(cur)) return true;
       // Honor translate="no" / .notranslate only on small leaf elements (brand badges, handles),
       // NOT on full-page SPA roots like <html translate="no"> or <div id="__next" translate="no"> (e.g. Grok/ChatGPT).
       const hasNoTr = (cur.getAttribute && cur.getAttribute('translate') === 'no')
@@ -1016,17 +1021,6 @@ def render_native_element_js(
       if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
     }} catch (_) {{}}
     return false;
-  }}
-
-  function ensureBilingualStyle() {{
-    if (document.getElementById('moltskin-tr-style')) return;
-    const style = document.createElement('style');
-    style.id = 'moltskin-tr-style';
-    style.textContent =
-      '.moltskin-tr-bi{{display:inline;margin-left:0.35em;padding:0.04em 0.32em;border-radius:4px;' +
-      'background:rgba(59,130,246,0.08);border-left:2px solid rgba(59,130,246,0.45);' +
-      'color:inherit;font-size:0.94em;opacity:0.92;}}';
-    (document.head || document.documentElement).appendChild(style);
   }}
 
   function createService(opts) {{
@@ -1071,8 +1065,6 @@ def render_native_element_js(
         }} catch (_) {{}}
       }}
       translatedNodes.clear();
-      const st = document.getElementById('moltskin-tr-style');
-      if (st) st.remove();
       if (origTitle !== null) {{
         try {{ document.title = origTitle; }} catch (_) {{}}
         origTitle = null;
@@ -1104,9 +1096,9 @@ def render_native_element_js(
       const trimmed = orig.trim();
       if (!translatedText || translatedText.trim() === trimmed) return;
       if (MOLTSKIN_TR_CFG.displayMode === 'bilingual') {{
-        ensureBilingualStyle();
         const span = document.createElement('span');
-        span.className = 'moltskin-tr-bi';
+        biElements.add(span);
+        span.style.cssText = BI_SPAN_STYLE;
         span.setAttribute('translate', 'no');
         span.textContent = translatedText.trim();
         try {{

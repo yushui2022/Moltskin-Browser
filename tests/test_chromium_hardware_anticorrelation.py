@@ -271,3 +271,98 @@ def test_native_hardware_overrides_and_anticorrelation_surfaces():
     assert first["devices"][0]["groupId"] == first["devices"][2]["groupId"]
     assert [d["deviceId"] for d in first["devices"]] != [d["deviceId"] for d in second["devices"]]
     assert [d["groupId"] for d in first["devices"]] != [d["groupId"] for d in second["devices"]]
+
+
+@pytest.mark.skipif(
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
+    reason="needs the installed Chromium build",
+)
+def test_issue_178_virtual_media_device_ids_work_with_exact_getusermedia_and_setsinkid():
+    """Issue #178: Discord/WebRTC apps pass exact virtual deviceId/groupId from enumerateDevices()
+    back into getUserMedia() and audio.setSinkId(); synthetic IDs must map cleanly to real OS
+    default devices while genuine bogus IDs still reject with OverconstrainedError."""
+    binary, _, capabilities = probe_capabilities(default_binary())
+    assert HARDWARE_PROFILE_CAPABILITY in capabilities
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), _Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    args = [
+        "--moltskin-hardware-seed=54321",
+        "--moltskin-platform=windows:10.0.0:x86_64",
+        "--use-fake-device-for-media-stream",
+        "--use-fake-ui-for-media-stream",
+    ]
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=str(binary), headless=True, args=args)
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                result = page.evaluate(
+                    """async () => {
+                      // 1. Grant permission so enumerateDevices() exposes virtual per-profile IDs.
+                      const initStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+                      initStream.getTracks().forEach(t => t.stop());
+
+                      const devices = await navigator.mediaDevices.enumerateDevices();
+                      const mic = devices.find(d => d.kind === 'audioinput');
+                      const cam = devices.find(d => d.kind === 'videoinput');
+                      const spk = devices.find(d => d.kind === 'audiooutput');
+
+                      // 2. Discord-style exact deviceId + groupId getUserMedia must succeed!
+                      const exactStream = await navigator.mediaDevices.getUserMedia({
+                        audio: { deviceId: { exact: mic.deviceId }, groupId: { exact: mic.groupId } },
+                        video: { deviceId: { exact: cam.deviceId }, groupId: { exact: cam.groupId } },
+                      });
+                      const audioTracks = exactStream.getAudioTracks().length;
+                      const videoTracks = exactStream.getVideoTracks().length;
+                      exactStream.getTracks().forEach(t => t.stop());
+
+                      // 3. setSinkId(spk.deviceId) must resolve and preserve exposed sinkId.
+                      const audioEl = document.createElement('audio');
+                      let sinkOk = false;
+                      let sinkErr = null;
+                      let reportedSinkId = '';
+                      try {
+                        await audioEl.setSinkId(spk.deviceId);
+                        sinkOk = true;
+                        reportedSinkId = audioEl.sinkId;
+                      } catch (e) {
+                        sinkErr = `${e.name}: ${e.message}`;
+                      }
+
+                      // 4. Genuine nonexistent deviceId must STILL fail with OverconstrainedError.
+                      let bogusError = null;
+                      try {
+                        const bad = await navigator.mediaDevices.getUserMedia({
+                          audio: { deviceId: { exact: '0'.repeat(64) } },
+                        });
+                        bad.getTracks().forEach(t => t.stop());
+                      } catch (e) {
+                        bogusError = e.name;
+                      }
+
+                      return {
+                        micIdLen: mic.deviceId.length,
+                        audioTracks,
+                        videoTracks,
+                        sinkOk,
+                        sinkErr,
+                        sinkMatches: reportedSinkId === spk.deviceId,
+                        bogusError,
+                      };
+                    }"""
+                )
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+
+    assert result["micIdLen"] == 64
+    assert result["audioTracks"] == 1
+    assert result["videoTracks"] == 1
+    assert result["sinkOk"] is True, f"setSinkId failed: {result['sinkErr']}"
+    assert result["sinkMatches"] is True
+    assert result["bogusError"] == "OverconstrainedError"

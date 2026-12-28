@@ -406,10 +406,10 @@ index bfeaad7530..e27b45ae7a 100644
  const FontPlatformData* FontCache::CreateFontPlatformData(
 diff --git a/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
 new file mode 100644
-index 0000000000..eb008129a7
+index 0000000000..bc868c193f
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,1628 @@
+@@ -0,0 +1,1614 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1060,7 +1060,7 @@ index 0000000000..eb008129a7
 +
 +// macOS official on-demand language assets & mainstream Office/OSS desktop fonts
 +// sampled deterministically per profile seed to prevent identical-farm clustering.
-+inline constexpr std::array<MoltskinOptionalFont, 129> kMacosOptionalPool = {{
++inline constexpr std::array<MoltskinOptionalFont, 115> kMacosOptionalPool = {{
 +    {"athelas", 30U},
 +    {"baoli sc", 1U},
 +    {"baoli tc", 1U},
@@ -1082,8 +1082,6 @@ index 0000000000..eb008129a7
 +    {"constantia", 45U},
 +    {"corbel", 46U},
 +    {"corbel light", 46U},
-+    {"dengxian", 53U},
-+    {"fangsong", 53U},
 +    {"fira code", 83U},
 +    {"franklin gothic book", 49U},
 +    {"franklin gothic medium", 49U},
@@ -1099,7 +1097,6 @@ index 0000000000..eb008129a7
 +    {"iowan old style", 31U},
 +    {"jetbrains mono", 84U},
 +    {"kai", 13U},
-+    {"kaiti", 53U},
 +    {"kaiti sc", 4U},
 +    {"kaiti tc", 4U},
 +    {"klee", 27U},
@@ -1110,18 +1107,9 @@ index 0000000000..eb008129a7
 +    {"libian tc", 6U},
 +    {"lingwai sc", 7U},
 +    {"lingwai tc", 7U},
-+    {"lucida console", 51U},
-+    {"lucida sans unicode", 51U},
 +    {"marion", 32U},
-+    {"meiryo", 56U},
 +    {"merriweather", 76U},
-+    {"microsoft yahei", 55U},
 +    {"montserrat", 74U},
-+    {"ms gothic", 56U},
-+    {"ms mincho", 56U},
-+    {"ms pgothic", 56U},
-+    {"ms pmincho", 56U},
-+    {"ms reference sans serif", 52U},
 +    {"nanum brush script", 29U},
 +    {"nanum gothic", 29U},
 +    {"nanum myeongjo", 29U},
@@ -1141,9 +1129,7 @@ index 0000000000..eb008129a7
 +    {"roboto mono", 70U},
 +    {"rockwell", 33U},
 +    {"seravek", 34U},
-+    {"simhei", 54U},
 +    {"simsong", 16U},
-+    {"simsun", 54U},
 +    {"source code pro", 82U},
 +    {"source han sans sc", 80U},
 +    {"source sans 3", 81U},

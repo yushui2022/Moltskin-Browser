@@ -565,10 +565,10 @@ index 0871be88f2..b51769c868 100644
  
  const char* WebGLDebugRendererInfo::ExtensionName() {
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc b/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc
-index 0bd94e997d..7e84ec35cf 100644
+index 0bd94e997d..e65a86f53f 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc
-@@ -25,13 +25,1097 @@
+@@ -25,13 +25,1120 @@
  
  #include "third_party/blink/renderer/modules/webgl/webgl_debug_shaders.h"
  
@@ -815,7 +815,7 @@ index 0bd94e997d..7e84ec35cf 100644
 +      {"mat4", "float4x4"},      {"mix", "lerp"},
 +      {"fract", "frac"},         {"inversesqrt", "rsqrt"},
 +      {"dFdx", "ddx"},           {"dFdy", "ddy"},
-+      {"mod", "fmod"},           {"atan", "atan2"},
++      {"mod", "fmod"},
 +  };
 +  static constexpr const char* kAllowedBuiltins[] = {
 +      "float",      "int",         "uint",      "bool",         "const",
@@ -892,6 +892,29 @@ index 0bd94e997d..7e84ec35cf 100644
 +        out.append(sampler_tok);
 +        out.append(", ");
 +        i = p;
++        continue;
++      }
++      if (tok == "atan") {
++        // GLSL atan(x) maps to HLSL atan(x); 2-arg GLSL atan(y, x) maps to HLSL atan2(y, x).
++        size_t p = i;
++        while (p < n && std::isspace(static_cast<unsigned char>(stmt[p]))) ++p;
++        bool has_two_args = false;
++        if (p < n && stmt[p] == '(') {
++          int depth = 1;
++          ++p;
++          while (p < n && depth > 0) {
++            if (stmt[p] == '(') {
++              ++depth;
++            } else if (stmt[p] == ')') {
++              --depth;
++            } else if (stmt[p] == ',' && depth == 1) {
++              has_two_args = true;
++              break;
++            }
++            ++p;
++          }
++        }
++        out.append(has_two_args ? "atan2" : "atan");
 +        continue;
 +      }
 +      if (tok == "gl_FragCoord") {
@@ -1666,7 +1689,7 @@ index 0bd94e997d..7e84ec35cf 100644
  WebGLDebugShaders::WebGLDebugShaders(WebGLRenderingContextBase* context,
                                       ExecutionContext*)
      : WebGLExtension(context) {
-@@ -51,8 +1135,46 @@ String WebGLDebugShaders::getTranslatedShaderSource(WebGLShader* shader) {
+@@ -51,8 +1158,46 @@ String WebGLDebugShaders::getTranslatedShaderSource(WebGLShader* shader) {
                                               shader))
      return "";
    GLStringQuery query(scoped.Context()->ContextGL());
@@ -2061,7 +2084,7 @@ index ec5424a05b..d54cbb9451 100644
  
  }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
-index 5d35a355c7..f228e1adaa 100644
+index 5d35a355c7..127cdb6a61 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 @@ -15,6 +15,7 @@
@@ -2082,7 +2105,7 @@ index 5d35a355c7..f228e1adaa 100644
      auto feature_name_enum_optional =
          GPUSupportedFeatures::ToV8FeatureNameEnum(f);
      if (feature_name_enum_optional) {
-@@ -104,20 +108,46 @@ GPUAdapter::GPUAdapter(
+@@ -104,20 +108,41 @@ GPUAdapter::GPUAdapter(
    }
    description_ = String::FromUtf8(info.device);
    driver_ = String::FromUtf8(info.description);
@@ -2106,12 +2129,7 @@ index 5d35a355c7..f228e1adaa 100644
 +    // platforms; align D3D shader model to the declared Windows GPU tier only.
 +    driver_ = String();
 +    d3d_shader_model_ = GetMoltskinWebgpuD3dShaderModel();
-+    const std::string target_family = GetMoltskinWebgpuTargetFamily();
-+    if (target_family != "linux" && target_family != "android") {
-+      vk_driver_version_ = std::nullopt;
-+    } else if (supportsPropertiesVk) {
-+      vk_driver_version_ = vkProperties.driverVersion;
-+    }
++    vk_driver_version_ = std::nullopt;
 +  } else {
 +    if (supportsPropertiesD3D) {
 +      d3d_shader_model_ = d3dProperties.shaderModel;
@@ -2133,7 +2151,7 @@ index 5d35a355c7..f228e1adaa 100644
    limits_ = MakeGarbageCollected<GPUSupportedLimits>(limits);
  
    info_ = CreateAdapterInfoForAdapter();
-@@ -260,6 +290,17 @@ ScriptPromise<GPUDevice> GPUAdapter::requestDevice(
+@@ -260,6 +285,17 @@ ScriptPromise<GPUDevice> GPUAdapter::requestDevice(
                                        descriptor->requiredLimits(), resolver)) {
        return promise;
      }
@@ -2173,10 +2191,10 @@ index 457ff47318..f9ebe0c91a 100644
    adapter_info_ = adapter_->CreateAdapterInfoForAdapter();
 diff --git a/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
 new file mode 100644
-index 0000000000..985f51add6
+index 0000000000..c9d98ff691
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
-@@ -0,0 +1,436 @@
+@@ -0,0 +1,445 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -2434,6 +2452,15 @@ index 0000000000..985f51add6
 +      case wgpu::FeatureName::TextureCompressionASTC:
 +      case wgpu::FeatureName::TextureCompressionASTCSliced3D:
 +      case wgpu::FeatureName::TextureCompressionETC2:
++        return false;
++      default:
++        return true;
++    }
++  }
++  if (profile.starts_with("linux") || profile == "mesa") {
++    switch (feature) {
++      case wgpu::FeatureName::TextureCompressionASTC:
++      case wgpu::FeatureName::TextureCompressionASTCSliced3D:
 +        return false;
 +      default:
 +        return true;

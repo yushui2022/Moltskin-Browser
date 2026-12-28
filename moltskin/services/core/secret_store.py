@@ -44,6 +44,7 @@ _PORTABLE_COOKIE_FILENAMES = (
     "moltskin-quarantined-cookies.enc",
 )
 _KEY_CACHE_LOCK = RLock()
+_ROTATION_LOCK = RLock()
 _KEY_CACHE: dict[tuple[str, str], bytes] = {}
 _OS_KEYRING_TIMEOUT = 5
 
@@ -658,40 +659,41 @@ def recover_interrupted_rotation() -> bool:
 
     Returns True if a committed pending key was promoted to the active master key.
     """
-    pending = _read_pending_key()
-    if not pending:
-        return False
-    active = _master_key()
-    if pending == active:
-        _reconcile_cookie_files_for_key(active)
-        _clear_pending_key()
-        return False
-
-    sample: str | None = None
-    if config.DB_PATH.is_file():
-        from . import db
-
-        with db.session() as conn:
-            sample = _first_encrypted_sample_in_db(conn)
-    if sample is None:
-        sample = _first_encrypted_cookie_sample()
-
-    if sample is not None:
-        if _can_decrypt_token(sample, active):
-            # Active key still decrypts committed state -> previous rotation crashed before Phase 2 commit.
-            _reconcile_cookie_files_for_key(active, other_key=pending)
+    with _ROTATION_LOCK:
+        pending = _read_pending_key()
+        if not pending:
+            return False
+        active = _master_key()
+        if pending == active:
+            _reconcile_cookie_files_for_key(active)
             _clear_pending_key()
             return False
-        if _can_decrypt_token(sample, pending):
-            # Pending key decrypts committed state -> Phase 2 committed, crash occurred before Phase 3.
-            _reconcile_cookie_files_for_key(pending, other_key=active)
-            _persist_master_key(pending, prefer_existing_backend=True)
-            _clear_pending_key()
-            return True
 
-    _reconcile_cookie_files_for_key(active, other_key=pending)
-    _clear_pending_key()
-    return False
+        sample: str | None = None
+        if config.DB_PATH.is_file():
+            from . import db
+
+            with db.session() as conn:
+                sample = _first_encrypted_sample_in_db(conn)
+        if sample is None:
+            sample = _first_encrypted_cookie_sample()
+
+        if sample is not None:
+            if _can_decrypt_token(sample, active):
+                # Active key still decrypts committed state -> previous rotation crashed before Phase 2 commit.
+                _reconcile_cookie_files_for_key(active, other_key=pending)
+                _clear_pending_key()
+                return False
+            if _can_decrypt_token(sample, pending):
+                # Pending key decrypts committed state -> Phase 2 committed, crash occurred before Phase 3.
+                _reconcile_cookie_files_for_key(pending, other_key=active)
+                _persist_master_key(pending, prefer_existing_backend=True)
+                _clear_pending_key()
+                return True
+
+        _reconcile_cookie_files_for_key(active, other_key=pending)
+        _clear_pending_key()
+        return False
 
 
 def _existing_encrypted_data_source() -> str | None:
@@ -936,6 +938,11 @@ def rotate_master_key() -> dict[str, object]:
     5. Promote ``new_key`` into the active master key slot.
     6. Clean up ``.pre-rotate.bak`` cookie files and clear the pending staging slot.
     """
+    with _ROTATION_LOCK:
+        return _rotate_master_key_locked()
+
+
+def _rotate_master_key_locked() -> dict[str, object]:
     import json
     from . import backup, db
 
@@ -1101,18 +1108,25 @@ def decrypt(value: str | None, key: bytes | None = None) -> str | None:
         return cipher.decrypt(token_bytes).decode("utf-8")
     except (InvalidToken, ValueError, TypeError) as exc:
         if key is None:
-            pending = _read_pending_key()
-            if pending:
+            with _ROTATION_LOCK:
+                # Re-check active master key first in case a concurrent rotation just finished.
+                active_key = _master_key()
                 try:
-                    plaintext = Fernet(pending).decrypt(token_bytes).decode("utf-8")
+                    return Fernet(active_key).decrypt(token_bytes).decode("utf-8")
                 except (InvalidToken, ValueError, TypeError):
                     pass
-                else:
-                    # Previous rotation committed Phase 2 and crashed before Phase 3 completed.
-                    _reconcile_cookie_files_for_key(pending)
-                    _persist_master_key(pending, prefer_existing_backend=True)
-                    _clear_pending_key()
-                    return plaintext
+                pending = _read_pending_key()
+                if pending:
+                    try:
+                        plaintext = Fernet(pending).decrypt(token_bytes).decode("utf-8")
+                    except (InvalidToken, ValueError, TypeError):
+                        pass
+                    else:
+                        # Previous rotation committed Phase 2 and crashed before Phase 3 completed.
+                        _reconcile_cookie_files_for_key(pending, other_key=active_key)
+                        _persist_master_key(pending, prefer_existing_backend=True)
+                        _clear_pending_key()
+                        return plaintext
         raise ValueError("代理密码无法解密，请重新填写") from exc
 
 

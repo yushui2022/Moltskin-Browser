@@ -463,9 +463,8 @@ def op_user_create(payload: dict[str, Any] | None = None) -> dict[str, Any]:
 
     parsed_cookies: list[dict[str, Any]] = []
     if body.get("cookie") not in (None, "", []):
-        raw_ck = body["cookie"] if isinstance(body["cookie"], str) else json.dumps(body["cookie"], ensure_ascii=False)
         try:
-            parsed_cookies = cookie_store.parse_cookies(raw_ck)
+            parsed_cookies, _ = cookie_store.parse_payload(body["cookie"])
         except cookie_store.CookieImportError as exc:
             return _err(f"Invalid cookie format: {exc}")
 
@@ -577,6 +576,13 @@ def op_user_update(
         if row["status"] == "running":
             return _err("Profile is currently running; stop it before updating")
 
+        parsed_cookies: list[dict[str, Any]] | None = None
+        if body.get("cookie") not in (None, "", []):
+            try:
+                parsed_cookies, _ = cookie_store.parse_payload(body["cookie"])
+            except cookie_store.CookieImportError as exc:
+                return _err(f"Invalid cookie format: {exc}")
+
         updates: list[str] = ["updated_at=?"]
         vals: list[Any] = [ts]
         if "name" in body and str(body["name"] or "").strip():
@@ -622,15 +628,10 @@ def op_user_update(
 
         conn.execute(f"UPDATE profiles SET {', '.join(updates)} WHERE id=?", (*vals, pid))
 
-        if body.get("cookie") not in (None, "", []):
-            raw_ck = body["cookie"] if isinstance(body["cookie"], str) else json.dumps(body["cookie"], ensure_ascii=False)
-            try:
-                cks = cookie_store.parse_cookies(raw_ck)
-            except cookie_store.CookieImportError as exc:
-                return _err(f"Invalid cookie format: {exc}")
+        if parsed_cookies is not None:
             pdir = config.stored_profile_directory(pid, row["user_data_dir"])
             pdir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            cookie_store.write_cookies(pdir, cks, mode="replace", engine="chromium")
+            cookie_store.write_cookies(pdir, parsed_cookies, mode="replace", engine="chromium")
 
     db.log("compat.adspower.update", pid, {})
     return _ok()
