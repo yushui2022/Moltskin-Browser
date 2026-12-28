@@ -465,7 +465,7 @@ def op_user_create(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     if body.get("cookie") not in (None, "", []):
         raw_ck = body["cookie"] if isinstance(body["cookie"], str) else json.dumps(body["cookie"], ensure_ascii=False)
         try:
-            parsed_cookies = cookie_store.parse_cookies(raw_ck)
+            parsed_cookies, _ = cookie_store.parse_payload(raw_ck)
         except cookie_store.CookieImportError as exc:
             return _err(f"Invalid cookie format: {exc}")
 
@@ -620,17 +620,20 @@ def op_user_update(
                 updates.append("proxy_id=?")
                 vals.append(px_id)
 
-        conn.execute(f"UPDATE profiles SET {', '.join(updates)} WHERE id=?", (*vals, pid))
-
+        parsed_cookies: list[dict[str, Any]] | None = None
         if body.get("cookie") not in (None, "", []):
             raw_ck = body["cookie"] if isinstance(body["cookie"], str) else json.dumps(body["cookie"], ensure_ascii=False)
             try:
-                cks = cookie_store.parse_cookies(raw_ck)
+                parsed_cookies, _ = cookie_store.parse_payload(raw_ck)
             except cookie_store.CookieImportError as exc:
                 return _err(f"Invalid cookie format: {exc}")
+
+        conn.execute(f"UPDATE profiles SET {', '.join(updates)} WHERE id=?", (*vals, pid))
+
+        if parsed_cookies is not None:
             pdir = config.stored_profile_directory(pid, row["user_data_dir"])
             pdir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            cookie_store.write_cookies(pdir, cks, mode="replace", engine="chromium")
+            cookie_store.write_cookies(pdir, parsed_cookies, mode="replace", engine="chromium")
 
     db.log("compat.adspower.update", pid, {})
     return _ok()
