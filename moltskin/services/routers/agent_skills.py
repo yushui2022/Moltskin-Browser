@@ -7,9 +7,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from moltskin import browser_cli
-from ..core import security
+from ..core import db, security
 
 router = APIRouter()
+
+SETTING_AUTO_SYNC = "agent_skill_auto_sync"
+SETTING_BANNER_DISMISSED = "agent_skill_banner_dismissed"
 
 MCP_PERMISSION_PRESETS: dict[str, list[str]] = {
     "safe": ["browser-control"],
@@ -77,9 +80,27 @@ def _install_mcp_with_least_privilege(
     return {**mcp_res, "minted_tokens": minted_meta}
 
 
+def _with_skill_prefs(detected: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **detected,
+        "auto_sync": bool(db.get_setting(SETTING_AUTO_SYNC, False)),
+        "banner_dismissed": bool(db.get_setting(SETTING_BANNER_DISMISSED, False)),
+    }
+
+
 @router.get("/api/v1/agent-skills")
 def get_agent_skills():
-    return {"data": browser_cli.detect_agent_skills()}
+    return {"data": _with_skill_prefs(browser_cli.detect_agent_skills())}
+
+
+@router.post("/api/v1/agent-skills/preferences")
+def update_agent_skill_preferences(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    if "auto_sync" in body:
+        db.set_setting(SETTING_AUTO_SYNC, bool(body["auto_sync"]))
+    if "banner_dismissed" in body:
+        db.set_setting(SETTING_BANNER_DISMISSED, bool(body["banner_dismissed"]))
+    return {"data": _with_skill_prefs(browser_cli.detect_agent_skills())}
 
 
 @router.post("/api/v1/agent-skills/install")
@@ -110,7 +131,12 @@ def install_agent_skills(payload: dict[str, Any] | None = None):
         raise HTTPException(
             422, detail={"code": "AGENT_SKILL_INSTALL_ERROR", "message": str(exc)}
         ) from exc
-    out: dict[str, Any] = {**browser_cli.detect_agent_skills(), "result": res}
+    if "auto_sync" in body:
+        db.set_setting(SETTING_AUTO_SYNC, bool(body["auto_sync"]))
+    else:
+        db.set_setting(SETTING_AUTO_SYNC, True)
+    db.set_setting(SETTING_BANNER_DISMISSED, True)
+    out: dict[str, Any] = {**_with_skill_prefs(browser_cli.detect_agent_skills()), "result": res}
     if mcp_res is not None:
         out["mcp_result"] = mcp_res
     return {"data": out}
@@ -140,7 +166,7 @@ def install_agent_mcp(payload: dict[str, Any] | None = None):
         raise HTTPException(
             422, detail={"code": "AGENT_MCP_INSTALL_ERROR", "message": str(exc)}
         ) from exc
-    return {"data": {**browser_cli.detect_agent_skills(), "result": mcp_res}}
+    return {"data": {**_with_skill_prefs(browser_cli.detect_agent_skills()), "result": mcp_res}}
 
 
 @router.post("/api/v1/agent-skills/uninstall")
@@ -157,4 +183,7 @@ def uninstall_agent_skills(payload: dict[str, Any] | None = None):
         raise HTTPException(
             422, detail={"code": "AGENT_SKILL_UNINSTALL_ERROR", "message": str(exc)}
         ) from exc
-    return {"data": {**browser_cli.detect_agent_skills(), "result": res}}
+    detected = browser_cli.detect_agent_skills()
+    if targets is None or not any(a.get("installed") for a in detected.get("agents") or []):
+        db.set_setting(SETTING_AUTO_SYNC, False)
+    return {"data": {**_with_skill_prefs(detected), "result": res}}

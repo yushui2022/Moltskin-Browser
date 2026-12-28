@@ -1,9 +1,11 @@
 ---
 name: moltskin-browser
-description: Drive Moltskin Chromium browsers from Claude Code, Codex, Antigravity, Cursor, Windsurf, or OpenClaw using token-efficient heredoc batch scripts and @N snapshot refs. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context, drop-in replacement for ego-lite); pass --profile to switch to isolated multi-account / per-profile proxy / Chromium 159-158-156 environments.
+description: Open and operate real Chromium browsers, fill forms, click buttons, take screenshots, extract page data, log in, test web apps, manage isolated multi-account / per-profile proxy anti-detect windows (Chromium 159/158/156), and run structured 11-platform data extraction (YouTube, X, TikTok, Instagram, LinkedIn, Amazon, Reddit, GitHub, Hacker News, Threads, Facebook) from Codex, Claude Code, Antigravity, Cursor, Windsurf, or OpenClaw. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context); pass --profile for isolated multi-account / proxy environments. After conversation compaction or app upgrades, run `moltskin-browser skill` to refresh the version-matched guide.
 ---
 
 # Moltskin Browser (`moltskin-browser`)
+
+> **Version-matched guide refresh**: After conversation compaction or Moltskin upgrades, run `moltskin-browser skill` to print the live version-matched usage guide and locally installed Chromium kernels (ends with `[moltskin-browser:skill] end of guide`).
 
 `moltskin-browser` works in **two seamless modes**:
 1. **Default Main Browser (omit `--profile`)**: Automatically connects to (and launches if needed) your personal human-and-agent shared browser (`个人浏览器` / Personal Browser), reusing your logged-in websites and personal context with zero flags — ideal for everyday browsing, local QA, and personal tasks.

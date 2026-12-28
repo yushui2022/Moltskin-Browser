@@ -208,6 +208,16 @@ async def lifespan(app: FastAPI):
             Thread(target=_auto_open_default, daemon=True).start()
         bitbrowser_compat.bridge.sync_from_db()
         adspower_compat.bridge.sync_from_db()
+        if db.get_setting("agent_skill_auto_sync", False):
+            def _sync_optin_skills() -> None:
+                try:
+                    from moltskin import browser_cli as _bcli
+
+                    _bcli.sync_installed_skills_on_startup()
+                except Exception:  # noqa: BLE001
+                    pass
+
+            Thread(target=_sync_optin_skills, daemon=True).start()
         if db.get_setting("direct_ip_probe_enabled", True):
             proxy_checker.warm_direct_ip_async()
     try:

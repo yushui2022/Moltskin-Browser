@@ -616,10 +616,30 @@ function selectedAgentMcpToolset() {
   return ["safe", "core", "full"].includes(val) ? val : "safe";
 }
 
+let _aiDiscoverMissingIds = [];
+
+function renderAiDiscoverBanner(data) {
+  const banner = $("aiDiscoverBanner");
+  if (!banner) return;
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  const missing = agents.filter((a) => a.detected && !a.installed);
+  _aiDiscoverMissingIds = missing.map((a) => a.id);
+  if (data?.banner_dismissed || !missing.length) {
+    banner.hidden = true;
+    return;
+  }
+  const namesEl = $("aiDiscoverAgents");
+  if (namesEl) {
+    namesEl.textContent = missing.map((a) => a.name).join(" · ");
+  }
+  banner.hidden = false;
+}
+
 async function loadAgentSkills(silent = true) {
   try {
     const data = await api("/agent-skills");
     renderAgentSkillsList(data);
+    renderAiDiscoverBanner(data);
   } catch (err) {
     if (!silent) toast(err.message, true);
   }
@@ -633,6 +653,7 @@ async function installAgentSkills(targets = null) {
       : { install_mcp: true, toolset, use_scoped_token: true };
     const data = await api("/agent-skills/install", { method: "POST", body: JSON.stringify(payload) });
     renderAgentSkillsList(data);
+    renderAiDiscoverBanner(data);
     loadAiScopedTokens(true);
     toast(targets
       ? `已为 ${targets.join(", ")} 安装 Skill 并签发受限 MCP 令牌（${toolset}）`
@@ -641,6 +662,42 @@ async function installAgentSkills(targets = null) {
     toast(err.message, true);
   }
 }
+
+if ($("aiDiscoverConnectBtn")) {
+  $("aiDiscoverConnectBtn").addEventListener("click", async () => {
+    const btn = $("aiDiscoverConnectBtn");
+    btn.disabled = true;
+    try {
+      const targets = _aiDiscoverMissingIds.length ? [..._aiDiscoverMissingIds] : null;
+      const payload = targets
+        ? { targets, install_mcp: false, auto_sync: true }
+        : { install_mcp: false, auto_sync: true };
+      const data = await api("/agent-skills/install", { method: "POST", body: JSON.stringify(payload) });
+      renderAgentSkillsList(data);
+      renderAiDiscoverBanner(data);
+      toast("已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用");
+    } catch (err) {
+      toast(err.message || "接入失败", true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+if ($("aiDiscoverDismissBtn")) {
+  $("aiDiscoverDismissBtn").addEventListener("click", async () => {
+    const banner = $("aiDiscoverBanner");
+    if (banner) banner.hidden = true;
+    try {
+      await api("/agent-skills/preferences", {
+        method: "POST",
+        body: JSON.stringify({ banner_dismissed: true }),
+      });
+    } catch (_) { /* ignore */ }
+  });
+}
+
+setTimeout(() => { loadAgentSkills(true); }, 600);
 
 async function installAgentMcp(targets = null) {
   try {

@@ -5920,7 +5920,13 @@
     "GPU 硬件加速": "GPU Donanım Hızlandırma",
     "强制开启": "Zorla Aç",
     "关闭硬件加速": "Donanım Hızlandırmayı Kapat",
-    "关闭后追加 --disable-gpu 并保留软件 WebGL 回退，适合多开省显存或远程桌面环境。": "Yazılım WebGL geri dönüşünü koruyarak --disable-gpu ekler; çoklu pencerede VRAM tasarrufu veya uzak masaüstü için uygundur."
+    "关闭后追加 --disable-gpu 并保留软件 WebGL 回退，适合多开省显存或远程桌面环境。": "Yazılım WebGL geri dönüşünü koruyarak --disable-gpu ekler; çoklu pencerede VRAM tasarrufu veya uzak masaüstü için uygundur.",
+    "外部 AI 技能快速接入": "Hızlı Harici Yapay Zeka Becerisi Kurulumu",
+    "检测到本机已安装": "Yerel yapay zeka araçları algılandı:",
+    "— 点一下即可让 AI 自动认识并调用 Moltskin（仅注册只读技能与 CLI，不改 MCP 密钥配置）。": "— Moltskin’i otomatik tanıyıp kullanmaları için tek tık yeterlidir (yalnızca salt okunur beceri ve CLI kaydedilir, MCP belirteçlerine dokunulmaz).",
+    "一键接入 AI 技能": "AI Becerisini Bağla",
+    "不再提示": "Bir daha gösterme",
+    "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Yerel yapay zeka araçları için beceri ve CLI kaydedildi — Codex / Claude Code içinde kullanıma hazır"
   },
   "tpl": [
     [

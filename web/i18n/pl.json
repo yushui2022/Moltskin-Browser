@@ -5920,7 +5920,13 @@
     "GPU 硬件加速": "Akceleracja sprzętowa GPU",
     "强制开启": "Wymuś włączenie",
     "关闭硬件加速": "Wyłącz akcelerację sprzętową",
-    "关闭后追加 --disable-gpu 并保留软件 WebGL 回退，适合多开省显存或远程桌面环境。": "Dodaje --disable-gpu z zachowaniem programowego WebGL; przydatne do oszczędzania VRAM przy wielu oknach lub pulpicie zdalnym."
+    "关闭后追加 --disable-gpu 并保留软件 WebGL 回退，适合多开省显存或远程桌面环境。": "Dodaje --disable-gpu z zachowaniem programowego WebGL; przydatne do oszczędzania VRAM przy wielu oknach lub pulpicie zdalnym.",
+    "外部 AI 技能快速接入": "Szybka konfiguracja zewnętrznych umiejętności AI",
+    "检测到本机已安装": "Wykryto lokalne narzędzia AI:",
+    "— 点一下即可让 AI 自动认识并调用 Moltskin（仅注册只读技能与 CLI，不改 MCP 密钥配置）。": "— Jedno kliknięcie pozwala im automatycznie wykrywać i używać Moltskin (rejestruje tylko umiejętność tylko do odczytu i CLI, bez zmiany tokenów MCP).",
+    "一键接入 AI 技能": "Połącz umiejętność AI",
+    "不再提示": "Nie pokazuj ponownie",
+    "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Zarejestrowano umiejętność i CLI dla lokalnych narzędzi AI — gotowe w Codex / Claude Code"
   },
   "tpl": [
     [

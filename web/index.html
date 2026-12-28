@@ -43,6 +43,20 @@
       <span>无法连接本地服务，请确认 Moltskin 正在运行。</span>
       <button class="btn small" id="retryBtn">重试</button>
     </div>
+    <div class="ai-discover-banner" id="aiDiscoverBanner" role="region" aria-label="外部 AI 技能快速接入" hidden>
+      <div class="ai-discover-copy">
+        <span class="ai-discover-badge" data-no-i18n>AI</span>
+        <span class="ai-discover-text">
+          <span>检测到本机已安装</span>
+          <strong class="ai-discover-agents" id="aiDiscoverAgents" data-no-i18n></strong>
+          <span>— 点一下即可让 AI 自动认识并调用 Moltskin（仅注册只读技能与 CLI，不改 MCP 密钥配置）。</span>
+        </span>
+      </div>
+      <div class="ai-discover-actions">
+        <button class="btn primary small" id="aiDiscoverConnectBtn" type="button">一键接入 AI 技能</button>
+        <button class="btn ghost small" id="aiDiscoverDismissBtn" type="button">不再提示</button>
+      </div>
+    </div>
 
 <!-- @include partials/pages/core.html -->
 <!-- @include partials/pages/settings.html -->

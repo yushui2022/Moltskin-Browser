@@ -3102,6 +3102,88 @@ def uninstall_skills(
     return {"removed": removed, "removed_mcp": removed_mcp}
 
 
+def sync_installed_skills_on_startup(*, home: Path | None = None) -> dict[str, Any]:
+    """Refresh already-installed skill links/copies and CLI wrappers after app upgrades.
+
+    Strictly non-invasive: only repairs or updates agent skill directories that the
+    user previously opted into (installed or broken-symlinked). Never touches unopted
+    agent directories or any MCP config / token files.
+    """
+    src_dir = _resolve_skill_source_dir()
+    src_skill = src_dir / "SKILL.md"
+    if not src_skill.is_file():
+        return {"refreshed": [], "bin_refreshed": False}
+    src_bytes = src_skill.read_bytes()
+    h = home or Path.home()
+    all_targets = default_skill_targets(h)
+    extras = _extra_skill_targets(h)
+    refreshed: list[str] = []
+    for name, dest in all_targets.items():
+        paths = [dest, *extras.get(name, [])]
+        any_present = any(p.is_symlink() or (p / "SKILL.md").is_file() for p in paths)
+        if not any_present:
+            continue
+        for p in paths:
+            needs_refresh = (
+                (p.is_symlink() and not p.exists())
+                or (p.is_symlink() and p.resolve() != src_dir.resolve())
+                or (not p.is_symlink() and (not (p / "SKILL.md").is_file() or (p / "SKILL.md").read_bytes() != src_bytes))
+            )
+            if needs_refresh:
+                _link_or_copy_skill(src_dir, p)
+                refreshed.append(str(p))
+
+    bin_refreshed = False
+    bin_path = _skill_bin_path(h)
+    if bin_path.exists() or bin_path.is_symlink() or refreshed:
+        _write_cli_wrapper(bin_path, "moltskin.browser_cli")
+        bin_refreshed = True
+    mcp_bin = _mcp_bin_path(h)
+    if mcp_bin.exists() or mcp_bin.is_symlink():
+        _write_cli_wrapper(mcp_bin, "moltskin.services.core.mcp_server")
+    return {"refreshed": refreshed, "bin_refreshed": bin_refreshed}
+
+
+def render_skill_guide() -> str:
+    """Render the live version-matched Moltskin Browser guide for external AI agents."""
+    from moltskin import __version__
+    from moltskin._chromium import native as chromium_native
+
+    src_dir = _resolve_skill_source_dir()
+    src_skill = src_dir / "SKILL.md"
+    raw = src_skill.read_text(encoding="utf-8") if src_skill.is_file() else "# Moltskin Browser (`moltskin-browser`)\n"
+    if raw.startswith("---\n"):
+        parts = raw.split("---\n", 2)
+        body = parts[2].lstrip("\n") if len(parts) == 3 else raw
+    else:
+        body = raw
+
+    installed_versions: list[str] = []
+    default_ver = ""
+    try:
+        builds, def_ver, _ = chromium_native.build_catalog()
+        installed_versions = sorted(builds.keys(), reverse=True)
+        default_ver = str(def_ver or "")
+    except Exception:  # noqa: BLE001
+        pass
+
+    kernels_line = ", ".join(installed_versions) if installed_versions else "(none detected — run `moltskin install`)"
+    header = "\n".join(
+        [
+            f"[moltskin-browser:skill] Moltskin v{__version__}",
+            f"Installed Chromium kernels: {kernels_line}" + (f" (default: {default_ver})" if default_ver else ""),
+            f"CLI binary: {_skill_bin_path(Path.home())}",
+            "",
+        ]
+    )
+    return header + body.rstrip() + "\n\n[moltskin-browser:skill] end of guide\n"
+
+
+def _cmd_skill(_args: argparse.Namespace) -> int:
+    print(render_skill_guide(), end="")
+    return 0
+
+
 # ---- CLI entrypoint ---------------------------------------------------------
 
 def _cmd_status(args: argparse.Namespace) -> int:
@@ -3854,6 +3936,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p_s_resume = social_sub.add_parser("resume", help="Resume emergency-paused Social Calendar tasks")
     p_s_resume.set_defaults(func=_cmd_social)
+
+    p_skill = sub.add_parser("skill", help="Print the live version-matched AI agent usage guide")
+    p_skill.set_defaults(func=_cmd_skill)
 
     p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity, Cursor, Windsurf & OpenClaw")
     p_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,cursor,windsurf,openclaw")
