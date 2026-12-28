@@ -5928,7 +5928,33 @@
     "不再提示": "Non mostrare più",
     "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Skill e CLI registrati per gli strumenti IA locali — pronti in Codex / Claude Code",
     "推荐主力": "Consigliato",
-    "历史兼容内核（未含最新防关联补丁）": "Kernel legacy (senza le ultime patch anti-rilevamento)"
+    "历史兼容内核（未含最新防关联补丁）": "Kernel legacy (senza le ultime patch anti-rilevamento)",
+    "团队": "Team",
+    "选择同步团队": "Seleziona team di sincronizzazione",
+    "团队名称": "Nome del team",
+    "保存名称": "Salva nome",
+    "+ 新建团队": "+ Nuovo team",
+    "设为默认团队": "Imposta come team predefinito",
+    "删除团队": "Elimina team",
+    "该团队仍有窗口绑定，请先调整窗口归属": "Questo team ha ancora finestre associate. Riassegnale prima",
+    "默认团队不可删除": "Il team predefinito non può essere eliminato",
+    "团队名称不能为空": "Il nome del team è obbligatorio",
+    "已设为默认团队": "Impostato come team predefinito",
+    "删除后该团队的存储配置与本地同步记录将被移除；已推送到云端的文件不会被删除。": "Eliminando questo team verranno rimossi configurazione di archiviazione e registri di sincronizzazione locali; i file già inviati al cloud restano.",
+    "团队已删除": "Team eliminato",
+    "已新建团队，可修改名称并配置存储后保存": "Nuovo team creato. Rinomina, configura l’archiviazione e salva.",
+    "团队已重命名": "Team rinominato",
+    "已更新窗口的团队归属": "Assegnazione team della finestra aggiornata",
+    "已接入团队，可点击「立即双向同步」拉取窗口": "Ti sei unito al team. Fai clic su «Sincronizza ora» per recuperare le finestre.",
+    "窗口团队归属": "Assegnazione team delle finestre",
+    "未绑定的窗口跟随默认团队；运行中的窗口需先关闭再更改": "Le finestre non associate seguono il team predefinito; chiudi le finestre in esecuzione prima di modificare.",
+    "跟随默认团队": "Segui team predefinito",
+    "暂无本地窗口": "Nessuna finestra locale",
+    "默认": "Predefinito",
+    "未启用同步": "Sincronizzazione disattivata",
+    "默认团队": "Team predefinito",
+    "同步团队": "Team di sincronizzazione",
+    "该团队": "Questo team"
   },
   "tpl": [
     [
@@ -7950,6 +7976,18 @@
     [
       "统一设置已选 ${X} 个环境下次打开时的启动页面",
       "Set startup page on next launch for ${1} selected profiles"
+    ],
+    [
+      "共 ${X} 个团队",
+      "${1} team"
+    ],
+    [
+      "当前团队窗口数 ${X}",
+      "${1} finestre in questo team"
+    ],
+    [
+      "设为默认后，未绑定窗口（${X} 个）将改为跟随「${X}」，同步时会推送到该团队存储。确认吗？",
+      "Impostando come predefinito, ${1} finestre non associate seguiranno «${2}» e si sincronizzeranno con il suo archivio. Continuare?"
     ]
   ]
 }

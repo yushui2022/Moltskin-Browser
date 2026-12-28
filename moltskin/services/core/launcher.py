@@ -1884,7 +1884,7 @@ def _resume_session(row) -> None:
         if row["lease_hash"]:
             team_sync.resume_session_lease(profile_id, sid, row["lease_hash"])
         else:
-            cfg = team_sync.get_public_config()
+            cfg = team_sync.get_profile_public_config(profile_id)
             if cfg["enabled"] and cfg["auto_lock_pull"]:
                 raise LaunchError("TEAM_LEASE_LOST", message)
         port = row["bridge_port"]

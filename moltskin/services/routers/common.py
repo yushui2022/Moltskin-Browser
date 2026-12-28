@@ -25,11 +25,14 @@ def checked_copy_source(row: sqlite3.Row) -> str:
     """Apply the same handoff guard used by backups and team publication."""
     base = config.stored_profile_directory(row["id"], row["user_data_dir"])
     with db.session() as conn:
-        state = None
-        if conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
-            state = conn.execute("SELECT * FROM profile_sync_state WHERE profile_id=?", (row["id"],)).fetchone()
+        has_state = bool(conn.execute("PRAGMA table_info(profile_sync_state)").fetchone())
+    state = None
+    if has_state:
+        from ..core import team_sync
+
+        state = team_sync.get_profile_sync_state(row["id"])
     try:
-        cookies.check_snapshot_source(base, dict(state) if state else {})
+        cookies.check_snapshot_source(base, state or {})
     except cookies.CookieSnapshotError as exc:
         raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
     return str(base)

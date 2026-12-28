@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Multi-team collaboration sync with per-window team binding
+
+- Replaced the single global team sync configuration with a team store (`team_sync_teams`) supporting create, rename, delete, default selection and per-team enable/storage settings, while migrating legacy single-team settings to the `default` team and keeping the legacy `team_sync_config` mirror for older clients.
+- Windows can now be explicitly bound to one team (`/sync/profiles/{id}/team`); unbound windows follow the default team. Sync baselines (`profile_sync_state` keyed by `(team_id, profile_id)`), lease locks, heartbeats, launch/close hooks and `POST /sync/now` are isolated per team.
+- Added `/sync/teams` management APIs, `team_id` scoping on sync endpoints, storage-namespace conflict detection for enabled teams, and invite import matching by storage namespace with unique team naming.
+- Team-store mutations are serialized with immediate SQLite transactions; permanent profile deletion and recycle-bin purge clean up team bindings and sync baselines; changing the default team asks for confirmation with the current unbound-window count.
+- Team collaboration settings panel regrouped into responsive cards (auto-fit storage tabs and form columns, dedicated team controls, scrollable profile-binding list), with container/media fallbacks for narrow panels and updated light/dark styling.
+- Added 19-language translations for the new team UI strings and `tests/test_team_sync_multi.py` coverage (migration, team CRUD and guards, multi-team sync isolation, locks, storage conflicts, invites, concurrency, profile cleanup, unbound counts).
+
 ## 1.0.20 — 2026-12-27
 
 ### `v119` (`40/40`) Anti-Detect Kernel, Custom Pre-Proxy Chaining & Clash Bulk Import, Least-Privilege MCP/CLI Security, Idle CPU/RAM Governance & Systemic Security Guardrails (`Issues #118–#165`, `PRs #156, #164, #166, #167, #170–#174`)

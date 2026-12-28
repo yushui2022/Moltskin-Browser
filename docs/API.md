@@ -381,19 +381,41 @@ Older clients can still read the compatibility copy, but their unconditional
 writes can override a lease. An offline browser can stay open after its lease
 expires. Its next automatic upload is blocked when ownership has changed.
 
+One installation can configure up to 20 teams. Each team keeps its own storage
+provider, credentials, directory prefix, passphrase and enable switch. Windows
+may be bound to one team explicitly; unbound windows follow the default team.
+Sync baselines, lease locks, conflicts and launch/close hooks resolve the bound
+team for that window, and `POST /sync/now` reconciles only windows belonging to
+the requested team. Two enabled teams cannot share the same storage namespace
+(provider + endpoint/URL/local directory + prefix); changing a team to a
+conflicting namespace returns HTTP 409 `TEAM_STORAGE_CONFLICT`. Existing
+single-team settings from earlier versions migrate to the `default` team on
+first read and the default team keeps writing the legacy compatibility copy.
+
 | Method | Path | Behavior |
 |---|---|---|
-| POST | `/sync/test` | Test connectivity, read/write access and the storage locking protocol using temporary objects. |
-| GET | `/sync/status` | Read active locks, local revision history, conflicts and any storage error. |
-| POST | `/sync/now` | Reconcile independent windows, skipping busy ones and retaining both sides of a conflict. |
+| GET / PUT | `/sync/config?team_id=` | Read or update one team's configuration and connection settings. Omit `team_id` for the default team. Secret fields are masked on read. |
+| GET | `/sync/teams` | List configured teams, the default team id and `unbound_profile_count`. |
+| POST | `/sync/teams` | Create an empty team (optionally with `{ "name": "..." }`); returns the new team's public configuration. |
+| PUT | `/sync/teams/{team_id}` | Rename a team. |
+| DELETE | `/sync/teams/{team_id}` | Delete a non-default team with no bound windows; removes its local sync baselines and bindings. |
+| POST | `/sync/teams/{team_id}/default` | Make this team the default for unbound windows. Reassigning the default changes which storage unbound windows sync to. |
+| POST | `/sync/test` | Test connectivity, read/write access and the storage locking protocol using temporary objects. `team_id` query parameter selects the team. |
+| POST | `/sync/invite/export?team_id=` · `/sync/invite/import` | Export an E2EE invite for a team (includes `team_name`), or import one. Import matches an existing team by storage namespace, otherwise creates a team with a unique name; `team_name` overrides the name. |
+| GET | `/sync/status?team_id=` | Read active locks, local revision history, conflicts, team metadata, explicit profile bindings, `unbound_profile_count` and any storage error for the selected team. |
+| POST | `/sync/now` | Reconcile independent windows for `team_id` (default team if omitted), skipping busy ones and retaining both sides of a conflict. Remote entries whose profile id belongs to another local team are reported and skipped. |
+| PUT / DELETE | `/sync/profiles/{id}/team` | Bind a stopped window to a team (`{"team_id":"tm_..."}`), or restore follow-default behavior. Running windows return HTTP 409 `PROFILE_RUNNING`. |
 | GET | `/sync/profiles/{id}/revision` | Read the current remote revision and author. Revision 0 means no remote manifest exists. |
 | POST | `/sync/profiles/{id}/push` | Publish a stopped window under a temporary lease. A running window returns HTTP 409 `PROFILE_RUNNING`, even with `force`. For a confirmed overwrite, send `{"force":true,"expected_revision":4}` with the revision shown to the operator. |
 | POST | `/sync/profiles/{id}/pull` | Explicitly restore the remote version to a stopped window. Changes during download cancel the local update. |
 | POST | `/sync/profiles/{id}/unlock` | To release a stale lease, send `{"force":true,"expected_token":"…"}` with the `lock_token` shown by `/sync/status`. First verify the other browser has stopped. |
 
 Handle HTTP 409 by refreshing status and asking the operator to review the
-current version or owner. A forced push still respects a live lease. The
-optional confirmation fields preserve compatibility with earlier API clients.
+current version or owner (`TEAM_PROFILE_LOCKED`, `TEAM_STORAGE_CONFLICT`,
+`TEAM_HAS_PROFILES`, `PROFILE_RUNNING`, or `SYNC_CONFLICT`). A forced push still
+respects a live lease. The optional confirmation fields preserve compatibility
+with earlier API clients. Profile-scoped sync routes (`revision`, `push`, `pull`,
+`unlock`) operate on the team bound to that window.
 The default lease lasts 120 seconds, adjustable from 30 to 600 seconds.
 Heartbeats run every third of the lease duration or every 45 seconds, whichever
 is shorter. HTTP storage uses its response date when available. Keep device

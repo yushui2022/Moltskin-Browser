@@ -52,6 +52,20 @@ class InviteImportRequest(BaseModel):
     invite_code: str
     passphrase: str
     member_name: str = ""
+    team_id: str | None = None
+    team_name: str = ""
+
+
+class TeamCreateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=60)
+
+
+class TeamRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class ProfileTeamBindRequest(BaseModel):
+    team_id: str | None = None
 
 
 class BundleExportRequest(BaseModel):
@@ -68,6 +82,7 @@ class SyncActionOptions(BaseModel):
     force: bool = False
     allow_cross_os: bool = False
     approved_cross_os: list[ApprovedCrossOsItem] = Field(default_factory=list)
+    team_id: str | None = None
 
 
 class PushOptions(BaseModel):
@@ -81,34 +96,79 @@ class UnlockOptions(BaseModel):
 
 
 @router.get("/api/v1/sync/config")
-def get_team_sync_config():
+def get_team_sync_config(team_id: str | None = None):
     """读取团队协作同步配置（密钥脱敏，仅返回已配置标志）。"""
-    return {"data": team_sync.get_public_config()}
+    try:
+        return {"data": team_sync.get_public_config(team_id)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
 
 
 @router.put("/api/v1/sync/config")
-def put_team_sync_config(payload: SyncConfigUpdate):
+def put_team_sync_config(payload: SyncConfigUpdate, team_id: str | None = None):
     """保存团队协作同步配置（云盘密钥与团队口令以 Fernet 加密存储）。"""
     try:
-        return {"data": team_sync.save_config(payload.model_dump(exclude_unset=True))}
+        return {"data": team_sync.save_config(payload.model_dump(exclude_unset=True), team_id=team_id)}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 
 
 @router.post("/api/v1/sync/test")
-def test_team_sync_connection(payload: dict[str, Any] = Body(default_factory=dict)):
+def test_team_sync_connection(payload: dict[str, Any] = Body(default_factory=dict), team_id: str | None = None):
     """测试 S3 / WebDAV / 共享目录连通性与读写权限。"""
     try:
-        return {"data": team_sync.test_storage_connection(payload)}
+        return {"data": team_sync.test_storage_connection(payload, team_id=team_id)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
+@router.get("/api/v1/sync/teams")
+def get_sync_teams():
+    """列出本机配置的全部团队（密钥脱敏）。"""
+    return {"data": team_sync.list_teams()}
+
+
+@router.post("/api/v1/sync/teams")
+def create_sync_team(payload: TeamCreateRequest = Body(default_factory=TeamCreateRequest)):
+    """新建一个空团队配置（尚未启用）。"""
+    try:
+        return {"data": team_sync.create_team(payload.name)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
+@router.put("/api/v1/sync/teams/{team_id}")
+def update_sync_team(team_id: str, payload: TeamRenameRequest):
+    """重命名团队。"""
+    try:
+        return {"data": team_sync.rename_team(team_id, payload.name)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
+@router.delete("/api/v1/sync/teams/{team_id}")
+def delete_sync_team(team_id: str):
+    """删除团队（默认团队或仍有窗口绑定的团队不可删除）。"""
+    try:
+        return {"data": team_sync.delete_team(team_id)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
+@router.post("/api/v1/sync/teams/{team_id}/default")
+def make_default_sync_team(team_id: str):
+    """设为默认团队（未显式绑定团队的窗口跟随默认团队）。"""
+    try:
+        return {"data": team_sync.set_default_team(team_id)}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 
 
 @router.post("/api/v1/sync/invite/export")
-def export_team_invite():
+def export_team_invite(team_id: str | None = None):
     """生成由团队口令端到端加密的团队连接邀请码（同事粘贴即接入）。"""
     try:
-        return {"data": team_sync.export_invite_code()}
+        return {"data": team_sync.export_invite_code(team_id)}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 
@@ -122,6 +182,8 @@ def import_team_invite(payload: InviteImportRequest):
                 payload.invite_code,
                 payload.passphrase,
                 payload.member_name,
+                team_id=payload.team_id,
+                team_name=payload.team_name,
             )
         }
     except team_sync.TeamSyncError as exc:
@@ -129,9 +191,12 @@ def import_team_invite(payload: InviteImportRequest):
 
 
 @router.get("/api/v1/sync/status")
-def get_team_sync_status():
+def get_team_sync_status(team_id: str | None = None):
     """返回当前同步状态、云端窗口占用锁与本地同步版本记录。"""
-    return {"data": team_sync.get_sync_status()}
+    try:
+        return {"data": team_sync.get_sync_status(team_id)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
 
 
 @router.post("/api/v1/sync/now")
@@ -142,6 +207,7 @@ def run_team_sync_now(payload: SyncActionOptions = Body(default_factory=SyncActi
             "data": team_sync.sync_all(
                 allow_cross_os=bool(payload.allow_cross_os),
                 approved_cross_os=[item.model_dump() for item in payload.approved_cross_os] or None,
+                team_id=payload.team_id,
             )
         }
     except team_sync.TeamSyncError as exc:
@@ -171,6 +237,24 @@ def pull_single_profile(profile_id: str, payload: SyncActionOptions = Body(defau
     """从团队存储拉取单个窗口的最新加密状态并还原到本地。"""
     try:
         return {"data": team_sync.pull_profile(profile_id, allow_cross_os=payload.allow_cross_os)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
+@router.put("/api/v1/sync/profiles/{profile_id}/team")
+def bind_profile_sync_team(profile_id: str, payload: ProfileTeamBindRequest):
+    """将窗口绑定到指定团队（null 表示恢复跟随默认团队）。"""
+    try:
+        return {"data": team_sync.bind_profile_team(profile_id, payload.team_id)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
+@router.delete("/api/v1/sync/profiles/{profile_id}/team")
+def unbind_profile_sync_team(profile_id: str):
+    """取消窗口的显式团队绑定，恢复跟随默认团队。"""
+    try:
+        return {"data": team_sync.bind_profile_team(profile_id, None)}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 

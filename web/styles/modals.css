@@ -1168,3 +1168,132 @@ img.brand-ico-img { width: 13px; height: 13px; border-radius: 50%; object-fit: c
   border-color: rgb(239 68 68 / 35%); background: rgb(153 27 27 / 16%);
 }
 
+
+/* 团队协作面板：分组卡片、留白节奏与窄栏自适应 */
+#page-settings #teamSyncPanelCard .ts-wrap { gap: 16px; container-type: inline-size; }
+#page-settings #teamSyncPanelCard .ts-card {
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 16px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--panel);
+}
+#page-settings #teamSyncPanelCard .ts-overview {
+  gap: 12px; padding: 14px 16px; background: var(--panel-2);
+}
+#page-settings #teamSyncPanelCard .ts-team-bar { display: flex; flex-direction: column; gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-team-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-team-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-team-label { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+#page-settings #teamSyncPanelCard .ts-team-select { flex: 1 1 190px; min-width: 160px; max-width: 260px; height: 34px; }
+#page-settings #teamSyncPanelCard .ts-team-name { flex: 1 1 150px; min-width: 130px; max-width: 220px; height: 34px; }
+#page-settings #teamSyncPanelCard .ts-team-btn { height: 34px; padding: 0 12px; border-radius: 9px; white-space: nowrap; }
+#page-settings #teamSyncPanelCard .ts-team-hint { flex: 1 1 auto; padding-top: 0; text-align: end; color: var(--dim); font-size: 11.5px; }
+#page-settings #teamSyncPanelCard .ts-enable-row { padding: 0; border-bottom: 0; gap: 16px; align-items: center; }
+#page-settings #teamSyncPanelCard .ts-overview #tsTeamBar:not([hidden]) + .ts-enable-row {
+  padding-top: 14px; border-top: 1px solid var(--st-hair, var(--border-soft));
+}
+#page-settings #teamSyncPanelCard .ts-enable-row .st-row-desc { max-width: 560px; }
+#page-settings #teamSyncPanelCard .ts-enable-row .st-switch { margin-inline-start: 2px; }
+#page-settings #teamSyncPanelCard .ts-meta-strip { padding: 0 2px; gap: 8px; }
+
+#page-settings #teamSyncPanelCard .ts-config { gap: 18px; }
+#page-settings #teamSyncPanelCard .ts-provider-row { gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-provider-seg {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  width: 100%; gap: 4px; padding: 4px; border-radius: 10px;
+}
+#page-settings #teamSyncPanelCard .ts-provider-seg button {
+  height: auto; min-height: 34px; padding: 7px 10px; white-space: normal;
+  line-height: 1.35; justify-content: center; text-align: center; border-radius: 7px;
+}
+#page-settings #teamSyncPanelCard .ts-config-grid {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 18px;
+}
+#page-settings #teamSyncPanelCard .ts-config-grid .ai-cfg-field { gap: 7px; min-width: 0; }
+#page-settings #teamSyncPanelCard .ts-config-grid .ai-cfg-field.full { grid-column: 1 / -1; }
+#page-settings #teamSyncPanelCard .ts-config-grid .input,
+#page-settings #teamSyncPanelCard .ts-config-grid .select { height: 36px; font-size: 12.5px; }
+#page-settings #teamSyncPanelCard .ts-presets-row {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 9px; background: var(--panel-2);
+}
+#page-settings #teamSyncPanelCard .ts-presets-row .muted { margin-inline-end: 2px; }
+#page-settings #teamSyncPanelCard .ts-pathstyle-field { justify-content: flex-end; }
+#page-settings #teamSyncPanelCard .ts-pathstyle-check {
+  min-height: 36px; padding: 8px 12px; border-radius: 9px;
+  background: var(--st-fill, var(--panel-2)); align-items: center; line-height: 1.45;
+}
+#page-settings #teamSyncPanelCard .ts-toggles {
+  border: 0; background: transparent; border-radius: 0;
+  padding: 14px 0 0; gap: 10px; border-top: 1px solid var(--border-soft);
+}
+#page-settings #teamSyncPanelCard .ts-toggles .ti-check { align-items: flex-start; gap: 10px; line-height: 1.5; font-size: 12.5px; }
+#page-settings #teamSyncPanelCard .ts-toggles .ti-check input { margin-top: 2px; }
+#page-settings #teamSyncPanelCard .ai-cfg-foot {
+  flex-direction: column; align-items: stretch; gap: 10px; padding-top: 14px;
+}
+#page-settings #teamSyncPanelCard #tsActionMsg { flex: none; font-size: 11.5px; line-height: 1.55; }
+#page-settings #teamSyncPanelCard .ai-cfg-foot-btns { margin-inline-start: 0; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+#page-settings #teamSyncPanelCard .ai-cfg-foot-btns .btn.small { height: 32px; padding: 0 13px; border-radius: 8px; }
+
+#page-settings #teamSyncPanelCard .ts-locks-box,
+#page-settings #teamSyncPanelCard .ts-conflicts-box,
+#page-settings #teamSyncPanelCard .ts-invite-out { padding: 14px 16px; border-radius: 12px; }
+#page-settings #teamSyncPanelCard .ts-locks-head {
+  flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 12px; margin-bottom: 10px; font-size: 12.5px;
+}
+#page-settings #teamSyncPanelCard .ts-locks-head strong { font-size: 13px; font-weight: 600; color: var(--text); }
+#page-settings #teamSyncPanelCard .ts-bind-head { justify-content: flex-start; gap: 4px 12px; }
+#page-settings #teamSyncPanelCard .ts-locks-list { gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-lock-item {
+  padding: 10px 12px; border-radius: 9px; font-size: 12.5px; gap: 12px;
+  background: var(--panel);
+}
+#page-settings #teamSyncPanelCard .ts-invite-out > div:last-child { gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-invite-out .input { height: 34px; }
+
+#page-settings #teamSyncPanelCard .ts-bind-list {
+  max-height: 320px; overflow-y: auto; padding-right: 4px; gap: 6px;
+  scrollbar-gutter: stable;
+}
+#page-settings #teamSyncPanelCard .ts-bind-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+  align-items: center; gap: 12px; padding: 9px 12px;
+}
+#page-settings #teamSyncPanelCard .ts-bind-info { min-width: 0; display: flex; align-items: center; gap: 8px; }
+#page-settings #teamSyncPanelCard .ts-bind-info strong {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550;
+}
+#page-settings #teamSyncPanelCard .ts-bind-running {
+  flex: none; font-size: 11px; padding: 1px 6px; border-radius: 999px;
+  background: var(--st-fill, var(--panel-2)); border: 1px solid var(--border-soft);
+}
+#page-settings #teamSyncPanelCard .ts-bind-select { width: 100%; min-width: 0; height: 34px; font-size: 12.5px; }
+
+#page-settings #teamSyncPanelCard .ts-bundle-bar {
+  padding: 14px 16px; border-radius: 12px; border-style: solid;
+  border-color: var(--border-soft); background: var(--panel-2);
+  align-items: center; gap: 12px 16px;
+}
+#page-settings #teamSyncPanelCard .ts-bundle-bar > div:first-child { flex: 1 1 320px; min-width: 0; }
+#page-settings #teamSyncPanelCard .ts-bundle-bar strong { display: block; font-size: 13px; margin-bottom: 2px; }
+#page-settings #teamSyncPanelCard .ts-bundle-bar .hint { max-width: 620px; }
+#page-settings #teamSyncPanelCard .ts-bundle-bar > div:last-child { flex: none; }
+
+@container (max-width: 560px) {
+  #page-settings #teamSyncPanelCard .ts-team-select,
+  #page-settings #teamSyncPanelCard .ts-team-name { max-width: none; flex: 1 1 100%; }
+  #page-settings #teamSyncPanelCard .ts-team-btn { flex: 1 1 auto; }
+  #page-settings #teamSyncPanelCard .ts-team-hint { flex-basis: 100%; text-align: start; }
+  #page-settings #teamSyncPanelCard .ts-provider-seg { grid-template-columns: 1fr; }
+  #page-settings #teamSyncPanelCard .ts-config-grid { grid-template-columns: 1fr; }
+  #page-settings #teamSyncPanelCard .ts-bind-row { grid-template-columns: 1fr; gap: 8px; }
+  #page-settings #teamSyncPanelCard .ai-cfg-foot-btns { justify-content: flex-start; }
+  #page-settings #teamSyncPanelCard .ts-bundle-bar > div:last-child { flex: 1 1 auto; }
+}
+@media (max-width: 640px) {
+  #page-settings #teamSyncPanelCard .ts-team-select,
+  #page-settings #teamSyncPanelCard .ts-team-name { max-width: none; flex: 1 1 100%; }
+  #page-settings #teamSyncPanelCard .ts-bind-row { grid-template-columns: 1fr; gap: 8px; }
+  #page-settings #teamSyncPanelCard .ai-cfg-foot-btns { justify-content: flex-start; }
+}

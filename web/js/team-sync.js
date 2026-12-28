@@ -2,7 +2,29 @@
 (() => {
   let currentProvider = "s3";
   let pollTimer = null;
+  let selectedTeamId = "";
+  let teamBarRefs = null;
+  let bindBoxRefs = null;
+  let knownTeams = [];
+  let defaultTeamId = "";
+  let unboundProfileCount = 0;
   window.__teamSyncStatus = { enabled: false, locks: {}, profiles: {}, conflicts: [] };
+
+  function _withTeam(path, teamId) {
+    const tid = teamId || selectedTeamId;
+    if (!tid) return path;
+    return path + (path.includes("?") ? "&" : "?") + "team_id=" + encodeURIComponent(tid);
+  }
+
+  window.teamSyncEnabledForProfile = function teamSyncEnabledForProfile(p) {
+    const st = window.__teamSyncStatus;
+    if (!st) return false;
+    const teams = Array.isArray(st.teams) ? st.teams : [];
+    if (!teams.length) return Boolean(st.enabled);
+    const tid = (st.bindings && st.bindings[p?.id]) || st.default_team_id || st.team_id;
+    const team = teams.find((t) => t.team_id === tid);
+    return Boolean(team ? team.enabled : st.enabled);
+  };
 
   const S3_PRESETS = {
     r2: {
@@ -46,6 +68,252 @@
     document.querySelectorAll("#teamSyncPanelCard [data-ts-group]").forEach((el) => {
       el.hidden = el.dataset.tsGroup !== currentProvider;
     });
+  }
+
+  function _renderTeamBar(cfg) {
+    const bar = $("tsTeamBar");
+    if (!bar) return;
+    if (!teamBarRefs) {
+      bar.className = "ts-team-bar";
+      const label = document.createElement("span");
+      label.className = "ai-cfg-label ts-team-label";
+      label.textContent = "团队";
+      const controls = document.createElement("div");
+      controls.className = "ts-team-controls";
+      const sel = document.createElement("select");
+      sel.className = "select ts-team-select";
+      sel.setAttribute("aria-label", "选择同步团队");
+      const name = document.createElement("input");
+      name.className = "input ts-team-name";
+      name.maxLength = 60;
+      name.placeholder = "团队名称";
+      name.setAttribute("aria-label", "团队名称");
+      const renameBtn = document.createElement("button");
+      renameBtn.type = "button";
+      renameBtn.className = "btn small ts-team-btn";
+      renameBtn.textContent = "保存名称";
+      const newBtn = document.createElement("button");
+      newBtn.type = "button";
+      newBtn.className = "btn small ts-team-btn";
+      newBtn.textContent = "+ 新建团队";
+      const defBtn = document.createElement("button");
+      defBtn.type = "button";
+      defBtn.className = "btn small ts-team-btn";
+      defBtn.textContent = "设为默认";
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn small danger ts-team-btn";
+      delBtn.textContent = "删除团队";
+      const secondary = document.createElement("div");
+      secondary.className = "ts-team-secondary";
+      controls.append(label, sel, name, renameBtn, newBtn);
+      const hint = document.createElement("span");
+      hint.className = "hint ts-team-hint";
+      secondary.append(defBtn, delBtn, hint);
+      bar.append(controls, secondary);
+      bar.hidden = false;
+      teamBarRefs = { sel, name, renameBtn, newBtn, defBtn, delBtn, hint };
+      sel.addEventListener("change", () => {
+        selectedTeamId = sel.value;
+        window.loadTeamSync({ keepSelection: true });
+      });
+      renameBtn.addEventListener("click", () => _teamAction("rename"));
+      newBtn.addEventListener("click", () => _teamAction("create"));
+      defBtn.addEventListener("click", () => _teamAction("default"));
+      delBtn.addEventListener("click", () => _teamAction("delete"));
+      name.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          _teamAction("rename");
+        }
+      });
+    }
+    const refs = teamBarRefs;
+    knownTeams = Array.isArray(cfg?.teams) ? cfg.teams : [];
+    defaultTeamId = cfg?.default_team_id || "";
+    unboundProfileCount = Number(cfg?.unbound_profile_count || 0);
+    refs.sel.innerHTML = "";
+    for (const t of knownTeams) {
+      const opt = document.createElement("option");
+      opt.value = t.team_id;
+      opt.textContent = t.name + (t.is_default ? " · 默认" : "");
+      refs.sel.appendChild(opt);
+    }
+    refs.sel.value = cfg?.team_id || selectedTeamId;
+    refs.name.value = cfg?.team_name || "";
+    const isDefault = Boolean(cfg?.is_default);
+    const current = knownTeams.find((t) => t.team_id === cfg?.team_id);
+    const profileCount = Number(current?.profile_count || 0);
+    refs.defBtn.disabled = isDefault;
+    refs.delBtn.disabled = isDefault || knownTeams.length <= 1 || profileCount > 0;
+    refs.delBtn.title = profileCount > 0
+      ? "该团队仍有窗口绑定，请先调整窗口归属"
+      : (isDefault ? "默认团队不可删除" : "");
+    _updateTeamHint();
+  }
+
+  function _updateTeamHint() {
+    if (!teamBarRefs) return;
+    const tid = selectedTeamId || teamBarRefs.sel.value;
+    const current = knownTeams.find((t) => t.team_id === tid);
+    const profileCount = Number(current?.profile_count || 0);
+    teamBarRefs.hint.textContent = `共 ${knownTeams.length} 个团队 · 当前团队窗口数 ${profileCount}`;
+  }
+
+  async function _teamAction(kind) {
+    const refs = teamBarRefs;
+    if (!refs) return;
+    try {
+      if (kind === "create") {
+        const created = await api("/sync/teams", { method: "POST", body: JSON.stringify({}) });
+        selectedTeamId = created.team_id;
+        _renderTeamBar(created);
+        _applyConfigToForm(created);
+        toast("已新建团队，可修改名称并配置存储后保存");
+        refs.name.focus();
+        refs.name.select();
+        await refreshTeamSyncStatus(true);
+        return;
+      }
+      if (kind === "rename") {
+        const name = (refs.name.value || "").trim();
+        if (!name) return toast("团队名称不能为空", true);
+        const saved = await api(`/sync/teams/${encodeURIComponent(selectedTeamId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ name }),
+        });
+        _renderTeamBar(saved);
+        toast("团队已重命名");
+        await refreshTeamSyncStatus(true);
+        return;
+      }
+      if (kind === "default") {
+        try {
+          const fresh = await api(_withTeam("/sync/config"));
+          if (fresh && "unbound_profile_count" in fresh) {
+            unboundProfileCount = Number(fresh.unbound_profile_count || 0);
+          }
+          if (Array.isArray(fresh?.teams)) knownTeams = fresh.teams;
+        } catch (_) { /* fall back to last known count */ }
+        const teamName = (refs.name.value || "").trim() || "该团队";
+        const ok = await askConfirm({
+          title: "设为默认团队",
+          text: `设为默认后，未绑定窗口（${unboundProfileCount} 个）将改为跟随「${teamName}」，同步时会推送到该团队存储。确认吗？`,
+          okText: "设为默认",
+        });
+        if (!ok) return;
+        await api(`/sync/teams/${encodeURIComponent(selectedTeamId)}/default`, { method: "POST" });
+        toast("已设为默认团队");
+        await window.loadTeamSync({ keepSelection: true });
+        return;
+      }
+      if (kind === "delete") {
+        const ok = await askConfirm({
+          title: "删除团队",
+          text: "删除后该团队的存储配置与本地同步记录将被移除；已推送到云端的文件不会被删除。",
+          okText: "删除团队",
+          danger: true,
+        });
+        if (!ok) return;
+        await api(`/sync/teams/${encodeURIComponent(selectedTeamId)}`, { method: "DELETE" });
+        selectedTeamId = "";
+        toast("团队已删除");
+        await window.loadTeamSync();
+      }
+    } catch (err) {
+      toast(err.message, true);
+      await refreshTeamSyncStatus(true);
+    }
+  }
+
+  function _renderProfileBindings(status) {
+    const box = $("tsBindBox");
+    if (!box) return;
+    const teams = Array.isArray(status?.teams) ? status.teams : [];
+    if (!teams.length) {
+      box.hidden = true;
+      return;
+    }
+    if (!bindBoxRefs) {
+      box.className = "ts-locks-box ts-bind-box";
+      const head = document.createElement("div");
+      head.className = "ts-locks-head ts-bind-head";
+      const title = document.createElement("strong");
+      title.textContent = "窗口团队归属";
+      const hint = document.createElement("span");
+      hint.className = "hint";
+      hint.textContent = "未绑定的窗口跟随默认团队；运行中的窗口需先关闭再更改";
+      head.append(title, hint);
+      const list = document.createElement("div");
+      list.className = "ts-locks-list ts-bind-list";
+      box.append(head, list);
+      bindBoxRefs = { list };
+    }
+    const profiles = Array.isArray(state?.profiles) ? state.profiles : [];
+    const bindings = status?.bindings || {};
+    const defTeam = teams.find((t) => t.is_default);
+    const defLabel = defTeam ? `跟随默认团队 · ${defTeam.name}` : "跟随默认团队";
+    const list = bindBoxRefs.list;
+    list.innerHTML = "";
+    if (!profiles.length) {
+      const empty = document.createElement("div");
+      empty.className = "hint";
+      empty.textContent = "暂无本地窗口";
+      list.appendChild(empty);
+    }
+    for (const p of profiles) {
+      const row = document.createElement("div");
+      row.className = "ts-lock-item ts-bind-row";
+      const info = document.createElement("div");
+      info.className = "ts-bind-info";
+      const strong = document.createElement("strong");
+      strong.textContent = p.name || p.id;
+      info.appendChild(strong);
+      if (p.status === "running") {
+        const runTag = document.createElement("span");
+        runTag.className = "muted ts-bind-running";
+        runTag.textContent = "运行中";
+        info.appendChild(runTag);
+      }
+      const sel = document.createElement("select");
+      sel.className = "select ts-bind-select";
+      sel.setAttribute("aria-label", "选择同步团队");
+      const defOpt = document.createElement("option");
+      defOpt.value = "";
+      defOpt.textContent = defLabel;
+      sel.appendChild(defOpt);
+      for (const t of teams) {
+        const opt = document.createElement("option");
+        opt.value = t.team_id;
+        opt.textContent = t.name + (t.enabled ? "" : " · 未启用同步");
+        sel.appendChild(opt);
+      }
+      sel.value = bindings[p.id] || "";
+      sel.disabled = p.status === "running";
+      sel.onchange = async () => {
+        const teamId = sel.value || null;
+        sel.disabled = true;
+        try {
+          if (teamId) {
+            await api(`/sync/profiles/${encodeURIComponent(p.id)}/team`, {
+              method: "PUT",
+              body: JSON.stringify({ team_id: teamId }),
+            });
+          } else {
+            await api(`/sync/profiles/${encodeURIComponent(p.id)}/team`, { method: "DELETE" });
+          }
+          toast("已更新窗口的团队归属");
+          await refreshTeamSyncStatus(true);
+        } catch (err) {
+          toast(err.message, true);
+          sel.disabled = false;
+          sel.value = bindings[p.id] || "";
+        }
+      };
+      row.append(info, sel);
+      list.appendChild(row);
+    }
+    box.hidden = false;
   }
 
   function _renderStatusPill(cfg) {
@@ -119,8 +387,27 @@
     _renderStatusPill(cfg);
   }
 
+  function _setWinSyncLabel(teamName, multi) {
+    const btn = $("winTeamSyncBtn");
+    if (!btn) return;
+    const name = String(teamName || "").trim();
+    const showTeam = Boolean(multi && name);
+    btn.title = showTeam ? `立即执行团队云端双向同步 · ${name}` : "立即执行团队云端双向同步";
+    let label = btn.querySelector(".ts-win-sync-label");
+    if (!label) {
+      const svg = btn.querySelector("svg");
+      btn.replaceChildren();
+      if (svg) btn.appendChild(svg);
+      label = document.createElement("span");
+      label.className = "ts-win-sync-label";
+      btn.appendChild(label);
+    }
+    label.textContent = showTeam ? `云同步 · ${name}` : "云同步";
+  }
+
   function _renderStatusDetails(status) {
     const enabled = Boolean(status?.enabled);
+    _setWinSyncLabel(status?.team_name, Array.isArray(status?.teams) && status.teams.length > 1);
     if ($("winTeamSyncBtn")) $("winTeamSyncBtn").hidden = !enabled;
 
     // Meta summary pills
@@ -131,6 +418,7 @@
       metaEl.hidden = !enabled;
       if (enabled) {
         const pills = [
+          `<span class="ti-pill">团队 · ${esc(status.team_name || "")}</span>`,
           `<span class="ti-pill">本机：${esc(status.member_name || "")} (${esc(status.current_os || "")})</span>`,
           `<span class="ti-pill ok">已同步窗口 ${status.synced_count || 0}</span>`,
           `<span class="ti-pill ${locks.length ? "warn" : ""}">云端活跃锁 ${locks.length}</span>`,
@@ -184,14 +472,20 @@
     _ensureLockPoller(enabled);
   }
 
+  function _anyTeamEnabled() {
+    const st = window.__teamSyncStatus;
+    return Boolean(st?.enabled) || Boolean((st?.teams || []).some((t) => t.enabled));
+  }
+
   function _ensureLockPoller(enabled) {
-    if (enabled && !pollTimer) {
+    const anyEnabled = Boolean(enabled) || _anyTeamEnabled();
+    if (anyEnabled && !pollTimer) {
       pollTimer = setInterval(() => {
-        if (!document.hidden && window.__teamSyncStatus?.enabled) {
+        if (!document.hidden && _anyTeamEnabled()) {
           refreshTeamSyncStatus(true);
         }
       }, 30000);
-    } else if (!enabled && pollTimer) {
+    } else if (!anyEnabled && pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
@@ -199,9 +493,18 @@
 
   async function refreshTeamSyncStatus(silent = true) {
     try {
-      const st = await api("/sync/status");
+      const st = await api(_withTeam("/sync/status"));
       window.__teamSyncStatus = st || { enabled: false, locks: {}, profiles: {}, conflicts: [] };
+      if (Array.isArray(st?.teams)) {
+        knownTeams = st.teams;
+        defaultTeamId = st.default_team_id || defaultTeamId;
+      }
+      if (st && typeof st.unbound_profile_count !== "undefined") {
+        unboundProfileCount = Number(st.unbound_profile_count || 0);
+      }
+      _updateTeamHint();
       _renderStatusDetails(window.__teamSyncStatus);
+      _renderProfileBindings(window.__teamSyncStatus);
       if (state?.page === "windows" && typeof renderList === "function") {
         renderList();
       }
@@ -214,7 +517,23 @@
 
   window.loadTeamSync = async function loadTeamSync() {
     try {
-      const cfg = await api("/sync/config");
+      let cfg = await api("/sync/config");
+      const teams = Array.isArray(cfg?.teams) ? cfg.teams : [];
+      let target = selectedTeamId;
+      if (!target || !teams.some((t) => t.team_id === target)) {
+        target = cfg.default_team_id || cfg.team_id || "";
+      }
+      if (target && target !== cfg.team_id) {
+        cfg = await api(`/sync/config?team_id=${encodeURIComponent(target)}`);
+      }
+      selectedTeamId = cfg.team_id || target;
+      if (!state?.profiles?.length) {
+        try {
+          const list = await api("/profiles");
+          if (Array.isArray(list?.items)) state.profiles = list.items;
+        } catch (_) { /* profiles load is optional for the team panel */ }
+      }
+      _renderTeamBar(cfg);
       _applyConfigToForm(cfg);
       await refreshTeamSyncStatus(true);
     } catch (err) {
@@ -224,16 +543,32 @@
 
   window.teamSyncRowBadge = function teamSyncRowBadge(p) {
     const st = window.__teamSyncStatus;
-    if (!st?.enabled || !p?.id) return "";
+    if (!st || !p?.id) return "";
     const parts = [];
-    const lk = st.locks?.[p.id];
-    if (lk && lk.active && !lk.held_by_me) {
-      parts.push(`<span class="ts-lock-pill" title="正由团队成员 ${esc(lk.holder)} 使用中（${lk.age_sec || 0} 秒前活跃）">🔒 ${esc(lk.holder)} 使用中</span>`);
+    const teams = Array.isArray(st.teams) ? st.teams : [];
+    const explicit = (st.bindings && st.bindings[p.id]) || "";
+    const effectiveTeam = explicit || st.default_team_id || st.team_id || "";
+    if (teams.length > 1) {
+      const team = teams.find((t) => t.team_id === effectiveTeam);
+      if (team) {
+        parts.push(`<span class="ti-pill" title="同步团队 · ${esc(team.name)}${team.enabled ? "" : " · 未启用同步"}">${esc(team.name)}</span>`);
+      }
     }
-    const pState = st.profiles?.[p.id];
-    if (pState?.last_error) {
-      const label = pState.needs_review ? "同步待确认" : "同步冲突";
-      parts.push(`<span class="ts-conflict-pill" title="${esc(pState.last_error)}">⚠ ${label}</span>`);
+    const eligible = typeof window.teamSyncEnabledForProfile === "function"
+      ? window.teamSyncEnabledForProfile(p)
+      : Boolean(st.enabled);
+    if (!eligible) return parts.join("");
+    // Locks and conflicts in the status payload belong to the currently selected team.
+    if (effectiveTeam === st.team_id) {
+      const lk = st.locks?.[p.id];
+      if (lk && lk.active && !lk.held_by_me) {
+        parts.push(`<span class="ts-lock-pill" title="正由团队成员 ${esc(lk.holder)} 使用中（${lk.age_sec || 0} 秒前活跃）">🔒 ${esc(lk.holder)} 使用中</span>`);
+      }
+      const pState = st.profiles?.[p.id];
+      if (pState?.last_error) {
+        const label = pState.needs_review ? "同步待确认" : "同步冲突";
+        parts.push(`<span class="ts-conflict-pill" title="${esc(pState.last_error)}">⚠ ${label}</span>`);
+      }
     }
     return parts.join("");
   };
@@ -245,6 +580,7 @@
     let pendingCrossOs = [];
     try {
       const body = { allow_cross_os: Boolean(allowCrossOs) };
+      if (selectedTeamId) body.team_id = selectedTeamId;
       if (Array.isArray(approvedCrossOs) && approvedCrossOs.length) {
         body.approved_cross_os = approvedCrossOs;
       }
@@ -379,10 +715,11 @@
       const btn = $("tsSaveBtn");
       btn.disabled = true;
       try {
-        const saved = await api("/sync/config", {
+        const saved = await api(_withTeam("/sync/config"), {
           method: "PUT",
           body: JSON.stringify(_collectFormPayload()),
         });
+        _renderTeamBar(saved);
         _applyConfigToForm(saved);
         if ($("tsActionMsg")) $("tsActionMsg").textContent = saved.enabled ? "团队协作配置已保存并启用。" : "团队协作配置已保存（当前为纯本地模式）。";
         toast("团队协作配置已保存");
@@ -402,7 +739,7 @@
       btn.disabled = true;
       if ($("tsActionMsg")) $("tsActionMsg").textContent = "正在测试存储读写和占用锁…";
       try {
-        const res = await api("/sync/test", {
+        const res = await api(_withTeam("/sync/test"), {
           method: "POST",
           body: JSON.stringify(_collectFormPayload()),
         });
@@ -462,7 +799,7 @@
   if ($("tsExportInviteBtn")) {
     $("tsExportInviteBtn").onclick = async () => {
       try {
-        const res = await api("/sync/invite/export", { method: "POST" });
+        const res = await api(_withTeam("/sync/invite/export"), { method: "POST" });
         const code = res.invite_code || "";
         if ($("tsInviteOutInput")) $("tsInviteOutInput").value = code;
         if ($("tsInviteOutBox")) $("tsInviteOutBox").hidden = !code;
@@ -519,9 +856,11 @@
             member_name: ($("tiInviteMemberInput")?.value || "").trim(),
           }),
         });
+        selectedTeamId = saved.team_id || selectedTeamId;
+        _renderTeamBar(saved);
         _applyConfigToForm(saved);
         closeModal("teamInviteMask");
-        toast("已接入团队同步存储，可点击「立即双向同步」拉取窗口");
+        toast("已接入团队，可点击「立即双向同步」拉取窗口");
         await refreshTeamSyncStatus(true);
       } catch (err) {
         if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }

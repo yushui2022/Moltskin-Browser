@@ -40,7 +40,10 @@ MAX_BUNDLE_BYTES = 100 * 1024 * 1024  # 100 MiB compressed
 MAX_STATE_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MiB zip-bomb guard
 
 _SYNC_CFG_KEY = "team_sync_config"
+_TEAMS_CFG_KEY = "team_sync_teams"
 _DEVICE_ID_KEY = "team_sync_device_id"
+_DEFAULT_TEAM_ID = "default"
+MAX_TEAMS = 20
 
 _PROFILE_SYNC_FIELDS = (
     "name",
@@ -95,6 +98,7 @@ _profile_guards: dict[str, threading.RLock] = {}
 _heartbeat_lock = threading.Lock()
 _heartbeat_stops: dict[str, threading.Event] = {}
 _active_lock_tokens: dict[str, str] = {}
+_heartbeat_teams: dict[str, str] = {}
 _pending_closes: dict[str, threading.Thread] = {}
 
 
@@ -161,11 +165,24 @@ def decrypt_envelope(blob: bytes, passphrase: str) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def _ensure_sync_table(conn) -> None:
+def _ensure_team_binding_table(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS profile_sync_team (
+            profile_id TEXT PRIMARY KEY,
+            team_id    TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+
+
+def _create_sync_table(conn) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS profile_sync_state (
-            profile_id     TEXT PRIMARY KEY,
+            team_id        TEXT NOT NULL DEFAULT 'default',
+            profile_id     TEXT NOT NULL,
             remote_rev     INTEGER NOT NULL DEFAULT 0,
             origin_os      TEXT NOT NULL DEFAULT '',
             last_synced_at TEXT,
@@ -173,29 +190,56 @@ def _ensure_sync_table(conn) -> None:
             synced_hash    TEXT NOT NULL DEFAULT '',
             last_error     TEXT NOT NULL DEFAULT '',
             needs_review   INTEGER NOT NULL DEFAULT 0,
-            had_cookie_db  INTEGER NOT NULL DEFAULT 0
+            had_cookie_db  INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (team_id, profile_id)
         )
         """
     )
+
+
+def _ensure_sync_table(conn) -> None:
+    _ensure_team_binding_table(conn)
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(profile_sync_state)").fetchall()}
-    if "synced_hash" not in cols:
-        conn.execute("ALTER TABLE profile_sync_state ADD COLUMN synced_hash TEXT NOT NULL DEFAULT ''")
-    if "last_error" not in cols:
-        conn.execute("ALTER TABLE profile_sync_state ADD COLUMN last_error TEXT NOT NULL DEFAULT ''")
-    if "needs_review" not in cols:
-        conn.execute("ALTER TABLE profile_sync_state ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0")
-    if "had_cookie_db" not in cols:
-        conn.execute("ALTER TABLE profile_sync_state ADD COLUMN had_cookie_db INTEGER NOT NULL DEFAULT 0")
+    if not cols:
+        _create_sync_table(conn)
+        return
+    for column, ddl in (
+        ("synced_hash", "TEXT NOT NULL DEFAULT ''"),
+        ("last_error", "TEXT NOT NULL DEFAULT ''"),
+        ("needs_review", "INTEGER NOT NULL DEFAULT 0"),
+        ("had_cookie_db", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if column not in cols:
+            conn.execute(f"ALTER TABLE profile_sync_state ADD COLUMN {column} {ddl}")
+    if "team_id" in cols:
+        return
+    # Legacy single-team rows belong to the migrated default team.
+    conn.execute("ALTER TABLE profile_sync_state RENAME TO profile_sync_state_legacy")
+    _create_sync_table(conn)
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO profile_sync_state(
+            team_id, profile_id, remote_rev, origin_os, last_synced_at, last_synced_by,
+            synced_hash, last_error, needs_review, had_cookie_db
+        )
+        SELECT ?, profile_id, remote_rev, origin_os, last_synced_at, last_synced_by,
+               synced_hash, last_error, needs_review, had_cookie_db
+        FROM profile_sync_state_legacy
+        """,
+        (_DEFAULT_TEAM_ID,),
+    )
+    conn.execute("DROP TABLE profile_sync_state_legacy")
 
 
 def _save_baseline(conn, profile_id: str, directory: Path, revision: int, origin: str,
-                   timestamp: str, member: str, content_hash: str) -> None:
+                   timestamp: str, member: str, content_hash: str, team_id: str | None = None) -> None:
+    tid = team_id or _DEFAULT_TEAM_ID
     conn.execute(
         """
-        INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_synced_at, last_synced_by,
+        INSERT INTO profile_sync_state(team_id, profile_id, remote_rev, origin_os, last_synced_at, last_synced_by,
                                        synced_hash, last_error, had_cookie_db)
-        VALUES (?, ?, ?, ?, ?, ?, '', ?)
-        ON CONFLICT(profile_id) DO UPDATE SET
+        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)
+        ON CONFLICT(team_id, profile_id) DO UPDATE SET
             remote_rev=excluded.remote_rev,
             origin_os=excluded.origin_os,
             last_synced_at=excluded.last_synced_at,
@@ -203,23 +247,25 @@ def _save_baseline(conn, profile_id: str, directory: Path, revision: int, origin
             synced_hash=excluded.synced_hash,
             last_error='', needs_review=0, had_cookie_db=excluded.had_cookie_db
         """,
-        (profile_id, revision, origin, timestamp, member, content_hash,
+        (tid, profile_id, revision, origin, timestamp, member, content_hash,
          int(cookie_store.chromium_cookies_path(directory).is_file())),
     )
 
 
-def _record_sync_error(profile_id: str, message: str, *, needs_review: bool = False) -> None:
+def _record_sync_error(profile_id: str, message: str, *, needs_review: bool = False,
+                       team_id: str | None = None) -> None:
     try:
+        tid = team_id or resolve_profile_team_id(profile_id)
         with db.session() as conn:
             _ensure_sync_table(conn)
             conn.execute(
                 """
-                INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_error, needs_review)
-                VALUES (?, 0, ?, ?, ?)
-                ON CONFLICT(profile_id) DO UPDATE SET last_error=excluded.last_error,
+                INSERT INTO profile_sync_state(team_id, profile_id, remote_rev, origin_os, last_error, needs_review)
+                VALUES (?, ?, 0, ?, ?, ?)
+                ON CONFLICT(team_id, profile_id) DO UPDATE SET last_error=excluded.last_error,
                     needs_review=MAX(needs_review, excluded.needs_review)
                 """,
-                (profile_id, host_platform.family, (message or "")[:400], int(needs_review)),
+                (tid, profile_id, host_platform.family, (message or "")[:400], int(needs_review)),
             )
     except Exception:  # noqa: BLE001
         pass
@@ -274,11 +320,377 @@ def _default_raw_config() -> dict[str, Any]:
     }
 
 
-def _load_raw_config() -> dict[str, Any]:
+def _team_default_name(prefix: str) -> str:
+    clean = str(prefix or "").strip()
+    if clean and clean != "moltskin-team":
+        return clean[:60]
+    return "默认团队"
+
+
+def _new_team_raw(name: str) -> dict[str, Any]:
+    raw = _default_raw_config()
+    raw["name"] = name
+    raw["created_at"] = db.now()
+    return raw
+
+
+def _normalize_team_store(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    teams = value.get("teams")
+    if not isinstance(teams, dict) or not teams:
+        return None
+    clean = {str(tid): raw for tid, raw in teams.items() if str(tid).strip() and isinstance(raw, dict)}
+    if not clean:
+        return None
+    default_id = str(value.get("default_team_id") or "")
+    if default_id not in clean:
+        default_id = next(iter(clean))
+    return {"version": 1, "default_team_id": default_id, "teams": clean}
+
+
+def _store_default_team_id(store: dict[str, Any]) -> str:
+    default_id = str(store.get("default_team_id") or "")
+    if default_id in store["teams"]:
+        return default_id
+    return next(iter(store["teams"]))
+
+
+def _get_setting_conn(conn, key: str) -> Any:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    if row is None:
+        return None
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
+
+
+def _put_setting_conn(conn, key: str, value: Any) -> None:
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, json.dumps(value, ensure_ascii=False)),
+    )
+
+
+def _legacy_team_raw(legacy: Any) -> dict[str, Any]:
+    raw = _new_team_raw("默认团队")
+    if isinstance(legacy, dict):
+        for key, val in legacy.items():
+            if key in raw or key == "name":
+                raw[key] = val
+        raw["name"] = str(legacy.get("name") or "").strip()[:60] or _team_default_name(str(raw.get("prefix") or ""))
+    return raw
+
+
+def _mirror_legacy_default_conn(conn, store: dict[str, Any]) -> None:
+    raw = store["teams"].get(_store_default_team_id(store))
+    if isinstance(raw, dict):
+        _put_setting_conn(conn, _SYNC_CFG_KEY, {k: v for k, v in raw.items() if k not in ("name", "created_at")})
+
+
+def _load_or_migrate_store_conn(conn) -> dict[str, Any]:
+    stored = _normalize_team_store(_get_setting_conn(conn, _TEAMS_CFG_KEY))
+    if stored is not None:
+        return stored
+    legacy = _get_setting_conn(conn, _SYNC_CFG_KEY)
+    raw = _legacy_team_raw(legacy)
+    store = {"version": 1, "default_team_id": _DEFAULT_TEAM_ID, "teams": {_DEFAULT_TEAM_ID: raw}}
+    _put_setting_conn(conn, _TEAMS_CFG_KEY, store)
+    _mirror_legacy_default_conn(conn, store)
+    return store
+
+
+def _read_teams_store() -> dict[str, Any]:
+    stored = _normalize_team_store(db.get_setting(_TEAMS_CFG_KEY, None))
+    if stored is not None:
+        return stored
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _load_or_migrate_store_conn(conn)
+
+
+def _mutate_teams_store(mutator):
+    """Serialize team-store read-modify-write with an immediate SQLite write transaction."""
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        store = _load_or_migrate_store_conn(conn)
+        result = mutator(store, conn)
+        store["version"] = 1
+        _put_setting_conn(conn, _TEAMS_CFG_KEY, store)
+        _mirror_legacy_default_conn(conn, store)
+        return result
+
+
+def get_default_team_id() -> str:
+    return _store_default_team_id(_read_teams_store())
+
+
+def _resolve_team_id_in_store(store: dict[str, Any], team_id: str | None = None, *, strict: bool = False) -> str:
+    tid = str(team_id or "").strip()
+    if tid:
+        if tid in store["teams"]:
+            return tid
+        if strict:
+            raise TeamSyncError("TEAM_NOT_FOUND", "指定的团队不存在或已删除", 404)
+    return _store_default_team_id(store)
+
+
+def _resolve_team_id(team_id: str | None = None, *, strict: bool = False) -> str:
+    return _resolve_team_id_in_store(_read_teams_store(), team_id, strict=strict)
+
+
+def get_profile_team_binding(profile_id: str) -> str | None:
+    with db.session() as conn:
+        _ensure_team_binding_table(conn)
+        row = conn.execute("SELECT team_id FROM profile_sync_team WHERE profile_id=?", (profile_id,)).fetchone()
+    return str(row["team_id"]) if row else None
+
+
+def resolve_profile_team_id(profile_id: str) -> str:
+    store = _read_teams_store()
+    bound = get_profile_team_binding(profile_id)
+    if bound and bound in store["teams"]:
+        return bound
+    return _store_default_team_id(store)
+
+
+def get_profile_public_config(profile_id: str) -> dict[str, Any]:
+    return get_public_config(resolve_profile_team_id(profile_id))
+
+
+def _teams_public_snapshot(store: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+    default_id = _store_default_team_id(store)
+    with db.session() as conn:
+        _ensure_team_binding_table(conn)
+        counted = {
+            str(row["team_id"]): int(row["c"])
+            for row in conn.execute(
+                "SELECT b.team_id, COUNT(*) AS c FROM profile_sync_team b "
+                "JOIN profiles p ON p.id=b.profile_id GROUP BY b.team_id"
+            ).fetchall()
+        }
+        unbound = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM profiles p LEFT JOIN profile_sync_team b ON b.profile_id=p.id "
+                "WHERE b.profile_id IS NULL"
+            ).fetchone()[0]
+        )
+    counts = dict(counted)
+    counts[default_id] = counts.get(default_id, 0) + unbound
+    teams = []
+    for tid, raw in store["teams"].items():
+        teams.append({
+            "team_id": tid,
+            "name": str(raw.get("name") or tid),
+            "enabled": bool(raw.get("enabled", False)),
+            "provider": str(raw.get("provider") or "s3"),
+            "prefix": str(raw.get("prefix") or "moltskin-team"),
+            "is_default": tid == default_id,
+            "profile_count": counts.get(tid, 0),
+        })
+    teams.sort(key=lambda item: (not item["is_default"], item["name"].lower(), item["team_id"]))
+    return teams, unbound
+
+
+def list_teams() -> dict[str, Any]:
+    store = _read_teams_store()
+    teams, unbound = _teams_public_snapshot(store)
+    return {
+        "teams": teams,
+        "default_team_id": _store_default_team_id(store),
+        "unbound_profile_count": unbound,
+    }
+
+
+def _unique_team_name(store: dict[str, Any], base: str) -> str:
+    existing = {str(raw.get("name") or tid).strip().lower() for tid, raw in store["teams"].items()}
+    clean = (base or "团队").strip()[:56] or "团队"
+    if clean.lower() not in existing:
+        return clean
+    n = 2
+    while f"{clean} ({n})".lower() in existing:
+        n += 1
+    return f"{clean} ({n})"[:60]
+
+
+def _storage_namespace_raw(raw: dict[str, Any]) -> tuple[str, ...]:
+    """The remote/local namespace a team syncs into; credentials are not part of it."""
+    provider = str(raw.get("provider") or "s3").strip().lower()
+    prefix = str(raw.get("prefix") or "moltskin-team").strip().strip("/")
+    if provider == "local":
+        local_dir = str(raw.get("local_dir") or "").strip()
+        if local_dir:
+            local_dir = os.path.normpath(os.path.abspath(os.path.expanduser(local_dir)))
+        return ("local", local_dir, prefix)
+    if provider == "webdav":
+        url = str(raw.get("webdav_url") or "").strip().rstrip("/").lower()
+        return ("webdav", url, prefix)
+    endpoint = str(raw.get("s3_endpoint") or "").strip().rstrip("/").lower()
+    bucket = str(raw.get("s3_bucket") or "").strip()
+    return ("s3", endpoint, bucket, prefix)
+
+
+def _storage_identity(cfg: dict[str, Any]) -> tuple[str, ...]:
+    return _storage_namespace_raw(cfg)
+
+
+def _assert_storage_namespace_unique(store: dict[str, Any], tid: str, raw: dict[str, Any]) -> None:
+    mine = _storage_namespace_raw(raw)
+    for other_id, other_raw in store["teams"].items():
+        if other_id == tid or not isinstance(other_raw, dict) or not bool(other_raw.get("enabled", False)):
+            continue
+        if _storage_namespace_raw(other_raw) == mine:
+            other_name = str(other_raw.get("name") or other_id)
+            raise TeamSyncError(
+                "TEAM_STORAGE_CONFLICT",
+                f"存储空间与团队「{other_name}」重复（同一存储与目录前缀），请修改目录前缀或改用独立存储/存储桶",
+                409,
+            )
+
+
+def create_team(name: str | None = None) -> dict[str, Any]:
+    def _mutate(store, conn):
+        if len(store["teams"]) >= MAX_TEAMS:
+            raise TeamSyncError("TEAM_LIMIT", f"最多可配置 {MAX_TEAMS} 个团队", 409)
+        clean = str(name or "").strip()[:60]
+        if clean:
+            existing = {str(raw.get("name") or tid).strip().lower() for tid, raw in store["teams"].items()}
+            if clean.lower() in existing:
+                raise TeamSyncError("TEAM_NAME_EXISTS", "已存在同名团队，请换一个名称", 409)
+        else:
+            clean = _unique_team_name(store, f"团队 {len(store['teams']) + 1}")
+        while True:
+            tid = f"tm_{uuid.uuid4().hex[:8]}"
+            if tid not in store["teams"]:
+                break
+        store["teams"][tid] = _new_team_raw(clean)
+        return tid, clean
+
+    tid, clean = _mutate_teams_store(_mutate)
+    db.log("sync.team_create", tid, {"name": clean})
+    return get_public_config(tid)
+
+
+def rename_team(team_id: str, name: str) -> dict[str, Any]:
+    def _mutate(store, conn):
+        tid = _resolve_team_id_in_store(store, team_id, strict=True)
+        clean = str(name or "").strip()[:60]
+        if not clean:
+            raise TeamSyncError("INVALID_TEAM_NAME", "团队名称不能为空", 422)
+        for other_id, raw in store["teams"].items():
+            if other_id != tid and str(raw.get("name") or "").strip().lower() == clean.lower():
+                raise TeamSyncError("TEAM_NAME_EXISTS", "已存在同名团队，请换一个名称", 409)
+        store["teams"][tid]["name"] = clean
+        return tid, clean
+
+    tid, clean = _mutate_teams_store(_mutate)
+    db.log("sync.team_rename", tid, {"name": clean})
+    return get_public_config(tid)
+
+
+def set_default_team(team_id: str) -> dict[str, Any]:
+    def _mutate(store, conn):
+        tid = _resolve_team_id_in_store(store, team_id, strict=True)
+        store["default_team_id"] = tid
+        return tid
+
+    tid = _mutate_teams_store(_mutate)
+    db.log("sync.team_default", tid, {})
+    return list_teams()
+
+
+def delete_team(team_id: str) -> dict[str, Any]:
+    def _mutate(store, conn):
+        tid = _resolve_team_id_in_store(store, team_id, strict=True)
+        if len(store["teams"]) <= 1:
+            raise TeamSyncError("TEAM_LAST", "至少需要保留一个团队，无法删除最后一个团队", 409)
+        if tid == _store_default_team_id(store):
+            raise TeamSyncError("TEAM_DEFAULT", "默认团队不能删除，请先把其他团队设为默认团队", 409)
+        _ensure_sync_table(conn)
+        bound = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM profile_sync_team b JOIN profiles p ON p.id=b.profile_id WHERE b.team_id=?",
+                (tid,),
+            ).fetchone()[0]
+        )
+        if bound:
+            raise TeamSyncError(
+                "TEAM_HAS_PROFILES",
+                f"该团队仍有 {bound} 个窗口绑定，请先将这些窗口改绑或恢复为跟随默认团队",
+                409,
+            )
+        conn.execute("DELETE FROM profile_sync_state WHERE team_id=?", (tid,))
+        conn.execute("DELETE FROM profile_sync_team WHERE team_id=?", (tid,))
+        store["teams"].pop(tid, None)
+        return tid
+
+    tid = _mutate_teams_store(_mutate)
+    db.log("sync.team_delete", tid, {})
+    return list_teams()
+
+
+def bind_profile_team(profile_id: str, team_id: str | None) -> dict[str, Any]:
+    """Bind a window to one team; ``None`` restores follow-default behavior."""
+    effective = ""
+    default_id = ""
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        store = _load_or_migrate_store_conn(conn)
+        _ensure_sync_table(conn)
+        row = conn.execute("SELECT id, status FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        if row is None:
+            raise TeamSyncError("PROFILE_NOT_FOUND", "窗口不存在", 404)
+        if row["status"] == "running":
+            raise TeamSyncError("PROFILE_RUNNING", "请先关闭该窗口再更改团队归属", 409)
+        default_id = _store_default_team_id(store)
+        if team_id:
+            tid = str(team_id).strip()
+            if tid not in store["teams"]:
+                raise TeamSyncError("TEAM_NOT_FOUND", "指定的团队不存在或已删除", 404)
+            conn.execute(
+                "INSERT INTO profile_sync_team(profile_id, team_id, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(profile_id) DO UPDATE SET team_id=excluded.team_id, updated_at=excluded.updated_at",
+                (profile_id, tid, db.now()),
+            )
+            effective = tid
+        else:
+            conn.execute("DELETE FROM profile_sync_team WHERE profile_id=?", (profile_id,))
+            effective = default_id
+    db.log("sync.profile_team", profile_id, {"team_id": team_id or ""})
+    return {
+        "profile_id": profile_id,
+        "team_id": effective,
+        "bound": bool(team_id),
+        "is_default": effective == default_id,
+    }
+
+
+def clear_profile_sync_records(conn, profile_id: str) -> None:
+    """Drop team binding and per-team baselines when a window is permanently deleted."""
+    for table in ("profile_sync_team", "profile_sync_state"):
+        if conn.execute("PRAGMA table_info(" + table + ")").fetchone():
+            conn.execute(f"DELETE FROM {table} WHERE profile_id=?", (profile_id,))
+
+
+def get_profile_sync_state(profile_id: str, team_id: str | None = None) -> dict[str, Any] | None:
+    if team_id is None:
+        team_id = resolve_profile_team_id(profile_id)
+    with db.session() as conn:
+        _ensure_sync_table(conn)
+        row = conn.execute(
+            "SELECT * FROM profile_sync_state WHERE team_id=? AND profile_id=?",
+            (team_id, profile_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _load_raw_config(team_id: str | None = None) -> dict[str, Any]:
+    store = _read_teams_store()
+    tid = _store_default_team_id(store) if not team_id else _resolve_team_id(team_id, strict=True)
     base = _default_raw_config()
-    saved = db.get_setting(_SYNC_CFG_KEY, None)
-    if isinstance(saved, dict):
-        base.update(saved)
+    base.update(store["teams"].get(tid) or {})
     return base
 
 
@@ -293,9 +705,15 @@ def _decrypt_optional(val: str, *, required_if_set: bool = False) -> str:
         return ""
 
 
-def get_decrypted_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
-    raw = _load_raw_config()
+def get_decrypted_config(overrides: dict[str, Any] | None = None, *,
+                         team_id: str | None = None) -> dict[str, Any]:
+    store = _read_teams_store()
+    tid = _resolve_team_id(team_id, strict=bool(team_id))
+    raw = _default_raw_config()
+    raw.update(store["teams"].get(tid) or {})
     cfg = {
+        "team_id": tid,
+        "team_name": str(raw.get("name") or tid),
         "enabled": bool(raw.get("enabled", False)),
         "provider": str(raw.get("provider") or "s3").strip().lower(),
         "member_name": str(raw.get("member_name") or "").strip() or default_member_name(),
@@ -332,9 +750,19 @@ def get_decrypted_config(overrides: dict[str, Any] | None = None) -> dict[str, A
     return cfg
 
 
-def get_public_config() -> dict[str, Any]:
-    cfg = get_decrypted_config()
+def get_public_config(team_id: str | None = None) -> dict[str, Any]:
+    store = _read_teams_store()
+    tid = _resolve_team_id_in_store(store, team_id, strict=bool(team_id))
+    cfg = get_decrypted_config(team_id=tid)
+    default_id = _store_default_team_id(store)
+    teams, unbound = _teams_public_snapshot(store)
     return {
+        "team_id": tid,
+        "team_name": cfg["team_name"],
+        "is_default": tid == default_id,
+        "default_team_id": default_id,
+        "teams": teams,
+        "unbound_profile_count": unbound,
         "enabled": cfg["enabled"],
         "provider": cfg["provider"],
         "member_name": cfg["member_name"],
@@ -359,8 +787,16 @@ def get_public_config() -> dict[str, Any]:
     }
 
 
-def save_config(updates: dict[str, Any]) -> dict[str, Any]:
-    raw = _load_raw_config()
+def _apply_config_updates(store: dict[str, Any], tid: str, updates: dict[str, Any]) -> dict[str, Any]:
+    saved = dict(store["teams"].get(tid) or {})
+    raw = _default_raw_config()
+    raw.update(saved)
+    if isinstance(updates.get("name"), str) and updates["name"].strip():
+        clean_name = updates["name"].strip()[:60]
+        for other_id, other_raw in store["teams"].items():
+            if other_id != tid and str(other_raw.get("name") or "").strip().lower() == clean_name.lower():
+                raise TeamSyncError("TEAM_NAME_EXISTS", "已存在同名团队，请换一个名称", 409)
+        raw["name"] = clean_name
     if "provider" in updates and updates["provider"] is not None:
         prov = str(updates["provider"]).strip().lower()
         if prov not in ("s3", "webdav", "local"):
@@ -416,14 +852,28 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
                 pass
         except sync_storage.SyncStorageError as exc:
             raise TeamSyncError("INVALID_STORAGE_CONFIG", str(exc), 422) from exc
+        _assert_storage_namespace_unique(store, tid, raw)
 
-    db.set_setting(_SYNC_CFG_KEY, raw)
-    db.log("sync.config_update", None, {"enabled": raw["enabled"], "provider": raw["provider"]})
-    return get_public_config()
+    raw["name"] = str(raw.get("name") or tid).strip()[:60] or tid
+    raw["created_at"] = saved.get("created_at") or db.now()
+    store["teams"][tid] = raw
+    return raw
 
 
-def test_storage_connection(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
-    cfg = get_decrypted_config(overrides)
+def save_config(updates: dict[str, Any], *, team_id: str | None = None) -> dict[str, Any]:
+    def _mutate(store, conn):
+        tid = _resolve_team_id_in_store(store, team_id, strict=bool(team_id))
+        raw = _apply_config_updates(store, tid, updates)
+        return tid, raw
+
+    tid, raw = _mutate_teams_store(_mutate)
+    db.log("sync.config_update", tid, {"enabled": raw["enabled"], "provider": raw["provider"]})
+    return get_public_config(tid)
+
+
+def test_storage_connection(overrides: dict[str, Any] | None = None, *,
+                            team_id: str | None = None) -> dict[str, Any]:
+    cfg = get_decrypted_config(overrides, team_id=team_id)
     try:
         with sync_storage.build_storage(cfg) as storage:
             t0 = time.monotonic()
@@ -440,8 +890,8 @@ def test_storage_connection(overrides: dict[str, Any] | None = None) -> dict[str
 # ---------------------------------------------------------------------------
 
 
-def export_invite_code() -> dict[str, Any]:
-    cfg = get_decrypted_config()
+def export_invite_code(team_id: str | None = None) -> dict[str, Any]:
+    cfg = get_decrypted_config(team_id=team_id)
     passphrase = cfg["passphrase"]
     if not passphrase:
         raise TeamSyncError("MISSING_PASSPHRASE", "请先设置团队加密口令再生成邀请配置码", 422)
@@ -469,13 +919,20 @@ def export_invite_code() -> dict[str, Any]:
         "auto_push_on_close": cfg["auto_push_on_close"],
         "warn_cross_os": cfg["warn_cross_os"],
         "lease_ttl_sec": cfg["lease_ttl_sec"],
+        "team_name": cfg.get("team_name") or "",
     }
     sealed = encrypt_envelope(json.dumps(payload, ensure_ascii=False).encode("utf-8"), passphrase)
     code = INVITE_PREFIX + base64.urlsafe_b64encode(sealed).decode("ascii")
-    return {"invite_code": code, "provider": cfg["provider"]}
+    return {
+        "invite_code": code,
+        "provider": cfg["provider"],
+        "team_id": cfg["team_id"],
+        "team_name": cfg.get("team_name") or "",
+    }
 
 
-def import_invite_code(invite_code: str, passphrase: str, member_name: str = "") -> dict[str, Any]:
+def import_invite_code(invite_code: str, passphrase: str, member_name: str = "",
+                       team_id: str | None = None, team_name: str = "") -> dict[str, Any]:
     text = (invite_code or "").strip()
     if not text.startswith(INVITE_PREFIX):
         raise TeamSyncError("INVALID_INVITE", "邀请配置码格式无效（应以 mskin-team-v1: 开头）", 422)
@@ -491,13 +948,60 @@ def import_invite_code(invite_code: str, passphrase: str, member_name: str = "")
     if not isinstance(payload, dict) or payload.get("provider") not in ("s3", "webdav", "local"):
         raise TeamSyncError("INVALID_INVITE", "邀请配置缺少有效的存储配置", 422)
 
+    invited_name = str(team_name or payload.get("team_name") or "").strip()[:60]
+    base_updates = {k: v for k, v in payload.items() if k != "team_name"}
     updates = {
-        **payload,
+        **base_updates,
         "enabled": True,
         "passphrase": passphrase,
         "member_name": (member_name or "").strip() or default_member_name(),
     }
-    return save_config(updates)
+
+    def _mutate(store, conn):
+        target_tid = ""
+        if team_id:
+            target_tid = _resolve_team_id_in_store(store, team_id, strict=True)
+        else:
+            wanted = _storage_identity(payload)
+            for other_tid, raw in store["teams"].items():
+                if _storage_identity(raw) == wanted:
+                    target_tid = other_tid
+                    break
+        if target_tid:
+            if invited_name:
+                current_name = str(store["teams"].get(target_tid, {}).get("name") or "").strip().lower()
+                taken = {
+                    str(raw.get("name") or other_id).strip().lower()
+                    for other_id, raw in store["teams"].items()
+                    if other_id != target_tid
+                }
+                if invited_name.lower() == current_name or invited_name.lower() not in taken:
+                    updates["name"] = invited_name
+            raw = _apply_config_updates(store, target_tid, updates)
+            return target_tid, raw, False
+        if len(store["teams"]) >= MAX_TEAMS:
+            raise TeamSyncError("TEAM_LIMIT", f"最多可配置 {MAX_TEAMS} 个团队", 409)
+        label = _unique_team_name(
+            store,
+            invited_name or f"团队 {len(store['teams']) + 1}",
+        )
+        while True:
+            tid = f"tm_{uuid.uuid4().hex[:8]}"
+            if tid not in store["teams"]:
+                break
+        store["teams"][tid] = _new_team_raw(label)
+        try:
+            raw = _apply_config_updates(store, tid, updates)
+        except Exception:
+            store["teams"].pop(tid, None)
+            raise
+        return tid, raw, True
+
+    tid, raw, created = _mutate_teams_store(_mutate)
+    if created:
+        db.log("sync.team_create", tid, {"name": raw.get("name"), "source": "invite"})
+    db.log("sync.config_update", tid, {"enabled": raw["enabled"], "provider": raw["provider"]})
+    return get_public_config(tid)
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +1011,10 @@ def import_invite_code(invite_code: str, passphrase: str, member_name: str = "")
 
 def _build_profile_manifest(
     profile_id: str, *, revision: int = 1, updated_by: str = "", conn=None, validate_source: bool = True,
+    team_id: str | None = None,
 ) -> tuple[dict[str, Any], Path]:
+    if team_id is None:
+        team_id = resolve_profile_team_id(profile_id) if conn is None else _DEFAULT_TEAM_ID
     with (db.session() if conn is None else nullcontext(conn)) as conn:
         _ensure_sync_table(conn)
         row = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
@@ -516,7 +1023,10 @@ def _build_profile_manifest(
         if row["status"] == "running":
             raise TeamSyncError("PROFILE_RUNNING", "请先关闭该窗口再导出或推送同步", 409)
 
-        sync_row = conn.execute("SELECT * FROM profile_sync_state WHERE profile_id=?", (profile_id,)).fetchone()
+        sync_row = conn.execute(
+            "SELECT * FROM profile_sync_state WHERE team_id=? AND profile_id=?",
+            (team_id, profile_id),
+        ).fetchone()
         directory = config.stored_profile_directory(profile_id, row["user_data_dir"])
         if validate_source:
             try:
@@ -620,9 +1130,11 @@ def _compute_content_hash(manifest: dict[str, Any], state_hash: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _current_local_hash(profile_id: str, *, conn=None) -> str:
+def _current_local_hash(profile_id: str, *, conn=None, team_id: str | None = None) -> str:
     # During restore, the transaction still owns the pre-restore files and flags.
-    manifest, user_data_dir = _build_profile_manifest(profile_id, conn=conn, validate_source=conn is None)
+    manifest, user_data_dir = _build_profile_manifest(
+        profile_id, conn=conn, validate_source=conn is None, team_id=team_id,
+    )
     _, state_hash = _pack_profile_state_zip(user_data_dir, hash_only=True)
     return _compute_content_hash(manifest, state_hash)
 
@@ -773,6 +1285,7 @@ def _upsert_profile_from_manifest(
     mode: str = "auto",
     allow_cross_os: bool = False,
     expected_updated_at: str | None = None,
+    team_id: str | None = None,
 ) -> dict[str, Any]:
     if not isinstance(manifest, dict) or not isinstance(manifest.get("profile"), dict):
         raise TeamSyncError("INVALID_MANIFEST", "环境配置清单格式无效", 422)
@@ -798,6 +1311,7 @@ def _upsert_profile_from_manifest(
         raise TeamSyncError("INCOMPATIBLE_PRESET", error, 422)
     orig_id = str(manifest.get("profile_id") or "").strip()
     ts = db.now()
+    default_team_id = get_default_team_id()
 
     # Exit order is important. A failed SQLite commit must also restore files.
     with ExitStack() as files, db.session() as conn:
@@ -814,6 +1328,27 @@ def _upsert_profile_from_manifest(
         else:
             target_id = orig_id if (orig_id and existing is None and mode != "new") else f"pf_{uuid.uuid4().hex[:12]}"
             is_update = False
+
+        binding_row = conn.execute(
+            "SELECT team_id FROM profile_sync_team WHERE profile_id=?", (target_id,)
+        ).fetchone()
+        existing_team = str(binding_row["team_id"]) if binding_row and binding_row["team_id"] else default_team_id
+        if team_id:
+            sync_team_id = team_id
+            if is_update and existing_team != sync_team_id:
+                raise TeamSyncError(
+                    "TEAM_MISMATCH",
+                    "该窗口已归属其他团队，无法从当前团队覆盖，请先调整窗口的团队归属",
+                    409,
+                )
+        else:
+            sync_team_id = existing_team if is_update else default_team_id
+        if not is_update and (team_id or sync_team_id != default_team_id):
+            conn.execute(
+                "INSERT INTO profile_sync_team(profile_id, team_id, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(profile_id) DO UPDATE SET team_id=excluded.team_id, updated_at=excluded.updated_at",
+                (target_id, sync_team_id, ts),
+            )
 
         group_id: str | None = None
         gname = str(manifest.get("group_name") or "").strip()
@@ -1013,7 +1548,9 @@ def _upsert_profile_from_manifest(
         if state_zip_bytes is not None or not is_update:
             _save_baseline(
                 conn, target_id, user_data_dir, int(manifest.get("revision") or 1), origin_os or current_os,
-                ts, str(manifest.get("updated_by") or ""), _current_local_hash(target_id, conn=conn),
+                ts, str(manifest.get("updated_by") or ""),
+                _current_local_hash(target_id, conn=conn, team_id=sync_team_id),
+                team_id=sync_team_id,
             )
 
     return {
@@ -1031,8 +1568,11 @@ def _upsert_profile_from_manifest(
 def export_profile_bundle(profile_id: str, passphrase: str, *, include_state: bool = True) -> tuple[bytes, str]:
     """Export a single profile + bound proxy + credentials + portable cookies into an E2EE .mskin file."""
     with _profile_guard(profile_id):
-        cfg = get_decrypted_config()
-        manifest, user_data_dir = _build_profile_manifest(profile_id, revision=1, updated_by=cfg["member_name"], validate_source=include_state)
+        cfg = get_decrypted_config(team_id=resolve_profile_team_id(profile_id))
+        manifest, user_data_dir = _build_profile_manifest(
+            profile_id, revision=1, updated_by=cfg["member_name"],
+            validate_source=include_state, team_id=cfg["team_id"],
+        )
         outer = io.BytesIO()
         with zipfile.ZipFile(outer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
@@ -1076,8 +1616,8 @@ def import_profile_bundle(
 # ---------------------------------------------------------------------------
 
 
-def _require_enabled_config() -> dict[str, Any]:
-    cfg = get_decrypted_config()
+def _require_enabled_config(team_id: str | None = None) -> dict[str, Any]:
+    cfg = get_decrypted_config(team_id=team_id)
     if not cfg["enabled"]:
         raise TeamSyncError("SYNC_DISABLED", "团队协作同步尚未开启，请先在「设置 → 团队协作」中配置并启用", 400)
     if not cfg["passphrase"]:
@@ -1197,6 +1737,11 @@ def _current_token(profile_id: str) -> str | None:
         return _active_lock_tokens.get(profile_id)
 
 
+def active_lock_team(profile_id: str) -> str | None:
+    with _heartbeat_lock:
+        return _heartbeat_teams.get(profile_id)
+
+
 def _lease_lost() -> TeamSyncError:
     return TeamSyncError("TEAM_LEASE_LOST", "窗口占用锁已失效或已被接管，已暂停自动推送。请核对团队同步状态。", 409)
 
@@ -1208,7 +1753,7 @@ def session_lease_hash(session_id: str, token: str | None) -> str:
 def resume_session_lease(profile_id: str, session_id: str, lease_hash: str) -> None:
     """Only renew the original, still-live remote lease. Never claim a new one."""
     with _profile_guard(profile_id):
-        cfg = _require_enabled_config()
+        cfg = _require_enabled_config(resolve_profile_team_id(profile_id))
         if not lease_hash or not cfg["auto_lock_pull"] or _current_token(profile_id):
             raise _lease_lost()
         with _open_storage(cfg) as storage:
@@ -1220,7 +1765,7 @@ def resume_session_lease(profile_id: str, session_id: str, lease_hash: str) -> N
             # Recheck owner, profile and expiry under the same storage CAS
             # protocol used by a running session, including server time.
             _renew_lease(storage, cfg, profile_id, token)
-            _start_heartbeat(profile_id, token, cfg["lease_ttl_sec"])
+            _start_heartbeat(profile_id, token, cfg["lease_ttl_sec"], cfg["team_id"])
 
 
 def _owned_lease(storage, cfg, profile_id: str, token: str) -> sync_storage.Snapshot:
@@ -1257,7 +1802,9 @@ def _heartbeat_interval(ttl: int) -> float:
     return min(HEARTBEAT_INTERVAL, ttl / 3)
 
 
-def _start_heartbeat(profile_id: str, lock_token: str, ttl: int) -> None:
+def _start_heartbeat(profile_id: str, lock_token: str, ttl: int, team_id: str | None = None) -> None:
+    if team_id is None:
+        team_id = resolve_profile_team_id(profile_id)
     stop_ev = threading.Event()
     with _heartbeat_lock:
         old = _heartbeat_stops.pop(profile_id, None)
@@ -1265,13 +1812,14 @@ def _start_heartbeat(profile_id: str, lock_token: str, ttl: int) -> None:
             old.set()
         _heartbeat_stops[profile_id] = stop_ev
         _active_lock_tokens[profile_id] = lock_token
+        _heartbeat_teams[profile_id] = team_id
 
     def _loop() -> None:
         interval = _heartbeat_interval(ttl)
         deadline = time.monotonic() + ttl
         while not stop_ev.wait(interval):
             try:
-                cfg = get_decrypted_config()
+                cfg = get_decrypted_config(team_id=team_id)
                 if not cfg["enabled"] or not cfg["passphrase"]:
                     _stop_heartbeat(profile_id, lock_token)
                     return
@@ -1285,7 +1833,7 @@ def _start_heartbeat(profile_id: str, lock_token: str, ttl: int) -> None:
                 lost = isinstance(exc, TeamSyncError) and exc.code == "TEAM_LEASE_LOST"
                 if lost or time.monotonic() >= deadline:
                     if _stop_heartbeat(profile_id, lock_token) == lock_token:
-                        _record_sync_error(profile_id, _lease_lost().message, needs_review=True)
+                        _record_sync_error(profile_id, _lease_lost().message, needs_review=True, team_id=team_id)
                     return
                 interval = min(5, interval)
 
@@ -1300,6 +1848,7 @@ def _stop_heartbeat(profile_id: str, expected_token: str | None = None) -> str |
         ev = _heartbeat_stops.pop(profile_id, None)
         if ev:
             ev.set()
+        _heartbeat_teams.pop(profile_id, None)
         return _active_lock_tokens.pop(profile_id, None)
 
 
@@ -1333,13 +1882,13 @@ def _claim_lease(storage, cfg, profile_id: str, *, force: bool = False) -> dict[
     payload = json.dumps(doc, ensure_ascii=False).encode()
     if not _commit_unique(storage, key, previous, payload, content_type="application/json"):
         raise TeamSyncError("TEAM_PROFILE_LOCKED", "其他成员已抢先占用此窗口，请刷新团队同步状态", 409)
-    _start_heartbeat(profile_id, doc["lock_token"], cfg["lease_ttl_sec"])
+    _start_heartbeat(profile_id, doc["lock_token"], cfg["lease_ttl_sec"], cfg.get("team_id"))
     return doc
 
 
 def acquire_lock(profile_id: str, *, force: bool = False) -> dict[str, Any]:
     with _profile_guard(profile_id):
-        cfg = _require_enabled_config()
+        cfg = _require_enabled_config(resolve_profile_team_id(profile_id))
         with _open_storage(cfg) as storage:
             return _claim_lease(storage, cfg, profile_id, force=force)
 
@@ -1371,7 +1920,8 @@ def _release_lease(storage, cfg, profile_id: str, expected_token: str | None, *,
     return {"released": False, "reason": "lock_changed"}
 
 
-def release_lock(profile_id: str, *, force: bool = False, expected_token: str | None = None) -> dict[str, Any]:
+def release_lock(profile_id: str, *, force: bool = False, expected_token: str | None = None,
+                 team_id: str | None = None) -> dict[str, Any]:
     with _profile_guard(profile_id):
         current = _current_token(profile_id)
         # A confirmed force release targets the displayed remote token. The
@@ -1380,12 +1930,13 @@ def release_lock(profile_id: str, *, force: bool = False, expected_token: str | 
             return {"released": False, "reason": "superseded_by_new_session"}
         if not force and not expected_token:
             expected_token = current
-        cfg = _require_enabled_config()
+        tid = team_id or active_lock_team(profile_id) or resolve_profile_team_id(profile_id)
+        cfg = _require_enabled_config(tid)
         with _open_storage(cfg) as storage:
             result = _release_lease(storage, cfg, profile_id, expected_token, force=force)
         if result["released"]:
             _stop_heartbeat(profile_id, current)
-            db.log("sync.unlock", profile_id, {"force": force})
+            db.log("sync.unlock", profile_id, {"force": force, "team_id": tid})
         return result
 
 
@@ -1412,7 +1963,10 @@ def release_all_my_locks() -> int:
             # A failed browser stop must not grant the same window elsewhere.
             continue
         try:
-            res = release_lock(pid, force=False, expected_token=tok)
+            res = release_lock(
+                pid, force=False, expected_token=tok,
+                team_id=active_lock_team(pid) or resolve_profile_team_id(pid),
+            )
             if res.get("released"):
                 released += 1
         except Exception:  # An unavailable storage backend will expire the lease.
@@ -1497,9 +2051,13 @@ def _push_profile_with_storage(
 
 
 def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, expected_revision: int | None) -> dict[str, Any]:
+    team_id = str(cfg.get("team_id") or get_default_team_id())
     with db.session() as conn:
         _ensure_sync_table(conn)
-        srow = conn.execute("SELECT remote_rev FROM profile_sync_state WHERE profile_id=?", (profile_id,)).fetchone()
+        srow = conn.execute(
+            "SELECT remote_rev FROM profile_sync_state WHERE team_id=? AND profile_id=?",
+            (team_id, profile_id),
+        ).fetchone()
         local_known_rev = int(srow["remote_rev"]) if srow else 0
 
     key = _manifest_key(profile_id)
@@ -1516,11 +2074,13 @@ def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, exp
             f"云端版本（v{remote_rev}，由 {remote_manifest.get('updated_by', '成员')} 更新）"
             f"比本地记录（v{local_known_rev}）更新，请先拉取或选择强制覆盖"
         )
-        _record_sync_error(profile_id, msg)
+        _record_sync_error(profile_id, msg, team_id=team_id)
         raise TeamSyncError("SYNC_CONFLICT", msg, 409, {"remote_rev": remote_rev, "local_rev": local_known_rev})
 
     new_rev = max(remote_rev, local_known_rev) + 1
-    manifest, user_data_dir = _build_profile_manifest(profile_id, revision=new_rev, updated_by=cfg["member_name"])
+    manifest, user_data_dir = _build_profile_manifest(
+        profile_id, revision=new_rev, updated_by=cfg["member_name"], team_id=team_id,
+    )
     state_zip, state_hash = _pack_profile_state_zip(user_data_dir)
     content_hash = _compute_content_hash(manifest, state_hash)
 
@@ -1565,21 +2125,22 @@ def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, exp
     with db.session() as conn:
         _ensure_sync_table(conn)
         _save_baseline(conn, profile_id, user_data_dir, new_rev, manifest["origin_os"],
-                       manifest["updated_at"], cfg["member_name"], content_hash)
+                       manifest["updated_at"], cfg["member_name"], content_hash, team_id=team_id)
 
-    db.log("sync.push", profile_id, {"revision": new_rev, "state_bytes": uploaded})
+    db.log("sync.push", profile_id, {"revision": new_rev, "state_bytes": uploaded, "team_id": team_id})
     return {
         "profile_id": profile_id,
         "name": manifest["profile"]["name"],
         "revision": new_rev,
         "state_bytes": uploaded,
         "updated_at": manifest["updated_at"],
+        "team_id": team_id,
     }
 
 
 def remote_revision(profile_id: str) -> dict[str, Any]:
     """Read only the metadata needed to confirm a destructive conflict resolution."""
-    cfg = _require_enabled_config()
+    cfg = _require_enabled_config(resolve_profile_team_id(profile_id))
     with _open_storage(cfg) as storage:
         manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id) or {}
     return {"revision": int(manifest.get("revision", 0)), "updated_by": manifest.get("updated_by", "")}
@@ -1587,22 +2148,26 @@ def remote_revision(profile_id: str) -> dict[str, Any]:
 
 def push_profile(profile_id: str, *, force: bool = False, expected_revision: int | None = None) -> dict[str, Any]:
     with _profile_guard(profile_id):
-        cfg = _require_enabled_config()
-        local = _local_sync_info(profile_id)
+        team_id = resolve_profile_team_id(profile_id)
+        cfg = _require_enabled_config(team_id)
+        local = _local_sync_info(profile_id, team_id=team_id)
         if local and local["status"] == "running":
             raise TeamSyncError("PROFILE_RUNNING", "本机窗口正在运行，请关闭后再推送", 409)
         with _open_storage(cfg) as storage:
             return _push_profile_with_storage(storage, cfg, profile_id, force=force, expected_revision=expected_revision)
 
 
-def _local_sync_info(profile_id: str) -> dict[str, Any] | None:
+def _local_sync_info(profile_id: str, *, team_id: str | None = None) -> dict[str, Any] | None:
+    if team_id is None:
+        team_id = resolve_profile_team_id(profile_id)
     with db.session() as conn:
         _ensure_sync_table(conn)
         row = conn.execute(
             """SELECT p.name, p.status, p.updated_at, COALESCE(s.remote_rev, 0) AS remote_rev,
                       COALESCE(s.synced_hash, '') AS synced_hash, COALESCE(s.needs_review, 0) AS needs_review
-               FROM profiles p LEFT JOIN profile_sync_state s ON s.profile_id = p.id WHERE p.id=?""",
-            (profile_id,),
+               FROM profiles p LEFT JOIN profile_sync_state s ON s.profile_id = p.id AND s.team_id = ?
+               WHERE p.id=?""",
+            (team_id, profile_id),
         ).fetchone()
         return dict(row) if row else None
 
@@ -1614,8 +2179,9 @@ def _cross_os_allowed(cfg: dict[str, Any], allow_cross_os: bool) -> bool:
 
 def pull_profile(profile_id: str, *, allow_cross_os: bool = False) -> dict[str, Any]:
     with _profile_guard(profile_id):
-        cfg = _require_enabled_config()
-        local = _local_sync_info(profile_id)
+        team_id = resolve_profile_team_id(profile_id)
+        cfg = _require_enabled_config(team_id)
+        local = _local_sync_info(profile_id, team_id=team_id)
         if _current_token(profile_id) or (local and local["status"] == "running"):
             raise TeamSyncError("PROFILE_RUNNING", "本机窗口正在运行或同步，请稍后再拉取", 409)
         with _open_storage(cfg) as storage:
@@ -1629,13 +2195,17 @@ def pull_profile(profile_id: str, *, allow_cross_os: bool = False) -> dict[str, 
             mode="auto",
             allow_cross_os=_cross_os_allowed(cfg, allow_cross_os),
             expected_updated_at=local["updated_at"] if local else "",
+            team_id=team_id,
         )
-        db.log("sync.pull", profile_id, {"revision": result["revision"], "cookies_applied": result["cookies_applied"]})
+        db.log("sync.pull", profile_id, {"revision": result["revision"], "cookies_applied": result["cookies_applied"], "team_id": team_id})
         return result
 
 
-def get_sync_status() -> dict[str, Any]:
-    pub = get_public_config()
+def get_sync_status(team_id: str | None = None) -> dict[str, Any]:
+    store = _read_teams_store()
+    tid = _resolve_team_id(team_id, strict=bool(team_id))
+    default_id = _store_default_team_id(store)
+    pub = get_public_config(tid)
     with db.session() as conn:
         _ensure_sync_table(conn)
         local_states = {
@@ -1647,14 +2217,20 @@ def get_sync_status() -> dict[str, Any]:
                 "last_error": str(r["last_error"] or ""),
                 "needs_review": bool(r["needs_review"]),
             }
-            for r in conn.execute("SELECT * FROM profile_sync_state").fetchall()
+            for r in conn.execute("SELECT * FROM profile_sync_state WHERE team_id=?", (tid,)).fetchall()
+        }
+        bindings = {
+            str(r["profile_id"]): str(r["team_id"])
+            for r in conn.execute(
+                "SELECT b.profile_id, b.team_id FROM profile_sync_team b JOIN profiles p ON p.id=b.profile_id"
+            ).fetchall()
         }
 
     locks: dict[str, dict[str, Any]] = {}
     remote_error = ""
     if pub["enabled"]:
         try:
-            cfg = _require_enabled_config()
+            cfg = _require_enabled_config(tid)
             with _open_storage(cfg) as storage:
                 locks = list_locks(storage, cfg)
         except TeamSyncError as exc:
@@ -1671,6 +2247,13 @@ def get_sync_status() -> dict[str, Any]:
         "member_name": pub["member_name"],
         "device_id": pub["device_id"],
         "current_os": pub["current_os"],
+        "team_id": tid,
+        "team_name": pub.get("team_name", ""),
+        "is_default": tid == default_id,
+        "default_team_id": default_id,
+        "unbound_profile_count": int(pub.get("unbound_profile_count") or 0),
+        "teams": pub.get("teams", []),
+        "bindings": bindings,
         "locks": locks,
         "profiles": local_states,
         "conflicts": conflicts,
@@ -1683,13 +2266,16 @@ def sync_all(
     *,
     allow_cross_os: bool = False,
     approved_cross_os: list[dict[str, Any]] | None = None,
+    team_id: str | None = None,
 ) -> dict[str, Any]:
     """True 3-way team sync with pooled connections & concurrent manifest reads:
     - Pulls new or newer remote profiles (when local has not diverged)
     - Pushes new local profiles AND locally modified profiles whose remote_rev hasn't advanced
     - Detects and records true conflicts (both local and remote changed) without silent overwrite
     """
-    cfg = _require_enabled_config()
+    tid = _resolve_team_id(team_id, strict=bool(team_id))
+    default_id = get_default_team_id()
+    cfg = _require_enabled_config(tid)
     with _open_storage(cfg) as storage:
         locks = list_locks(storage, cfg)
         try:
@@ -1706,7 +2292,17 @@ def sync_all(
         )
 
         with db.session() as conn:
-            local_ids = {row["id"] for row in conn.execute("SELECT id FROM profiles")}
+            _ensure_sync_table(conn)
+            all_local_ids = {row["id"] for row in conn.execute("SELECT id FROM profiles")}
+            local_ids = {
+                row["id"]
+                for row in conn.execute(
+                    "SELECT p.id FROM profiles p LEFT JOIN profile_sync_team b ON b.profile_id = p.id "
+                    "WHERE COALESCE(b.team_id, ?) = ?",
+                    (default_id, tid),
+                )
+            }
+        foreign_remote = {pid for pid in remote_ids if pid in all_local_ids and pid not in local_ids}
 
         # Fetch remote manifests concurrently for fast sync on large workspaces
         remote_manifests: dict[str, dict[str, Any]] = {}
@@ -1746,10 +2342,16 @@ def sync_all(
             {"profile_id": pid, "action": "pull", "message": msg}
             for pid, msg in manifest_errors.items()
         ]
+        for pid in sorted(foreign_remote):
+            errors.append({
+                "profile_id": pid,
+                "action": "sync",
+                "message": "该窗口已归属其他团队，已跳过本团队云盘中的同名窗口",
+            })
 
         # The listing is only a work queue. Another local operation may have
         # finished while we were fetching manifests. Recheck inside each guard.
-        for pid in remote_ids + sorted(local_ids.difference(remote_ids)):
+        for pid in [p for p in remote_ids if p not in foreign_remote] + sorted(local_ids.difference(remote_ids)):
             if pid in manifest_errors:
                 continue
             lk = locks.get(pid)
@@ -1758,7 +2360,7 @@ def sync_all(
                 continue
             with _profile_guard(pid):
                 manifest = remote_manifests.get(pid)
-                local = _local_sync_info(pid)
+                local = _local_sync_info(pid, team_id=tid)
                 if _current_token(pid) or (local and local["status"] == "running"):
                     skipped_locked.append({"profile_id": pid, "holder": "本机运行中"})
                     continue
@@ -1783,7 +2385,7 @@ def sync_all(
                         raise TeamSyncError("SYNC_CONFLICT", f"云端版本 v{r_rev} 低于本地记录 v{l_rev}，请核对后再同步", 409)
                     if local:
                         saved_hash = local["synced_hash"]
-                        local_dirty = bool(saved_hash and _current_local_hash(pid) != saved_hash)
+                        local_dirty = bool(saved_hash and _current_local_hash(pid, team_id=tid) != saved_hash)
                         if r_rev == l_rev:
                             if local_dirty:
                                 pushed.append(_push_profile_with_storage(storage, cfg, pid, expected_revision=r_rev))
@@ -1798,6 +2400,7 @@ def sync_all(
                     pulled.append(_upsert_profile_from_manifest(
                         manifest, state_zip, mode="auto", allow_cross_os=item_allow_cross_os,
                         expected_updated_at=local["updated_at"] if local else "",
+                        team_id=tid,
                     ))
                 except TeamSyncError as exc:
                     if exc.code == "TEAM_PROFILE_LOCKED":
@@ -1814,7 +2417,7 @@ def sync_all(
                             "message": exc.message,
                         })
                     elif exc.code == "SYNC_CONFLICT":
-                        _record_sync_error(pid, exc.message)
+                        _record_sync_error(pid, exc.message, team_id=tid)
                         conflicts.append({
                             "profile_id": pid, "name": local["name"] if local else pid,
                             "remote_rev": exc.detail.get("remote_rev", r_rev), "local_rev": l_rev, "message": exc.message,
@@ -1826,8 +2429,9 @@ def sync_all(
 
     db.log(
         "sync.all",
-        None,
+        tid,
         {
+            "team_id": tid,
             "pulled": len(pulled),
             "pushed": len(pushed),
             "unchanged": unchanged,
@@ -1838,6 +2442,7 @@ def sync_all(
         },
     )
     return {
+        "team_id": tid,
         "pulled": len(pulled),
         "pushed": len(pushed),
         "unchanged": unchanged,
@@ -1858,7 +2463,8 @@ def sync_all(
 
 def on_before_launch(profile_id: str) -> str | None:
     """Acquire one lease and reconcile remote changes before allowing this launch."""
-    cfg = get_decrypted_config()
+    team_id = resolve_profile_team_id(profile_id)
+    cfg = get_decrypted_config(team_id=team_id)
     if not cfg["enabled"]:
         return None
     # A quick reopen must not discard the previous session's delayed final save.
@@ -1877,17 +2483,18 @@ def on_before_launch(profile_id: str) -> str | None:
         try:
             manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id)
             if manifest:
-                row = _local_sync_info(profile_id)
+                row = _local_sync_info(profile_id, team_id=team_id)
                 if int(manifest["revision"]) > (int(row["remote_rev"]) if row else 0):
-                    if row and (row["needs_review"] or not row["remote_rev"] or (row["synced_hash"] and _current_local_hash(profile_id) != row["synced_hash"])):
+                    if row and (row["needs_review"] or not row["remote_rev"] or (row["synced_hash"] and _current_local_hash(profile_id, team_id=team_id) != row["synced_hash"])):
                         msg = "本机与云端均有修改，已保留本机内容。请在团队同步中处理冲突后再打开。"
-                        _record_sync_error(profile_id, msg)
+                        _record_sync_error(profile_id, msg, team_id=team_id)
                         raise TeamSyncError("SYNC_CONFLICT", msg, 409)
                     state_zip = _read_state(storage, cfg, manifest)
                     _owned_lease(storage, cfg, profile_id, token)
                     _upsert_profile_from_manifest(
                         manifest, state_zip, mode="auto", allow_cross_os=_cross_os_allowed(cfg, False),
                         expected_updated_at=row["updated_at"] if row else "",
+                        team_id=team_id,
                     )
             _owned_lease(storage, cfg, profile_id, token)
             return token
@@ -1905,7 +2512,7 @@ def validate_launch_lease(profile_id: str, lock_token: str) -> None:
     """Recheck a lease after potentially slow preparation, before spawning."""
     if _current_token(profile_id) != lock_token:
         raise _lease_lost()
-    cfg = _require_enabled_config()
+    cfg = _require_enabled_config(active_lock_team(profile_id) or resolve_profile_team_id(profile_id))
     with _open_storage(cfg) as storage:
         _owned_lease(storage, cfg, profile_id, lock_token)
 
@@ -1932,25 +2539,26 @@ def on_after_close(
 ) -> None:
     """Finish only the session that actually closed, never a later lease."""
     expected_token = _current_token(profile_id)
-    cfg = get_decrypted_config()
+    team_id = active_lock_team(profile_id) or resolve_profile_team_id(profile_id)
+    cfg = get_decrypted_config(team_id=team_id)
     if ((session_id and lease_hash is None)
             or (lease_hash is not None and session_lease_hash(session_id, expected_token) != lease_hash)):
         if cfg["enabled"]:
-            _record_sync_error(profile_id, _lease_lost().message, needs_review=True)
+            _record_sync_error(profile_id, _lease_lost().message, needs_review=True, team_id=team_id)
         return
     # Backup and bundle export use the same local state even with team
     # storage disabled. Only a verified close of the current window clears it.
     if blocked_reason:
-        _record_sync_error(profile_id, blocked_reason, needs_review=True)
+        _record_sync_error(profile_id, blocked_reason, needs_review=True, team_id=team_id)
     elif confirmed and session_id:
         with db.session() as conn:
             if conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
                 _ensure_sync_table(conn)
                 conn.execute(
                     "UPDATE profile_sync_state SET needs_review=0, last_error='' "
-                    "WHERE profile_id=? AND needs_review=1 AND EXISTS "
+                    "WHERE team_id=? AND profile_id=? AND needs_review=1 AND EXISTS "
                     "(SELECT 1 FROM profiles WHERE id=? AND last_session_id=? AND status='ready')",
-                    (profile_id, profile_id, session_id),
+                    (team_id, profile_id, profile_id, session_id),
                 )
     if not cfg["enabled"] or not cfg["passphrase"]:
         if expected_token:
@@ -1984,7 +2592,7 @@ def on_after_close(
             unresolved = isinstance(exc, TeamSyncError) and exc.code in {
                 "SYNC_STATE_INCOMPLETE", "SYNC_REVIEW_REQUIRED", "TEAM_LEASE_LOST",
             }
-            _record_sync_error(profile_id, f"关窗自动推送失败：{exc}", needs_review=unresolved)
+            _record_sync_error(profile_id, f"关窗自动推送失败：{exc}", needs_review=unresolved, team_id=team_id)
         finally:
             with _heartbeat_lock:
                 if _pending_closes.get(profile_id) is threading.current_thread():

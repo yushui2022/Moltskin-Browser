@@ -205,7 +205,7 @@ function openRowMenu(anchor, id) {
     <button data-cmd="duplicate-fresh" data-id="${id}">${icon("shuffle")}复制并换新硬件</button>
     <button data-cmd="export-one" data-id="${id}">${icon("export")}导出指纹与配置</button>
     <button data-cmd="export-mskin" data-id="${id}" ${running ? "disabled" : ""}>${icon("lock")}导出加密迁移包 (.mskin)</button>
-    ${window.__teamSyncStatus?.enabled ? `<button data-cmd="sync-push" data-id="${id}" ${running ? "disabled" : ""}>${icon("export")}推送到团队云盘</button>
+    ${(typeof window.teamSyncEnabledForProfile === "function" ? window.teamSyncEnabledForProfile(p) : window.__teamSyncStatus?.enabled) ? `<button data-cmd="sync-push" data-id="${id}" ${running ? "disabled" : ""}>${icon("export")}推送到团队云盘</button>
     <button data-cmd="sync-pull" data-id="${id}" ${running ? "disabled" : ""}>${icon("import")}从团队云盘拉取</button>` : ""}
     <button data-cmd="randomize-chromium" data-id="${id}" ${running ? "disabled" : ""}>${icon("shuffle")}重新生成自洽画像</button>
     <div class="sep"></div>

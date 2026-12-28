@@ -5928,7 +5928,33 @@
     "不再提示": "No volver a mostrar",
     "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Skill y CLI registradas para tus herramientas de IA locales — listas en Codex / Claude Code",
     "推荐主力": "Recomendado",
-    "历史兼容内核（未含最新防关联补丁）": "Núcleo heredado (sin los últimos parches antidetección)"
+    "历史兼容内核（未含最新防关联补丁）": "Núcleo heredado (sin los últimos parches antidetección)",
+    "团队": "Equipo",
+    "选择同步团队": "Seleccionar equipo de sincronización",
+    "团队名称": "Nombre del equipo",
+    "保存名称": "Guardar nombre",
+    "+ 新建团队": "+ Nuevo equipo",
+    "设为默认团队": "Establecer como equipo predeterminado",
+    "删除团队": "Eliminar equipo",
+    "该团队仍有窗口绑定，请先调整窗口归属": "Este equipo aún tiene ventanas vinculadas. Reasígnalas primero",
+    "默认团队不可删除": "El equipo predeterminado no se puede eliminar",
+    "团队名称不能为空": "El nombre del equipo no puede estar vacío",
+    "已设为默认团队": "Establecido como equipo predeterminado",
+    "删除后该团队的存储配置与本地同步记录将被移除；已推送到云端的文件不会被删除。": "Al eliminar este equipo se quitarán su configuración de almacenamiento y los registros locales de sincronización; los archivos ya subidos a la nube se conservarán.",
+    "团队已删除": "Equipo eliminado",
+    "已新建团队，可修改名称并配置存储后保存": "Equipo nuevo creado. Cambia el nombre, configura el almacenamiento y guarda.",
+    "团队已重命名": "Equipo renombrado",
+    "已更新窗口的团队归属": "Asignación de equipo de la ventana actualizada",
+    "已接入团队，可点击「立即双向同步」拉取窗口": "Te uniste al equipo. Pulsa «Sincronizar ahora» para descargar las ventanas.",
+    "窗口团队归属": "Asignación de equipo de las ventanas",
+    "未绑定的窗口跟随默认团队；运行中的窗口需先关闭再更改": "Las ventanas sin vínculo siguen al equipo predeterminado; cierra las ventanas en ejecución antes de cambiar.",
+    "跟随默认团队": "Seguir equipo predeterminado",
+    "暂无本地窗口": "No hay ventanas locales",
+    "默认": "Predeterminado",
+    "未启用同步": "Sincronización desactivada",
+    "默认团队": "Equipo predeterminado",
+    "同步团队": "Equipo de sincronización",
+    "该团队": "Este equipo"
   },
   "tpl": [
     [
@@ -7950,6 +7976,18 @@
     [
       "统一设置已选 ${X} 个环境下次打开时的启动页面",
       "Set startup page on next launch for ${1} selected profiles"
+    ],
+    [
+      "共 ${X} 个团队",
+      "${1} equipos"
+    ],
+    [
+      "当前团队窗口数 ${X}",
+      "${1} ventanas en este equipo"
+    ],
+    [
+      "设为默认后，未绑定窗口（${X} 个）将改为跟随「${X}」，同步时会推送到该团队存储。确认吗？",
+      "Al establecerlo como predeterminado, ${1} ventanas sin vínculo seguirán a «${2}» y se sincronizarán con su almacenamiento. ¿Continuar?"
     ]
   ]
 }

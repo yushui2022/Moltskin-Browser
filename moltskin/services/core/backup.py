@@ -217,7 +217,28 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
         conn.row_factory = sqlite3.Row
         sync_state = {}
         if include_profiles and conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
-            sync_state = {r["profile_id"]: dict(r) for r in conn.execute("SELECT * FROM profile_sync_state")}
+            sync_cols = {row[1] for row in conn.execute("PRAGMA table_info(profile_sync_state)")}
+            if "team_id" in sync_cols:
+                default_team = "default"
+                try:
+                    st_row = conn.execute("SELECT value FROM settings WHERE key='team_sync_teams'").fetchone()
+                    if st_row:
+                        parsed = json.loads(st_row[0])
+                        if isinstance(parsed, dict) and parsed.get("default_team_id"):
+                            default_team = str(parsed["default_team_id"])
+                except (ValueError, TypeError, sqlite3.Error, IndexError):
+                    pass
+                bindings: dict[str, str] = {}
+                if conn.execute("PRAGMA table_info(profile_sync_team)").fetchone():
+                    bindings = {str(r[0]): str(r[1]) for r in conn.execute("SELECT profile_id, team_id FROM profile_sync_team")}
+                for r in conn.execute("SELECT * FROM profile_sync_state"):
+                    state_row = dict(r)
+                    pid = state_row["profile_id"]
+                    bound_team = bindings.get(pid) or default_team
+                    if pid not in sync_state or state_row["team_id"] == bound_team:
+                        sync_state[pid] = state_row
+            else:
+                sync_state = {r["profile_id"]: dict(r) for r in conn.execute("SELECT * FROM profile_sync_state")}
         cols = {row[1] for row in conn.execute("PRAGMA table_info(profiles)")}
         sel_cols = "id, name, engine, last_opened_at" if "last_opened_at" in cols else "id, name, engine, NULL AS last_opened_at"
         profiles = [

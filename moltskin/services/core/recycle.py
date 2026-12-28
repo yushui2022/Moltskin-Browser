@@ -90,6 +90,9 @@ def remove_profile_record(conn: sqlite3.Connection, profile_id: str, delete_data
                 raise sqlite3.IntegrityError("cleanup record was not saved")
     if conn.execute("DELETE FROM profiles WHERE id=?", (profile_id,)).rowcount != 1:
         raise sqlite3.IntegrityError("profile deletion was not committed")
+    from . import team_sync
+
+    team_sync.clear_profile_sync_records(conn, profile_id)
     return cleanup_id
 
 
@@ -476,6 +479,9 @@ def purge(profile_id: str, *, allow_record_only: bool = False) -> dict[str, bool
             except OSError as exc:
                 raise _error(500, "PURGE_FAILED", "环境文件未完全删除，请检查目录权限后重试。") from exc
         conn.execute("DELETE FROM trashed_profiles WHERE id=?", (profile_id,))
+        from . import team_sync
+
+        team_sync.clear_profile_sync_records(conn, profile_id)
         log_detail = {"record_only": True, "directory_replaced": True} if skip_files else None
         _log(conn, "profile.purge", profile_id, log_detail)
     return {"record_only": skip_files}
