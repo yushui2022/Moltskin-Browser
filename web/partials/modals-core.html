@@ -435,6 +435,27 @@
         </select>
         <span class="hint" id="bWebrtcHint">IPv6 出口需要网站提供可用的 TURN 中继。</span>
       </div>
+      <div class="field full" id="bWebrtcPublicIpWrap" data-engine="chromium" hidden>
+        <label for="bWebrtcPublicIp">自定义 WebRTC 公网 IP（可选）</label>
+        <input class="input" id="bWebrtcPublicIp" type="text" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="留空自动跟随代理出口 IP（支持 IPv4 / IPv6）" aria-describedby="bWebrtcPublicIpHint">
+        <span class="hint" id="bWebrtcPublicIpHint">仅在「按代理出口保护 WebRTC」模式下生效；留空时自动取所绑代理的出口 IP。</span>
+      </div>
+      <div class="field" data-engine="chromium"><label for="bDoNotTrack">Do Not Track (DNT)</label>
+        <select class="select" id="bDoNotTrack" aria-describedby="bDoNotTrackHint">
+          <option value="default">跟随默认</option>
+          <option value="on">开启（发送 DNT: 1）</option>
+          <option value="off">关闭（不发送 DNT）</option>
+        </select>
+        <span class="hint" id="bDoNotTrackHint">控制 HTTP DNT 请求头与 navigator.doNotTrack，多数真实用户保持默认。</span>
+      </div>
+      <div class="field" data-engine="chromium"><label for="bGpuMode">GPU 硬件加速</label>
+        <select class="select" id="bGpuMode" aria-describedby="bGpuModeHint">
+          <option value="default">跟随系统</option>
+          <option value="enabled">强制开启</option>
+          <option value="disabled">关闭硬件加速</option>
+        </select>
+        <span class="hint" id="bGpuModeHint">关闭后追加 --disable-gpu 并保留软件 WebGL 回退，适合多开省显存或远程桌面环境。</span>
+      </div>
       <div class="field"><label for="bHeadless">启动方式</label>
         <select class="select" id="bHeadless"><option value="0">有头（显示窗口）</option><option value="1">无头（后台）</option></select>
       </div>

@@ -662,6 +662,9 @@ def test_chromium_fingerprint_choices_saved_by_window_and_locked_while_running(p
     expect(size).not_to_have_value("")
     language.select_option("ja-JP")
     timezone.select_option("Asia/Tokyo")
+    # Pin a screen whose macOS/Windows available work area always fits 1280x800
+    # (prevents CI flakes when random preset rolls a 1280x832 / 1352x878 laptop screen).
+    panel.locator("#fChromiumScreen").select_option("1920x1080x24@2")
     size.select_option("1280x800")
     with panel.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/profiles")) as created:
         panel.locator("#confirmProfile").click()

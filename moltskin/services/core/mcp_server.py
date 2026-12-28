@@ -609,6 +609,11 @@ def create_profile(
     headless: bool = False,
     auto_preset: bool = True,
     os_family: str = "auto",
+    ua_versions: list[str] | None = None,
+    webrtc_policy: str | None = None,
+    webrtc_public_ip: str | None = None,
+    chromium_do_not_track: str | None = None,
+    chromium_gpu_mode: str | None = None,
     startup_urls: list[str] | None = None,
     social_platform: str = "",
     account_username: str = "",
@@ -619,7 +624,8 @@ def create_profile(
 
     Optionally bind a social platform (`x`, `tiktok`, `instagram`, `facebook`, `reddit`, `youtube`,
     `discord`, `linkedin`, `telegram`, `pinterest`, `amazon`), encrypted login credentials,
-    Base32/`otpauth://` 2FA TOTP secret, and raw `proxy_text`.
+    Base32/`otpauth://` 2FA TOTP secret, operational switches (`webrtc_policy`, `webrtc_public_ip`,
+    `chromium_do_not_track`, `chromium_gpu_mode`, installed-kernel `ua_versions`), and raw `proxy_text`.
     """
     body: dict[str, Any] = {
         "name": name,
@@ -634,13 +640,24 @@ def create_profile(
         "account_password": account_password,
         "totp_secret": totp_secret,
     }
+    for key, val in (
+        ("webrtc_policy", webrtc_policy),
+        ("webrtc_public_ip", webrtc_public_ip),
+        ("chromium_do_not_track", chromium_do_not_track),
+        ("chromium_gpu_mode", chromium_gpu_mode),
+    ):
+        if val is not None:
+            body[key] = val
     if startup_urls:
         body["startup_page"] = "custom"
         body["startup_urls"] = startup_urls
     if auto_preset:
-        preset = _request("POST", "/chromium/fingerprint-preset", json={"os_family": os_family})
+        preset_req: dict[str, Any] = {"os_family": os_family}
+        if ua_versions:
+            preset_req["ua_versions"] = ua_versions
+        preset = _request("POST", "/chromium/fingerprint-preset", json=preset_req)
         # Follow global profile_defaults for WebRTC policy, local_fonts, noise tier, and native
-        # same-OS User-Agent (only populate explicit UA for cross-OS presets).
+        # same-OS User-Agent (only populate explicit UA for cross-OS presets or matched installed kernel).
         copy_keys = [
             "chromium_platform",
             "chromium_webgl",
@@ -650,7 +667,10 @@ def create_profile(
             "chromium_device_memory",
             "geolocation",
         ]
-        if preset.get("cross_os_simulated"):
+        if ua_versions and preset.get("ua_version_matched_kernel") and preset.get("matched_chromium_version"):
+            body["chromium_version"] = preset["matched_chromium_version"]
+            copy_keys.append("chromium_user_agent")
+        elif preset.get("cross_os_simulated"):
             copy_keys.append("chromium_user_agent")
         for key in copy_keys:
             if key in preset:
@@ -678,8 +698,12 @@ def update_profile(
     startup_urls: list[str] | None = None,
     browser_language: str | None = None,
     browser_timezone: str | None = None,
+    webrtc_policy: str | None = None,
+    webrtc_public_ip: str | None = None,
+    chromium_do_not_track: str | None = None,
+    chromium_gpu_mode: str | None = None,
 ) -> dict[str, Any]:
-    """Update metadata, startup tabs, or locale/timezone on a stopped profile."""
+    """Update metadata, startup tabs, locale/timezone, or WebRTC/DNT/GPU switches on a stopped profile."""
     payload: dict[str, Any] = {}
     for key, val in (
         ("name", name),
@@ -691,6 +715,10 @@ def update_profile(
         ("startup_urls", startup_urls),
         ("browser_language", browser_language),
         ("browser_timezone", browser_timezone),
+        ("webrtc_policy", webrtc_policy),
+        ("webrtc_public_ip", webrtc_public_ip),
+        ("chromium_do_not_track", chromium_do_not_track),
+        ("chromium_gpu_mode", chromium_gpu_mode),
     ):
         if val is not None:
             payload[key] = val
@@ -745,9 +773,16 @@ def run_self_test(profile_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def reset_fingerprint(profile_id: str, os_family: str = "auto") -> dict[str, Any]:
+def reset_fingerprint(
+    profile_id: str,
+    os_family: str = "auto",
+    ua_versions: list[str] | None = None,
+) -> dict[str, Any]:
     """Generate a new coherent Chromium fingerprint bundle for a stopped profile, keeping cookies."""
-    return _request("POST", f"/profiles/{profile_id}/randomize-chromium", json={"os_family": os_family})
+    body: dict[str, Any] = {"os_family": os_family}
+    if ua_versions:
+        body["ua_versions"] = ua_versions
+    return _request("POST", f"/profiles/{profile_id}/randomize-chromium", json=body)
 
 
 @mcp.tool()

@@ -434,7 +434,13 @@ function rowHtml(p, index) {
   const cfg = [p.chromium_version ? "Chromium " + p.chromium_version : "Chromium", chromiumConfigSummary(p),
     "字体" + fontsLabel(p), p.media_capture === "blocked" && "音视频采集已阻止",
     p.geolocation === "blocked" ? "位置已阻止" : p.geolocation === "auto" ? "代理定位拟真" : p.geolocation === "custom" ? "自定义定位" : null,
-    p.webrtc_policy === "proxy" ? "WebRTC 代理保护" : p.webrtc_policy === "disabled" ? "禁用非代理UDP" : null,
+    p.webrtc_policy === "proxy"
+      ? (p.webrtc_public_ip ? `WebRTC 代理保护 (${p.webrtc_public_ip})` : "WebRTC 代理保护")
+      : p.webrtc_policy === "forward" ? "WebRTC 转发模式"
+      : p.webrtc_policy === "local" ? "WebRTC 本地真实接口"
+      : p.webrtc_policy === "disabled" ? "禁用非代理UDP" : null,
+    p.chromium_do_not_track === "on" ? "DNT: 1" : p.chromium_do_not_track === "off" ? "DNT 关" : null,
+    p.chromium_gpu_mode === "disabled" ? "GPU 禁用" : p.chromium_gpu_mode === "enabled" ? "GPU 强制开启" : null,
     p.canvas_readback === "blocked" && "Canvas 读取受限", p.webgl_debug_info === "blocked" && "WebGL 显卡信息受限",
     p.chromium_hardware_concurrency && p.chromium_hardware_concurrency + " 核",
     p.chromium_device_memory && p.chromium_device_memory + " GiB",

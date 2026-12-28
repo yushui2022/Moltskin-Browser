@@ -871,11 +871,14 @@ function engineSettings(prefix, creating) {
 $("fEngine").onchange = () => { clearPlatformPreview(); setEngineFields("f"); toggleGeoCustomFields("f"); renderPresetAction(); };
 $("fGeolocation").onchange = () => toggleGeoCustomFields("f");
 $("bGeolocation").onchange = () => toggleGeoCustomFields("b");
-if ($("fWebrtcPolicy")) {
-  $("fWebrtcPolicy").addEventListener("change", () => {
-    const wrap = $("fWebrtcPublicIpWrap");
-    if (wrap) wrap.hidden = $("fWebrtcPolicy").value !== "proxy";
-  });
+for (const prefix of ["f", "b"]) {
+  const webrtcEl = $(prefix + "WebrtcPolicy");
+  if (webrtcEl) {
+    webrtcEl.addEventListener("change", () => {
+      const wrap = $(prefix + "WebrtcPublicIpWrap");
+      if (wrap) wrap.hidden = webrtcEl.value !== "proxy";
+    });
+  }
 }
 for (const field of ["ChromiumPlatform", "ChromiumWebgl", "WebglDebugInfo"]) {
   $("b" + field).addEventListener("change", () => renderPresetHints("b"));

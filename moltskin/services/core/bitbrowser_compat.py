@@ -53,6 +53,233 @@ DEFAULT_BRIDGE_PORT = 54345
 MAX_BRIDGE_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB
 
 _DIRECT_PROXY_TYPES = frozenset({"", "noproxy", "none", "no_proxy", "direct", "local"})
+_BROWSER_LANG_BY_LOWER = {lang.lower(): lang for lang in config.CHROMIUM_BROWSER_LANGUAGES}
+
+
+def _parse_bitbrowser_fingerprint_config(
+    raw_bfp: Any,
+) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+    """Parse BitBrowser ``browserFingerPrint`` into ``(profile_fields, hints, error)``.
+
+    Maps real Chromium-backed fields onto native Moltskin profile columns (UA,
+    5-mode WebRTC + custom public IP, DNT, GPU mode, hardware concurrency &
+    device memory, language, timezone, Canvas/Audio noise, WebGL debug info,
+    local fonts, geolocation, window size, and installed-kernel coreVersion).
+    """
+    if raw_bfp is None or raw_bfp == {}:
+        return {}, {}, None
+    if not isinstance(raw_bfp, dict):
+        return {}, {}, "browserFingerPrint 必须是对象"
+
+    updates: dict[str, Any] = {}
+    hints: dict[str, Any] = {}
+
+    # 1. Explicit User-Agent
+    if "userAgent" in raw_bfp and raw_bfp.get("userAgent") is not None:
+        custom_ua = str(raw_bfp.get("userAgent") or "").strip()
+        if custom_ua:
+            try:
+                updates["chromium_user_agent"] = config.validate_chromium_user_agent(custom_ua)
+            except ValueError as exc:
+                return {}, {}, f"User-Agent 无效：{exc}"
+        else:
+            updates["chromium_user_agent"] = ""
+
+    # 2. Target OS family hint & coreVersion / uaVersion pool (restricted to installed kernels)
+    os_fam = chromium_presets.infer_os_family(str(raw_bfp.get("ostype") or raw_bfp.get("os") or ""))
+    if os_fam:
+        hints["os_family"] = os_fam
+    raw_core_ver = raw_bfp.get("uaVersion") if raw_bfp.get("uaVersion") not in (None, "", []) else raw_bfp.get("coreVersion")
+    if raw_core_ver not in (None, "", []):
+        try:
+            ua_versions = config.normalize_ua_versions(raw_core_ver)
+        except ValueError as exc:
+            return {}, {}, f"coreVersion / uaVersion 无效：{exc}"
+        if ua_versions:
+            hints["ua_versions"] = ua_versions
+
+    # 3. 5-mode WebRTC policy & custom public IP
+    raw_webrtc = raw_bfp.get("webRTC") if "webRTC" in raw_bfp else raw_bfp.get("webrtc")
+    if raw_webrtc not in (None, ""):
+        w_low = str(raw_webrtc).strip().lower()
+        if w_low in ("0", "replace", "proxy", "alter"):
+            updates["webrtc_policy"] = "proxy"
+        elif w_low in ("1", "allow", "local", "real"):
+            updates["webrtc_policy"] = "local"
+        elif w_low in ("2", "disabled", "disable", "ban", "block"):
+            updates["webrtc_policy"] = "disabled"
+        elif w_low in ("3", "forward"):
+            updates["webrtc_policy"] = "forward"
+        elif w_low in ("standard", "default"):
+            updates["webrtc_policy"] = "standard"
+        else:
+            return {}, {}, f"不支持的 webRTC 模式：{raw_webrtc}"
+
+    for ip_key in ("webrtcPublicIp", "webrtc_public_ip", "publicIp"):
+        if ip_key in raw_bfp and raw_bfp.get(ip_key) is not None:
+            raw_ip = str(raw_bfp.get(ip_key) or "").strip()
+            try:
+                updates["webrtc_public_ip"] = config.validate_webrtc_public_ip(raw_ip) if raw_ip else ""
+            except ValueError as exc:
+                return {}, {}, f"webrtcPublicIp 无效：{exc}"
+            break
+
+    # 4. Do Not Track (DNT)
+    raw_dnt = raw_bfp.get("doNotTrack") if "doNotTrack" in raw_bfp else raw_bfp.get("do_not_track")
+    if raw_dnt is not None:
+        if isinstance(raw_dnt, bool):
+            updates["chromium_do_not_track"] = "on" if raw_dnt else "off"
+        else:
+            dnt_s = str(raw_dnt).strip().lower()
+            if dnt_s in ("", "2", "default", "auto"):
+                updates["chromium_do_not_track"] = "default"
+            elif dnt_s in ("1", "true", "on", "open", "enable", "enabled"):
+                updates["chromium_do_not_track"] = "on"
+            elif dnt_s in ("0", "false", "off", "close", "disable", "disabled"):
+                updates["chromium_do_not_track"] = "off"
+            else:
+                return {}, {}, f"doNotTrack 无效：{raw_dnt}"
+
+    # 5. GPU hardware acceleration switch
+    gpu_present = False
+    raw_gpu = None
+    for g_key in ("gpu", "hardwareAcceleration", "gpuMode"):
+        if g_key in raw_bfp and raw_bfp.get(g_key) is not None:
+            gpu_present = True
+            raw_gpu = raw_bfp[g_key]
+            break
+    if gpu_present:
+        if isinstance(raw_gpu, bool):
+            updates["chromium_gpu_mode"] = "enabled" if raw_gpu else "disabled"
+        else:
+            gpu_s = str(raw_gpu).strip().lower()
+            if gpu_s in ("", "0", "default", "auto"):
+                updates["chromium_gpu_mode"] = "default"
+            elif gpu_s in ("1", "true", "on", "enable", "enabled"):
+                updates["chromium_gpu_mode"] = "enabled"
+            elif gpu_s in ("2", "false", "off", "disable", "disabled"):
+                updates["chromium_gpu_mode"] = "disabled"
+            else:
+                return {}, {}, f"gpu 模式无效：{raw_gpu}"
+
+    # 6. Hardware concurrency & device memory
+    raw_cpu = raw_bfp.get("hardwareConcurrency") if "hardwareConcurrency" in raw_bfp else raw_bfp.get("cpu")
+    if raw_cpu not in (None, "", "default"):
+        try:
+            cores = int(raw_cpu)
+        except (TypeError, ValueError):
+            return {}, {}, f"hardwareConcurrency 无效：{raw_cpu}"
+        if cores in config.CHROMIUM_HARDWARE_CONCURRENCY_VALUES:
+            updates["chromium_hardware_concurrency"] = cores
+
+    raw_mem = raw_bfp.get("deviceMemory") if "deviceMemory" in raw_bfp else raw_bfp.get("memory")
+    if raw_mem not in (None, "", "default"):
+        try:
+            mem = int(raw_mem)
+        except (TypeError, ValueError):
+            return {}, {}, f"deviceMemory 无效：{raw_mem}"
+        if mem in config.CHROMIUM_DEVICE_MEMORY_VALUES:
+            updates["chromium_device_memory"] = mem
+
+    # 7. Language & timezone
+    ip_lang = raw_bfp.get("isIpCreateLanguage")
+    raw_langs = raw_bfp.get("languages") if "languages" in raw_bfp else raw_bfp.get("language")
+    if ip_lang is True or str(ip_lang or "").strip().lower() in ("true", "1"):
+        updates["locale_auto"] = 1
+    elif raw_langs not in (None, "", []):
+        lang_items = (
+            raw_langs
+            if isinstance(raw_langs, list)
+            else [p.strip() for p in re.split(r"[,;]+", str(raw_langs)) if p.strip()]
+        )
+        for cand in lang_items:
+            c_low = str(cand or "").strip().lower()
+            if c_low in _BROWSER_LANG_BY_LOWER:
+                updates["browser_language"] = _BROWSER_LANG_BY_LOWER[c_low]
+                updates["locale_auto"] = 0
+                break
+
+    ip_tz = raw_bfp.get("isIpCreateTimeZone")
+    raw_tz = raw_bfp.get("timeZone") if "timeZone" in raw_bfp else raw_bfp.get("timezone")
+    if ip_tz is True or str(ip_tz or "").strip().lower() in ("true", "1"):
+        updates["locale_auto"] = 1
+    elif raw_tz not in (None, ""):
+        tz = str(raw_tz).strip()
+        if not config.valid_browser_timezone(tz):
+            return {}, {}, f"timeZone 无效：{tz}"
+        updates["browser_timezone"] = tz
+        updates["locale_auto"] = 0
+
+    # 8. Canvas / Audio noise, WebGL debug info, local fonts
+    if "canvas" in raw_bfp and raw_bfp.get("canvas") is not None:
+        cv = str(raw_bfp["canvas"]).strip().lower()
+        if cv in ("1", "true", "noise"):
+            updates["chromium_canvas_noise"] = 1
+        elif cv in ("0", "false", "real", "off"):
+            updates["chromium_canvas_noise"] = 0
+
+    raw_audio = raw_bfp.get("audio") if "audio" in raw_bfp else raw_bfp.get("audioContext")
+    if raw_audio is not None:
+        av = str(raw_audio).strip().lower()
+        if av in ("1", "true", "noise"):
+            updates["chromium_audio_noise"] = 1
+        elif av in ("0", "false", "real", "off"):
+            updates["chromium_audio_noise"] = 0
+
+    raw_webgl = raw_bfp.get("webGL") if "webGL" in raw_bfp else raw_bfp.get("webgl")
+    if raw_webgl is not None:
+        wv = str(raw_webgl).strip().lower()
+        if wv in ("0", "false", "blocked", "off"):
+            updates["webgl_debug_info"] = "blocked"
+        elif wv in ("1", "2", "3", "true", "standard", "real", "noise"):
+            updates["webgl_debug_info"] = "standard"
+
+    if "fonts" in raw_bfp and raw_bfp.get("fonts") is not None:
+        fv = raw_bfp["fonts"]
+        if isinstance(fv, str) and fv.strip().lower() in ("all", "standard", "0"):
+            updates["local_fonts"] = "standard"
+        elif fv == 0:
+            updates["local_fonts"] = "standard"
+        else:
+            updates["local_fonts"] = "restricted"
+
+    # 9. Geolocation
+    raw_pos = str(raw_bfp.get("position") if "position" in raw_bfp else raw_bfp.get("location") or "").strip().lower()
+    raw_lat = raw_bfp.get("lat") if "lat" in raw_bfp else raw_bfp.get("latitude")
+    raw_lon = raw_bfp.get("lng") if "lng" in raw_bfp else raw_bfp.get("longitude")
+    if raw_pos in ("disable", "block", "blocked", "2"):
+        updates["geolocation"] = "blocked"
+    elif raw_pos in ("ask", "standard", "0"):
+        updates["geolocation"] = "standard"
+    elif raw_lat not in (None, "") and raw_lon not in (None, ""):
+        try:
+            lat = float(raw_lat)
+            lon = float(raw_lon)
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                raise ValueError("out of range")
+        except (TypeError, ValueError):
+            return {}, {}, "地理位置经纬度无效"
+        updates["geolocation"] = "custom"
+        updates["geolocation_latitude"] = lat
+        updates["geolocation_longitude"] = lon
+    elif raw_pos in ("allow", "auto", "1") or str(raw_bfp.get("isIpCreatePosition") or "").strip().lower() in ("true", "1"):
+        updates["geolocation"] = "auto"
+
+    # 10. Optional startup window size (apply when matching supported presets)
+    size_cand = ""
+    if raw_bfp.get("openWidth") and raw_bfp.get("openHeight"):
+        try:
+            size_cand = f"{int(raw_bfp['openWidth'])}x{int(raw_bfp['openHeight'])}"
+        except (TypeError, ValueError):
+            size_cand = ""
+    elif raw_bfp.get("resolution"):
+        m_res = re.match(r"^\s*(\d+)\s*[xX×*]\s*(\d+)\s*$", str(raw_bfp["resolution"]))
+        if m_res:
+            size_cand = f"{m_res.group(1)}x{m_res.group(2)}"
+    if size_cand and size_cand in config.CHROMIUM_BROWSER_WINDOW_SIZES:
+        updates["browser_window_size"] = size_cand
+
+    return updates, hints, None
 
 
 def _ok(data: Any = None) -> dict[str, Any]:
@@ -84,12 +311,6 @@ def _ostype_from_platform(chromium_platform: str) -> str:
     if low.startswith("linux"):
         return "Linux x86_64"
     return "PC"
-
-
-def _os_family_from_bitbrowser(bfp: dict[str, Any] | None) -> str:
-    if not isinstance(bfp, dict):
-        return "auto"
-    return chromium_presets.infer_os_family(str(bfp.get("ostype") or bfp.get("os") or "")) or "auto"
 
 
 def _profile_base_query() -> str:
@@ -154,6 +375,12 @@ def serialize_bitbrowser_profile(row: sqlite3.Row, *, seq: int = 1) -> dict[str,
     except (TypeError, ValueError):
         startup_urls = []
 
+    webrtc_val = str(row["webrtc_policy"] or "standard") if "webrtc_policy" in keys else "standard"
+    webrtc_enum = {"proxy": "0", "local": "1", "disabled": "2", "forward": "3"}.get(webrtc_val, "standard")
+    dnt_val = str(row["chromium_do_not_track"] or "default") if "chromium_do_not_track" in keys else "default"
+    gpu_val = str(row["chromium_gpu_mode"] or "default") if "chromium_gpu_mode" in keys else "default"
+    geo_val = str(row["geolocation"] or "standard") if "geolocation" in keys else "standard"
+
     return {
         "id": row["id"],
         "seq": int(seq),
@@ -175,6 +402,18 @@ def serialize_bitbrowser_profile(row: sqlite3.Row, *, seq: int = 1) -> dict[str,
             "coreVersion": _core_major_version(row["chromium_version"] or ""),
             "ostype": _ostype_from_platform(row["chromium_platform"] or ""),
             "userAgent": row["chromium_user_agent"] or "",
+            "webRTC": webrtc_enum,
+            "webrtcPublicIp": (row["webrtc_public_ip"] or "") if "webrtc_public_ip" in keys else "",
+            "doNotTrack": {"on": "1", "off": "0"}.get(dnt_val, ""),
+            "gpu": {"enabled": "1", "disabled": "2"}.get(gpu_val, "0"),
+            "hardwareConcurrency": int(row["chromium_hardware_concurrency"] or 0) if "chromium_hardware_concurrency" in keys else 0,
+            "deviceMemory": int(row["chromium_device_memory"] or 0) if "chromium_device_memory" in keys else 0,
+            "languages": (row["browser_language"] or "") if "browser_language" in keys else "",
+            "timeZone": (row["browser_timezone"] or "") if "browser_timezone" in keys else "",
+            "canvas": "1" if ("chromium_canvas_noise" in keys and row["chromium_canvas_noise"]) else "0",
+            "audio": "1" if ("chromium_audio_noise" in keys and row["chromium_audio_noise"]) else "0",
+            "fonts": "all" if ("local_fonts" in keys and row["local_fonts"] == "standard") else "restricted",
+            "position": "disable" if geo_val == "blocked" else ("allow" if geo_val in ("auto", "custom") else "ask"),
         },
     }
 
@@ -521,13 +760,10 @@ def op_browser_update(
     if url_err:
         return _err(url_err)
 
-    bfp = body.get("browserFingerPrint") if isinstance(body.get("browserFingerPrint"), dict) else {}
-    custom_ua = str(bfp.get("userAgent") or "").strip()
-    if custom_ua:
-        try:
-            custom_ua = config.validate_chromium_user_agent(custom_ua)
-        except ValueError as exc:
-            return _err(f"User-Agent 无效：{exc}")
+    fp_updates, fp_hints, fp_err = _parse_bitbrowser_fingerprint_config(body.get("browserFingerPrint"))
+    if fp_err:
+        return _err(fp_err)
+    custom_ua = str(fp_updates.get("chromium_user_agent") or "").strip()
 
     parsed_cookies: list[dict[str, Any]] | None = None
     if body.get("cookie") not in (None, "", []):
@@ -566,11 +802,13 @@ def op_browser_update(
 
             try:
                 existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
+                target_os = chromium_presets.infer_os_family(custom_ua) or str(fp_hints.get("os_family") or "auto")
                 preset = chromium_presets.generate_chromium_preset(
-                    _os_family_from_bitbrowser(bfp),
+                    target_os,
                     proxy_country=px_country,
                     proxy_timezone=px_tz,
                     exclude_signatures=existing_hw or None,
+                    ua_versions=fp_hints.get("ua_versions"),
                 )
             except ValueError as exc:
                 conn.rollback()
@@ -585,35 +823,68 @@ def op_browser_update(
             acc_pass = str(body.get("password") or "")[:512]
             totp_raw = str(body.get("faSecretKey") or "").strip()[:512]
             remark = str(body.get("remark") or "")
-            eff_tz = px_tz
-            eff_lang = geoip.locale_for_country(px_country) or "" if px_country else ""
+            eff_tz = str(fp_updates.get("browser_timezone") or px_tz)
+            eff_lang = str(fp_updates.get("browser_language") or (geoip.locale_for_country(px_country) or "" if px_country else ""))
+            eff_locale_auto = int(fp_updates.get("locale_auto", 0 if ("browser_language" in fp_updates or "browser_timezone" in fp_updates) else 1))
             startup_urls = urls or []
 
             from . import profile_defaults
 
+            matched_kernel = (
+                str(preset.get("matched_chromium_version") or "")
+                if (fp_hints.get("ua_versions") and preset.get("ua_version_matched_kernel"))
+                else ""
+            )
             policies = profile_defaults.normalize_new_profile_policies(
                 has_proxy=bool(proxy_id),
+                webrtc_policy=fp_updates.get("webrtc_policy"),
+                explicit_webrtc="webrtc_policy" in fp_updates,
                 chromium_user_agent=custom_ua or str(preset.get("chromium_user_agent") or ""),
-                explicit_user_agent=bool(custom_ua),
+                explicit_user_agent=bool(custom_ua or matched_kernel),
                 cross_os_simulated=bool(preset.get("cross_os_simulated")),
+                local_fonts=fp_updates.get("local_fonts"),
             )
             eff_local_fonts = policies["local_fonts"]
             eff_webrtc = policies["webrtc_policy"]
-            eff_canvas_noise = int(policies["chromium_canvas_noise"])
-            eff_audio_noise = int(policies["chromium_audio_noise"])
+            eff_webrtc_public_ip = str(fp_updates.get("webrtc_public_ip") or "")
+            eff_canvas_noise = int(fp_updates.get("chromium_canvas_noise", int(policies["chromium_canvas_noise"])))
+            eff_audio_noise = int(fp_updates.get("chromium_audio_noise", int(policies["chromium_audio_noise"])))
             eff_ua = policies["chromium_user_agent"]
+            eff_platform = str(preset.get("chromium_platform") or "")
+            eff_webgl = str(preset.get("chromium_webgl") or "")
+            eff_cores = int(fp_updates.get("chromium_hardware_concurrency") or preset.get("chromium_hardware_concurrency") or 0)
+            if chromium_presets.compatibility_error(eff_platform, eff_webgl, hardware_concurrency=eff_cores, user_agent=eff_ua):
+                eff_cores = int(preset.get("chromium_hardware_concurrency") or 0)
+            eff_mem = int(fp_updates.get("chromium_device_memory") or preset.get("chromium_device_memory") or 0)
+            eff_window_size = str(fp_updates.get("browser_window_size") or preset.get("browser_window_size") or "")
+            if chromium_presets.compatibility_error(
+                eff_platform,
+                eff_webgl,
+                chromium_screen=str(preset.get("chromium_screen") or ""),
+                browser_window_size=eff_window_size,
+            ):
+                eff_window_size = str(preset.get("browser_window_size") or "")
+            eff_geo = str(fp_updates.get("geolocation") or preset.get("geolocation") or "standard")
+            eff_geo_lat = fp_updates.get("geolocation_latitude")
+            eff_geo_lon = fp_updates.get("geolocation_longitude")
+            eff_webgl_debug = str(fp_updates.get("webgl_debug_info") or "standard")
+            eff_dnt = str(fp_updates.get("chromium_do_not_track") or "default")
+            eff_gpu_mode = str(fp_updates.get("chromium_gpu_mode") or "default")
+            eff_chromium_version = matched_kernel
 
             conn.execute(
                 "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, "
                 "fingerprint, user_data_dir, headless, status, created_at, updated_at, "
-                "engine, local_fonts, media_capture, geolocation, webrtc_policy, "
+                "engine, chromium_version, local_fonts, media_capture, geolocation, geolocation_latitude, geolocation_longitude, "
+                "webrtc_policy, webrtc_public_ip, webgl_debug_info, "
                 "startup_page, startup_urls, block_images, "
                 "social_platform, account_username, account_password, totp_secret, "
                 "chromium_hardware_concurrency, chromium_device_memory, "
                 "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, "
-                "chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent) "
-                "VALUES (?, ?, ?, ?, '[]', ?, 'native', '{}', ?, 0, 'ready', ?, ?, 'chromium', "
-                "?, 'standard', ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+                "chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, "
+                "chromium_do_not_track, chromium_gpu_mode, chromium_user_agent) "
+                "VALUES (?, ?, ?, ?, '[]', ?, 'native', '{}', ?, 0, 'ready', ?, ?, 'chromium', ?, "
+                "?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     profile_id,
                     final_name,
@@ -623,24 +894,32 @@ def op_browser_update(
                     str(user_data_dir),
                     ts,
                     ts,
+                    eff_chromium_version,
                     eff_local_fonts,
-                    preset.get("geolocation") or "standard",
+                    eff_geo,
+                    eff_geo_lat,
+                    eff_geo_lon,
                     eff_webrtc,
+                    eff_webrtc_public_ip,
+                    eff_webgl_debug,
                     "custom" if startup_urls else "default",
                     json.dumps(startup_urls, ensure_ascii=False),
                     acc_user,
                     encrypt(acc_pass) or "" if acc_pass else "",
                     encrypt(totp_raw) or "" if totp_raw else "",
-                    int(preset.get("chromium_hardware_concurrency") or 0),
-                    int(preset.get("chromium_device_memory") or 0),
+                    eff_cores,
+                    eff_mem,
                     eff_lang,
                     eff_tz,
-                    preset.get("browser_window_size") or "",
+                    eff_locale_auto,
+                    eff_window_size,
                     preset.get("chromium_screen") or "",
-                    preset.get("chromium_platform") or "",
-                    preset.get("chromium_webgl") or "",
+                    eff_platform,
+                    eff_webgl,
                     eff_canvas_noise,
                     eff_audio_noise,
+                    eff_dnt,
+                    eff_gpu_mode,
                     eff_ua,
                 ),
             )
@@ -665,12 +944,48 @@ def op_browser_update(
             resolved_rows.append(row)
 
         # Reject the whole batch before any mutation (proxy/group rows, profile
-        # UPDATEs): db.session() commits on normal exit, so returning a cookie
-        # error from inside the loop below would leave earlier rows committed.
+        # UPDATEs): db.session() commits on normal exit, so returning an error
+        # from inside the loop below would leave earlier rows committed.
         if parsed_cookies:
             for row in resolved_rows:
                 if row["status"] == "running":
                     return _err("窗口正在运行，无法直接写入 Cookie（请先关闭窗口）")
+
+        per_row_fp: dict[str, dict[str, Any]] = {}
+        if fp_updates or fp_hints.get("ua_versions"):
+            for row in resolved_rows:
+                pid = str(row["id"])
+                row_fp = dict(fp_updates)
+                if fp_hints.get("ua_versions") and "chromium_user_agent" not in row_fp:
+                    inferred_os = (
+                        str(fp_hints.get("os_family") or "")
+                        or chromium_presets.infer_os_family(str(row["chromium_platform"] or ""))
+                        or chromium_presets.infer_os_family(str(row["chromium_user_agent"] or ""))
+                        or "auto"
+                    )
+                    rand_preset = chromium_presets.generate_chromium_preset(
+                        inferred_os,
+                        ua_versions=fp_hints["ua_versions"],
+                    )
+                    if rand_preset.get("ua_version_matched_kernel") and rand_preset.get("matched_chromium_version"):
+                        row_fp["chromium_version"] = str(rand_preset["matched_chromium_version"])
+                        row_fp["chromium_user_agent"] = rand_preset["chromium_user_agent"]
+                next_plat = str(row["chromium_platform"] or "")
+                next_webgl = str(row["chromium_webgl"] or "")
+                next_cores = int(row_fp.get("chromium_hardware_concurrency", row["chromium_hardware_concurrency"] or 0))
+                next_ua = str(row_fp.get("chromium_user_agent", row["chromium_user_agent"] or ""))
+                next_screen = str(row["chromium_screen"] or "")
+                next_win = str(row_fp.get("browser_window_size", row["browser_window_size"] or ""))
+                if err_msg := chromium_presets.compatibility_error(
+                    next_plat,
+                    next_webgl,
+                    hardware_concurrency=next_cores,
+                    user_agent=next_ua,
+                    chromium_screen=next_screen,
+                    browser_window_size=next_win,
+                ):
+                    return _err(err_msg)
+                per_row_fp[pid] = row_fp
 
         proxy_id, should_update_proxy, px_err = _resolve_or_create_proxy(conn, body, ts)
         if px_err:
@@ -718,9 +1033,9 @@ def op_browser_update(
                 params.append(json.dumps(urls, ensure_ascii=False))
                 sets.append("startup_page=?")
                 params.append("custom" if urls else "default")
-            if custom_ua:
-                sets.append("chromium_user_agent=?")
-                params.append(custom_ua)
+            for col_name, col_val in per_row_fp.get(pid, {}).items():
+                sets.append(f"{col_name}=?")
+                params.append(col_val)
 
             params.append(pid)
             conn.execute(f"UPDATE profiles SET {', '.join(sets)} WHERE id=?", params)

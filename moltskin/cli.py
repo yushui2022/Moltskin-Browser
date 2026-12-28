@@ -63,6 +63,10 @@ def _cmd_launch(args: argparse.Namespace) -> int:
         language=args.language or "",
         timezone=args.timezone or "",
         window_size=args.window_size or "",
+        webrtc_policy=args.webrtc_policy or "",
+        webrtc_public_ip=args.webrtc_public_ip or "",
+        do_not_track=args.do_not_track or "default",
+        gpu_mode=args.gpu_mode or "default",
         startup_urls=tuple(args.url or ()),
         badge_text=args.badge or "",
         badge_color=args.badge_color or "",
@@ -201,6 +205,15 @@ def main(argv: list[str] | None = None) -> int:
     p_launch.add_argument("--language", default="", help="Browser language (e.g. en-US, zh-CN)")
     p_launch.add_argument("--timezone", default="", help="IANA timezone (e.g. America/New_York)")
     p_launch.add_argument("--window-size", default="", help="Window size preset (e.g. 1440x900)")
+    p_launch.add_argument(
+        "--webrtc-policy",
+        default="",
+        choices=("", "standard", "proxy", "forward", "local", "disabled"),
+        help="WebRTC IP protection policy (default: proxy when --proxy is set, else standard)",
+    )
+    p_launch.add_argument("--webrtc-public-ip", default="", help="Custom WebRTC public IPv4/IPv6 (proxy mode)")
+    p_launch.add_argument("--do-not-track", default="default", choices=("default", "on", "off"), help="Do Not Track (DNT) setting")
+    p_launch.add_argument("--gpu-mode", default="default", choices=("default", "enabled", "disabled"), help="GPU hardware acceleration mode")
     p_launch.add_argument("--url", action="append", help="Startup URL (repeatable)")
     p_launch.add_argument("--badge", default="", help="Native toolbar & Dock/Taskbar badge text")
     p_launch.add_argument("--badge-color", default="", help="Badge hex color, 'plain', or 'none'")

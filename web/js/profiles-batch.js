@@ -37,6 +37,7 @@ async function openBatchModal() {
     chromium_screen: isTemplateRandom ? "" : (pd.chromium_screen || ""),
     chromium_webgl: isTemplateRandom ? "" : (pd.chromium_webgl || ""),
     webrtc_policy: pd.webrtc_policy || "standard",
+    webrtc_public_ip: "",
     geolocation: pd.geolocation || "standard",
     local_fonts: pd.local_fonts || "restricted",
     media_capture: pd.media_capture || "standard",
@@ -44,6 +45,8 @@ async function openBatchModal() {
     chromium_mute_audio: Boolean(pd.chromium_mute_audio),
     chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
     chromium_audio_noise: Boolean(pd.chromium_audio_noise),
+    chromium_do_not_track: "default",
+    chromium_gpu_mode: "default",
   };
   $("bCount").value = 5;
   $("bPrefix").value = "";
@@ -276,12 +279,35 @@ $("importFile").addEventListener("change", async (e) => {
 
 /* ---------------- 详情 ---------------- */
 function webrtcProtectionLabel(p) {
+  if (p.webrtc_policy === "forward") {
+    return "转发模式（仅默认公网接口 / 代理转发，不合成假 IP）";
+  }
+  if (p.webrtc_policy === "local") {
+    return "本地真实接口（放行直连，挂代理有泄露风险）";
+  }
+  if (p.webrtc_policy === "disabled") {
+    return "始终禁用非代理 UDP";
+  }
   if (p.webrtc_policy === "proxy") {
+    const customIp = String(p.webrtc_public_ip || "").trim();
+    if (customIp) {
+      return `按代理出口保护 WebRTC · ${customIp}`;
+    }
     const ip = p.proxy?.exit_ip;
     if (!ip) return "出口 IP 未知，仅禁用非代理 UDP";
     return ip.includes(":") ? "IPv6 出口，仅使用真实 TURN 中继" : "IPv4 出口，可向网站报告配置地址";
   }
-  return p.webrtc_policy === "disabled" || p.proxy ? "禁用非代理 UDP" : "标准";
+  return p.proxy ? "禁用非代理 UDP" : "标准";
+}
+function doNotTrackLabel(p) {
+  if (p.chromium_do_not_track === "on") return "开启（发送 DNT: 1）";
+  if (p.chromium_do_not_track === "off") return "关闭（不发送 DNT）";
+  return "跟随默认";
+}
+function gpuModeLabel(p) {
+  if (p.chromium_gpu_mode === "disabled") return "关闭硬件加速";
+  if (p.chromium_gpu_mode === "enabled") return "强制开启";
+  return "跟随系统";
 }
 
 let detailId = null;
@@ -334,7 +360,9 @@ function openDetail(id, initialFocus = null) {
     <div class="kv"><div class="k">WebGL 显卡信息</div><div class="v">${p.webgl_debug_info === "blocked" ? "限制读取" : "标准"}</div></div>
     <div class="kv"><div class="k">摄像头和麦克风</div><div class="v">${p.media_capture === "blocked" ? "始终阻止" : "由网站请求授权"}</div></div>
     <div class="kv"><div class="k">地理位置</div><div class="v">${p.geolocation === "blocked" ? "始终阻止" : p.geolocation === "auto" ? "跟随代理 IP 自动拟真" : p.geolocation === "custom" ? esc(`自定义 (${p.geolocation_latitude}, ${p.geolocation_longitude})`) : "由网站请求授权"}</div></div>
-    <div class="kv"><div class="k">WebRTC 公网 IP 保护设置</div><div class="v">${webrtcProtectionLabel(p)}</div></div>
+    <div class="kv"><div class="k">WebRTC 公网 IP 保护设置</div><div class="v">${esc(webrtcProtectionLabel(p))}</div></div>
+    <div class="kv"><div class="k">Do Not Track (DNT)</div><div class="v">${esc(doNotTrackLabel(p))}</div></div>
+    <div class="kv"><div class="k">GPU 硬件加速</div><div class="v">${esc(gpuModeLabel(p))}</div></div>
     <div class="kv"><div class="k">启动页面</div><div class="v">${p.startup_page === "restore" ? "恢复上次打开的标签页" : p.startup_page === "custom" ? esc(`自定义 (${(p.startup_urls || []).length} 个标签)`) : p.startup_page === "dashboard" ? "管理首页" : p.startup_page === "blank" ? "空白页" : "沿用默认设置"}</div></div>
     <div class="kv"><div class="k">启动方式</div><div class="v">${p.headless ? "无头（后台）" : "有头（显示窗口）"}</div></div>
     <div class="kv"><div class="k">逻辑处理器数量</div><div class="v">${p.chromium_hardware_concurrency ? esc(p.chromium_hardware_concurrency) + " 核" : "由 Chromium 分配"}</div></div>
