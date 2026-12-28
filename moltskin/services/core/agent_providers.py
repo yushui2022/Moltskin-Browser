@@ -350,6 +350,23 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         ],
     },
     {
+        "id": "aimlapi",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "AIML",
+        "name": "AI/ML API",
+        "desc": "OpenAI 兼容聚合网关 · Claude / GPT / Gemini / DeepSeek",
+        "protocol": "openai",
+        "default_base_url": "https://api.aimlapi.com/v1",
+        "key_placeholder": "API Key",
+        "models": [
+            {"id": "anthropic/claude-sonnet-4.6", "label": "Claude Sonnet 4.6"},
+            {"id": "openai/gpt-4.1", "label": "GPT-4.1"},
+            {"id": "google/gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+            {"id": "deepseek/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash"},
+        ],
+    },
+    {
         "id": "openai_relay",
         "builtin_id": "",
         "category": "relay",
@@ -1682,6 +1699,7 @@ _HOST_PRESET_MAP: tuple[tuple[str, str], ...] = (
     ("siliconflow.cn", "siliconflow"),
     ("aihubmix.com", "aihubmix"),
     ("302.ai", "302ai"),
+    ("api.aimlapi.com", "aimlapi"),
 )
 _LOCAL_PORT_PRESETS = {11434: "ollama", 1234: "lmstudio", 8000: "vllm"}
 _KEY_PREFIX_PRESETS = (("sk-ant-", "anthropic"), ("sk-or-v1-", "openrouter"), ("AIza", "gemini"), ("xai-", "xai"), ("sk-proj-", "openai"))

@@ -16,15 +16,15 @@ const ProviderHub = (() => {
   const PRESET_LOGOS = {
     deepseek: "deepseek", openai: "openai", anthropic: "claude", gemini: "gemini", qwen: "qwen",
     volcengine: "doubao", moonshot: "kimi", zhipu: "zhipu", xai: "grok", openrouter: "openrouter",
-    siliconflow: "siliconcloud", aihubmix: "aihubmix", "302ai": "ai302", openai_relay: "newapi",
+    siliconflow: "siliconcloud", aihubmix: "aihubmix", "302ai": "ai302", aimlapi: "aimlapi", openai_relay: "newapi",
     anthropic_relay: "claude", ollama: "ollama", lmstudio: "lmstudio", vllm: "vllm",
   };
-  const MONO_LOGOS = new Set(["openai", "grok", "ollama", "lmstudio"]);
+  const MONO_LOGOS = new Set(["openai", "grok", "ollama", "lmstudio", "aimlapi"]);
   const HOST_LOGOS = [
     ["deepseek.com", "deepseek"], ["openai.com", "openai"], ["anthropic.com", "claude"],
     ["googleapis.com", "gemini"], ["aliyuncs.com", "qwen"], ["volces.com", "doubao"], ["moonshot.cn", "kimi"],
     ["bigmodel.cn", "zhipu"], ["x.ai", "grok"], ["openrouter.ai", "openrouter"], ["siliconflow.cn", "siliconcloud"],
-    ["aihubmix.com", "aihubmix"], ["302.ai", "ai302"], [":11434", "ollama"], [":1234", "lmstudio"],
+    ["aihubmix.com", "aihubmix"], ["302.ai", "ai302"], ["api.aimlapi.com", "aimlapi"], [":11434", "ollama"], [":1234", "lmstudio"],
   ];
   const MODEL_FAMILY_LOGOS = [
     [/^(gpt|o[1-9]|chatgpt|codex)/, "openai"], [/claude/, "claude"], [/gemini/, "gemini"], [/deepseek/, "deepseek"],

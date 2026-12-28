@@ -149,6 +149,7 @@ const FALLBACK_AGENT_PRESETS = [
   { id: "siliconflow", builtin_id: "", category: "relay", badge: "SF", name: "SiliconFlow (硅基流动)", desc: "国内高速聚合 · DeepSeek V3/R1 / Qwen-VL", protocol: "openai", default_base_url: "https://api.siliconflow.cn/v1" },
   { id: "aihubmix", builtin_id: "", category: "relay", badge: "AH", name: "AIHubMix", desc: "全模型企业级聚合中转 · 支持一键拉取列表", protocol: "openai", default_base_url: "https://aihubmix.com/v1" },
   { id: "302ai", builtin_id: "", category: "relay", badge: "302", name: "302.AI", desc: "按量聚合网关 · GPT / Claude / 视觉模型", protocol: "openai", default_base_url: "https://api.302.ai/v1" },
+  { id: "aimlapi", builtin_id: "", category: "relay", badge: "AIML", name: "AI/ML API", desc: "OpenAI 兼容聚合网关 · Claude / GPT / Gemini / DeepSeek", protocol: "openai", default_base_url: "https://api.aimlapi.com/v1" },
   { id: "openai_relay", builtin_id: "", category: "relay", badge: "API", name: "NewAPI / RightCode 中转", desc: "任意 OpenAI 兼容中转站（OneAPI / NewAPI / 自建网关）", protocol: "openai", default_base_url: "" },
   { id: "anthropic_relay", builtin_id: "", category: "relay", badge: "CC", name: "Claude Code 原生中转", desc: "Anthropic /v1/messages 原生协议镜像与专属线路", protocol: "anthropic", default_base_url: "" },
   { id: "ollama", builtin_id: "", category: "local", badge: "OL", name: "Ollama 本地模型", desc: "本机 11434 端口 · 支持免密钥拉取已装模型", protocol: "openai", default_base_url: "http://127.0.0.1:11434/v1" },
