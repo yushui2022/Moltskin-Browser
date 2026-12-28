@@ -13,8 +13,8 @@
       "description_zh": "最新 Chromium 159 安全版本（含 12 月 15–17 日 252 项含高危 V8/Skia/ANGLE/Dawn 安全修复）与 10 组正交 C++ 补丁 + V8 隐身（macOS 与 Windows 默认主力内核）。",
       "downloads": {
         "macos_arm64": {
-          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v119.tar.gz",
-          "sha256": "e2c0804f667c6178eba8c07bc38fe1b19502c44c72fc3ba3d18ab9d2b7fd3641",
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v120.tar.gz",
+          "sha256": "c32a324c186e2a45b2d44003f85758a59a424e1dad3a0f2258c2a342a2fde420",
           "size_mb": 187
         },
         "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-windows-x64-v118.zip", "sha256": "9981ae0aace7f164733ae67280623c90839e2412ecb2b3ecac5a1cf2020368af", "size_mb": 202 },
