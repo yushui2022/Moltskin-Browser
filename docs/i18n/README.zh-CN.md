@@ -21,6 +21,7 @@
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
+  <a href="https://discord.gg/KaRR3RXVB"><img src="https://img.shields.io/badge/Discord-加入社区-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord 社区"></a>
   <a href="https://linux.do"><img src="https://img.shields.io/badge/开源社区-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
@@ -35,6 +36,7 @@
   <a href="#下载安装v1020">桌面端下载</a> ·
   <a href="#ai-agentmcp-与-playwright">AI 与 MCP</a> ·
   <a href="#文档索引">文档</a> ·
+  <a href="https://discord.gg/KaRR3RXVB">Discord</a> ·
   <a href="#社区共建">社区与微信群</a>
 </p>
 
@@ -153,7 +155,8 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 欢迎通过 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues)、[Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) 与 Pull Request 反馈问题、提出建议或参与代码共建；提交 PR 前请先阅读 [贡献指南](CONTRIBUTING.zh-CN.md)（[English](../../CONTRIBUTING.md)）。本项目未来将**一直保持开源 + 无内购服务**，与社区共同建设维护。
 
-欢迎扫码加入 **Moltskin 浏览器微信交流群**（如一群扫码提示满 200 人，请扫右侧**社区二群**；如二维码过期，请在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群码）：
+- **Discord 社区**：欢迎加入官方 Discord 服务器 **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)**，实时交流防关联实践、Agent/MCP 接入与版本动态。
+- **微信交流群**：欢迎扫码加入 **Moltskin 浏览器微信交流群**（如一群扫码提示满 200 人，请扫右侧**社区二群**；如二维码过期，请在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群码）：
 
 <p align="center">
   <img src="../wechat-group-qr.png" width="210" alt="Moltskin 浏览器开发一群二维码">

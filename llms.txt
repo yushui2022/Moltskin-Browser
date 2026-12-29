@@ -12,6 +12,7 @@
 ## Core Documentation
 
 - Official Website & Tutorials: https://moltskin.org/zh/ (English: https://moltskin.org/en/ · Tutorials: https://moltskin.org/zh/tutorials/)
+- Discord Community: https://discord.gg/KaRR3RXVB
 - [docs/AI_QUICKSTART.md](docs/AI_QUICKSTART.md): Zero-GUI bootstrap, programmatic profile/proxy/cookie/2FA setup, login handoff, and single/multi-window posting templates for AI Agents.
 - [docs/i18n/AI_QUICKSTART.zh-CN.md](docs/i18n/AI_QUICKSTART.zh-CN.md): 中文版 AI Agent 零面板自动部署、建窗配代理与多平台发帖/存草稿派单手册。
 - [skills/moltskin-browser/SKILL.md](skills/moltskin-browser/SKILL.md): Agent Skill specification for `moltskin-browser` CLI heredocs, `@N` persistent snapshot refs, hidden file uploads, and Social Ops commands.

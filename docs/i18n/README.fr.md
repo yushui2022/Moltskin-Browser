@@ -21,6 +21,7 @@
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="Systèmes">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="Licence MIT"></a>
+  <a href="https://discord.gg/KaRR3RXVB"><img src="https://img.shields.io/badge/Discord-Rejoindre-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Communauté Discord"></a>
   <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
@@ -35,6 +36,7 @@
   <a href="#téléchargements-v1020">Téléchargements</a> ·
   <a href="#agents-ia-mcp-et-playwright">IA &amp; MCP</a> ·
   <a href="#documentation">Docs</a> ·
+  <a href="https://discord.gg/KaRR3RXVB">Discord</a> ·
   <a href="#communauté">Communauté</a>
 </p>
 
@@ -153,7 +155,8 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 Les issues, suggestions de fonctionnalités et Pull Requests sont très bienvenues sur [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) et [Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) — veuillez lire [CONTRIBUTING.md](../../CONTRIBUTING.md) avant d'ouvrir une PR. Moltskin restera **open source en permanence, sans module payant**, construit et maintenu avec la communauté.
 
-Rejoignez les **groupes WeChat Moltskin Browser** pour les discussions techniques et les retours (si le groupe 1 atteint le plafond de 200 membres par scan QR, scannez le groupe 2 ; si un code QR expire, ouvrez une issue pour une invitation renouvelée) :
+- **Communauté Discord** : rejoignez notre serveur Discord officiel sur **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)** pour échanger en direct sur les workflows Agent/MCP et les mises à jour.
+- **Groupes WeChat** : scannez ci-dessous pour les discussions techniques et les retours (si le groupe 1 atteint le plafond de 200 membres par scan QR, scannez le groupe 2 ; si un code QR expire, ouvrez une issue pour une invitation renouvelée) :
 
 <p align="center">
   <img src="../wechat-group-qr.png" width="210" alt="Code QR du groupe WeChat de développement Moltskin Browser 1">

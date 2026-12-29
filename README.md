@@ -21,6 +21,7 @@
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="OS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
+  <a href="https://discord.gg/KaRR3RXVB"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord Community"></a>
   <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
@@ -35,6 +36,7 @@
   <a href="#downloads-v1020">Downloads</a> ·
   <a href="#ai-agents-mcp--playwright">AI &amp; MCP</a> ·
   <a href="#documentation">Docs</a> ·
+  <a href="https://discord.gg/KaRR3RXVB">Discord</a> ·
   <a href="#community">Community</a>
 </p>
 
@@ -153,7 +155,8 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 Issues, feature suggestions, and Pull Requests are very welcome at [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) and [Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) — please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. Moltskin will remain **permanently open-source with zero paid add-ons**, built and maintained together with the community.
 
-Join the **Moltskin Browser WeChat Groups** for technical discussion and feedback (if Group 1 reaches the 200-member QR scan cap, scan Group 2; if a QR code expires, open an Issue for a refreshed invite):
+- **Discord Community**: Join our official Discord server at **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)** for real-time discussion, Agent/MCP workflows, and release updates.
+- **WeChat Groups**: Scan below for technical discussion and feedback (if Group 1 reaches the 200-member QR scan cap, scan Group 2; if a QR code expires, open an Issue for a refreshed invite):
 
 <p align="center">
   <img src="docs/wechat-group-qr.png" width="210" alt="Moltskin Browser WeChat Dev Group 1 QR Code">

@@ -9,7 +9,7 @@ Thanks for your interest in contributing to **Moltskin**! Moltskin is a local-fi
 ## Picking Up Work
 
 - **No formal issue assignment required**: For focused bug fixes, docs/i18n improvements, test coverage, or self-contained enhancements, comment on an existing [Issue](https://github.com/yushui2022/Moltskin-Browser/issues) (or open a draft PR directly) so others know it is in progress.
-- **Discuss big changes first**: Before proposing large architectural refactors, new C++ Chromium patches, or breaking API/schema changes, open a brief thread in [GitHub Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) or an Issue to align on design and scope.
+- **Discuss big changes first**: Before proposing large architectural refactors, new C++ Chromium patches, or breaking API/schema changes, open a brief thread in [GitHub Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions), an Issue, or our [Discord community](https://discord.gg/KaRR3RXVB) to align on design and scope.
 - **High-impact areas for contributors**:
   - Cross-platform host polish (`platforms/windows.py`, `platforms/linux.py`, `platforms/macos.py`)
   - Desktop panel UX & 19-language translations (`web/js/`, `web/i18n/*.json`)

@@ -9,7 +9,7 @@
 ## 如何认领与参与开发
 
 - **小改动无需等待分配（Assignment）**：对于明确的 Bug 修复、文档/多语言完善、补充单测或范围清晰的小型增强，可以直接在对应 [Issue](https://github.com/yushui2022/Moltskin-Browser/issues) 下留言说明，或直接提交 Draft PR，无需等待维护者手动分配。
-- **大型改动请先沟通**：如果你计划提交大范围架构重构、新增 Chromium C++ 补丁、或破坏性 API / 数据库结构变更，请先在 [GitHub Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) 或 Issue 中简述方案，避免返工。
+- **大型改动请先沟通**：如果你计划提交大范围架构重构、新增 Chromium C++ 补丁、或破坏性 API / 数据库结构变更，请先在 [GitHub Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions)、Issue 或官方 [Discord 社区](https://discord.gg/KaRR3RXVB) 中简述方案，避免返工。
 - **欢迎优先贡献的方向**：
   - 跨平台系统适配与体验打磨（`platforms/windows.py`、`platforms/linux.py`、`platforms/macos.py`）
   - 桌面面板交互优化与 19 语言翻译校对（`web/js/`、`web/i18n/*.json`）
