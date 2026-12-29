@@ -2,7 +2,7 @@
 
 # AI Agent 零面板自动部署与发帖派单手册
 
-> **阅读对象**：本文档专门写给 **Antigravity（`agy`）、Claude Code、OpenAI Codex、Cursor、Windsurf、OpenClaw** 等外部 AI Agent。当用户把 Moltskin 仓库地址发给你，希望你**直接帮他拉取部署、创建隔离指纹窗口、配置代理、采集选题或自动发帖/存草稿（无需人类苦点图形面板）**时，请直接按本手册执行。
+> **阅读对象**：本文档专门写给 **Antigravity（`agy`）、Claude Code、OpenAI Codex、DeepSeek Harness（`dsh`）、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、OpenClaw** 等外部 AI Agent。当用户把 Moltskin 仓库地址发给你，希望你**直接帮他拉取部署、创建隔离指纹窗口、配置代理、采集选题或自动发帖/存草稿（无需人类苦点图形面板）**时，请直接按本手册执行。
 
 ---
 

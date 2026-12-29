@@ -41,6 +41,7 @@ from ._browser_cli.commands import (  # noqa: F401
 )
 from ._browser_cli.installer import (  # noqa: F401
     AGENT_META,
+    AGENT_TARGET_ALIASES,
     _build_mcp_server_entry,
     _cmd_skill,
     _ensure_bin_dir_on_user_path,
@@ -51,6 +52,7 @@ from ._browser_cli.installer import (  # noqa: F401
     _link_or_copy_skill,
     _mcp_bin_path,
     _mcp_command_preview,
+    _mcp_commands_by_agent,
     _normalize_mcp_toolset,
     _resolve_skill_source_dir,
     _skill_bin_path,
@@ -60,6 +62,7 @@ from ._browser_cli.installer import (  # noqa: F401
     detect_agent_skills,
     install_mcp_configs,
     install_skills,
+    normalize_agent_targets,
     render_skill_guide,
     resolve_mcp_target_agents,
     sync_installed_skills_on_startup,

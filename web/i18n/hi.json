@@ -5929,7 +5929,11 @@
     "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "स्थानीय AI टूल के लिए स्किल और CLI पंजीकृत हो गए — Codex / Claude Code में उपयोग के लिए तैयार",
     "推荐主力": "अनुशंसित",
     "历史兼容内核（未含最新防关联补丁）": "पुराना संगतता कर्नेल (नवीनतम एंटी-डिटेक्ट पैच नहीं)",
-    "社区三群": "समूह 3"
+    "社区三群": "समूह 3",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：": "रिक्वेस्ट हेडर्स और हार्डवेयर रीडिंग सत्यापित करें। बाहरी कोडिंग एजेंट (Antigravity, Codex, Claude Code, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop) बिल्ट-इन MCP Server के माध्यम से सभी स्टेल्थ ऑटोमेशन टूल्स कॉल कर सकते हैं:",
+    "安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。": "moltskin-browser Skill और सीमित MCP टोकन इंस्टॉल करने के बाद Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline सीधे ब्राउज़र प्रोफ़ाइल चला सकते हैं। डिफ़ॉल्ट रूप से स्वतंत्र, निरस्त करने योग्य msk_ टोकन जारी होते हैं जो पासवर्ड वॉल्ट, API कुंजी या कुकी निर्यात नहीं पढ़ सकते।",
+    "Agent Skills 通用目录": "यूनिवर्सल Agent Skills निर्देशिका",
+    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "क्रॉस-एजेंट मानक (Codex / dsh / OpenCode / Amp द्वारा साझा)"
   },
   "tpl": [
     [

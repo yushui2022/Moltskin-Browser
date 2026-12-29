@@ -78,6 +78,36 @@ const AGENT_CTRL_META = {
     color: "#18181b",
     svg: `<img class="ag-ctrl-icon" src="/assets/agents/cursor.png" alt="Cursor">`,
   },
+  dsh: {
+    label: "DeepSeek Harness",
+    color: "#4d6bfe",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/deepseek.svg" alt="DeepSeek Harness">`,
+  },
+  opencode: {
+    label: "OpenCode",
+    color: "#111827",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/opencode.svg" alt="OpenCode">`,
+  },
+  gemini: {
+    label: "Gemini CLI",
+    color: "#4285f4",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/gemini.svg" alt="Gemini CLI">`,
+  },
+  windsurf: {
+    label: "Windsurf",
+    color: "#0ea5e9",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/windsurf.svg" alt="Windsurf">`,
+  },
+  cline: {
+    label: "Cline",
+    color: "#6366f1",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/cline.svg" alt="Cline">`,
+  },
+  openclaw: {
+    label: "OpenClaw",
+    color: "#f97316",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/openclaw.svg" alt="OpenClaw">`,
+  },
   moltskin: {
     label: "内置中控",
     color: "#4f46e5",

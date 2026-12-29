@@ -729,7 +729,7 @@
               </div>
             </div>
             <div class="panel-body">
-              <div class="st-row-desc" style="margin-bottom:10px;max-width:none">安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、Cursor 可直接操控多环境浏览器；默认签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。</div>
+              <div class="st-row-desc" style="margin-bottom:10px;max-width:none">安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。</div>
               <div id="agentSkillsList" class="km-list"></div>
             </div>
           </div>
@@ -1319,7 +1319,7 @@
           <div class="panel">
             <div class="panel-head"><span class="help-card-head"><span class="help-card-ico" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>指纹实测与 Antigravity / Codex / Claude MCP</span></div>
             <div class="panel-body" style="color:var(--muted);line-height:1.7">
-              <p style="margin:0">在任意指纹窗口中打开 <a class="runtime-link" href="/runtime.html" target="_blank" rel="noopener">当前浏览器实测页</a> 可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：</p>
+              <p style="margin:0">在任意指纹窗口中打开 <a class="runtime-link" href="/runtime.html" target="_blank" rel="noopener">当前浏览器实测页</a> 可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：</p>
               <div class="help-cmd">
                 <code class="mono" id="helpMcpCmd" translate="no">moltskin-browser install-skills --with-mcp</code>
                 <button class="btn small" type="button" id="helpCopyMcpBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>复制</button>

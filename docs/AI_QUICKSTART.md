@@ -2,7 +2,7 @@
 
 # AI Agent Zero-GUI Quickstart & Task Playbook
 
-> **Audience**: This document is written directly for **AI Coding Agents** (**Antigravity (`agy`)**, **Claude Code**, **OpenAI Codex**, **Cursor**, **Windsurf**, **OpenClaw**) when a user shares the Moltskin repository and asks you to install it, manage isolated multi-account environments, scrape data, or draft/publish posts **without asking the human to click through the GUI control panel**.
+> **Audience**: This document is written directly for **AI Coding Agents** (**Antigravity (`agy`)**, **Claude Code**, **OpenAI Codex**, **DeepSeek Harness (`dsh`)**, **OpenCode**, **Gemini CLI**, **Cursor**, **Windsurf**, **Cline**, **OpenClaw**) when a user shares the Moltskin repository and asks you to install it, manage isolated multi-account environments, scrape data, or draft/publish posts **without asking the human to click through the GUI control panel**.
 
 ---
 

@@ -3,28 +3,160 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import sys
 from typing import Any
 
 from . import _facade_attr
+from .mcp_formats import (
+    inspect_mcp_config as _inspect_mcp_config,
+    remove_mcp_config_entry as _remove_mcp_config_entry,
+    write_mcp_config_entry as _write_mcp_config_entry,
+)
 from .schema import ROOT, SKILL_SOURCE_DIR, _PACKAGED_SKILL_DIR
 
 # ---- Skill & MCP installer --------------------------------------------------
 
 AGENT_META: tuple[dict[str, Any], ...] = (
-    {"id": "claude", "name": "Claude Code", "home_dir": ".claude", "mcp_format": "json"},
-    {"id": "codex", "name": "Codex CLI", "home_dir": ".codex", "alt_home_dirs": (".agents",), "mcp_format": "toml"},
-    {"id": "antigravity", "name": "Antigravity", "home_dir": ".gemini", "mcp_format": "json"},
-    {"id": "cursor", "name": "Cursor", "home_dir": ".cursor", "mcp_format": "json"},
-    {"id": "windsurf", "name": "Windsurf", "home_dir": ".codeium/windsurf", "mcp_format": "json"},
-    {"id": "openclaw", "name": "OpenClaw", "home_dir": ".openclaw", "mcp_format": ""},
+    {
+        "id": "claude",
+        "name": "Claude Code",
+        "home_dir": ".claude",
+        "alt_home_dirs": (".claude.json",),
+        "cli_bins": ("claude",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "codex",
+        "name": "Codex CLI",
+        "home_dir": ".codex",
+        "cli_bins": ("codex",),
+        "skill_supported": True,
+        "mcp_format": "toml",
+    },
+    {
+        "id": "antigravity",
+        "name": "Antigravity",
+        "home_dir": ".gemini/antigravity",
+        "alt_home_dirs": (".gemini/config",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "dsh",
+        "name": "DeepSeek Harness (dsh)",
+        "home_dir": ".dsh",
+        "cli_bins": ("dsh",),
+        "skill_supported": True,
+        "mcp_format": "cordis_yaml",
+    },
+    {
+        "id": "opencode",
+        "name": "OpenCode",
+        "home_dir": ".config/opencode",
+        "cli_bins": ("opencode",),
+        "skill_supported": True,
+        "mcp_format": "opencode_json",
+    },
+    {
+        "id": "gemini",
+        "name": "Gemini CLI",
+        "home_dir": ".gemini/settings.json",
+        "alt_home_dirs": (".gemini/skills", ".gemini/oauth_creds.json", ".gemini/google_accounts.json"),
+        "cli_bins": ("gemini",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "cursor",
+        "name": "Cursor",
+        "home_dir": ".cursor",
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "windsurf",
+        "name": "Windsurf",
+        "home_dir": ".codeium/windsurf",
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "cline",
+        "name": "Cline",
+        "home_dir": ".cline",
+        "cli_bins": ("cline",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "claude-desktop",
+        "name": "Claude Desktop",
+        "home_dir": "",
+        "skill_supported": False,
+        "mcp_format": "json",
+    },
+    {
+        "id": "openclaw",
+        "name": "OpenClaw",
+        "home_dir": ".openclaw",
+        "cli_bins": ("openclaw",),
+        "skill_supported": True,
+        "mcp_format": "",
+    },
+    {
+        "id": "agents",
+        "name": "Agent Skills 通用目录",
+        "home_dir": ".agents",
+        "skill_supported": True,
+        "is_universal": True,
+        "mcp_format": "",
+    },
 )
+
+AGENT_TARGET_ALIASES: dict[str, str] = {
+    "claude-code": "claude",
+    "claude_code": "claude",
+    "claudecode": "claude",
+    "codex-cli": "codex",
+    "codex_cli": "codex",
+    "agy": "antigravity",
+    "dsh-harness": "dsh",
+    "dsh_harness": "dsh",
+    "deepseek": "dsh",
+    "deepseek-harness": "dsh",
+    "deepseek_harness": "dsh",
+    "open-code": "opencode",
+    "open_code": "opencode",
+    "gemini-cli": "gemini",
+    "gemini_cli": "gemini",
+    "claude_desktop": "claude-desktop",
+    "claudedesktop": "claude-desktop",
+    "universal": "agents",
+    "agent-skills": "agents",
+    "agent_skills": "agents",
+}
+
+
+def normalize_agent_targets(targets: list[str] | None) -> list[str] | None:
+    """Normalize and deduplicate agent target IDs, expanding friendly aliases."""
+    if targets is None:
+        return None
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in targets:
+        key = str(raw or "").strip().lower()
+        if not key:
+            continue
+        canonical = AGENT_TARGET_ALIASES.get(key, key)
+        if canonical not in seen:
+            seen.add(canonical)
+            out.append(canonical)
+    return out
 
 
 def _resolve_skill_source_dir() -> Path:
@@ -36,35 +168,120 @@ def _resolve_skill_source_dir() -> Path:
     return _facade_attr("SKILL_SOURCE_DIR", SKILL_SOURCE_DIR)
 
 
+def _dsh_home_dir(home: Path | None = None) -> Path:
+    if home is None:
+        env_home = os.environ.get("DSH_HOME", "").strip()
+        if env_home:
+            return Path(env_home).expanduser()
+        return Path.home() / ".dsh"
+    return home / ".dsh"
+
+
+def _opencode_mcp_config_path(h: Path) -> Path:
+    base = h / ".config" / "opencode"
+    if (base / "opencode.json").is_file():
+        return base / "opencode.json"
+    if (base / "opencode.jsonc").is_file():
+        return base / "opencode.jsonc"
+    return base / "opencode.json"
+
+
+def _cline_vscode_storage_dir(h: Path, *, use_env: bool = False) -> Path:
+    if sys.platform == "darwin":
+        return h / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"
+    if sys.platform == "win32":
+        appdata = Path(os.environ["APPDATA"]) if (use_env and os.environ.get("APPDATA")) else (h / "AppData" / "Roaming")
+        return appdata / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"
+    return h / ".config" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"
+
+
+def _cline_mcp_config_path(h: Path, *, use_env: bool = False) -> Path:
+    cli_path = h / ".cline" / "data" / "settings" / "cline_mcp_settings.json"
+    if cli_path.is_file():
+        return cli_path
+    vs_dir = _cline_vscode_storage_dir(h, use_env=use_env)
+    if vs_dir.exists():
+        return vs_dir / "settings" / "cline_mcp_settings.json"
+    return cli_path
+
+
+def _claude_desktop_dir(h: Path, *, use_env: bool = False) -> Path:
+    if sys.platform == "darwin":
+        return h / "Library" / "Application Support" / "Claude"
+    if sys.platform == "win32":
+        appdata = Path(os.environ["APPDATA"]) if (use_env and os.environ.get("APPDATA")) else (h / "AppData" / "Roaming")
+        return appdata / "Claude"
+    return h / ".config" / "Claude"
+
+
 def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
     h = home or Path.home()
+    dsh_home = _dsh_home_dir(home)
     return {
         "claude": h / ".claude" / "skills" / "moltskin-browser",
         "codex": h / ".codex" / "skills" / "moltskin-browser",
         "antigravity": h / ".gemini" / "config" / "skills" / "moltskin-browser",
+        "dsh": dsh_home / "skills" / "moltskin-browser",
+        "opencode": h / ".config" / "opencode" / "skills" / "moltskin-browser",
+        "gemini": h / ".gemini" / "skills" / "moltskin-browser",
         "cursor": h / ".cursor" / "skills" / "moltskin-browser",
         "windsurf": h / ".codeium" / "windsurf" / "skills" / "moltskin-browser",
+        "cline": h / ".cline" / "skills" / "moltskin-browser",
         "openclaw": h / ".openclaw" / "skills" / "moltskin-browser",
+        "agents": h / ".agents" / "skills" / "moltskin-browser",
     }
 
 
 def _extra_skill_targets(home: Path | None = None) -> dict[str, list[Path]]:
-    """Additional modern Agent Skills paths mirrored on install (e.g. Codex ~/.agents/skills)."""
+    """Additional shared Agent Skills paths mirrored on install (~/.agents/skills)."""
     h = home or Path.home()
+    shared = h / ".agents" / "skills" / "moltskin-browser"
     return {
-        "codex": [h / ".agents" / "skills" / "moltskin-browser"],
+        "codex": [shared],
+        "dsh": [shared],
+        "opencode": [shared],
     }
 
 
 def default_mcp_config_paths(home: Path | None = None) -> dict[str, Path]:
     h = home or Path.home()
+    use_env = home is None
     return {
         "claude": h / ".claude.json",
         "codex": h / ".codex" / "config.toml",
         "antigravity": h / ".gemini" / "antigravity" / "mcp_config.json",
+        "dsh": _dsh_home_dir(home) / "cordis.patch.yml",
+        "opencode": _opencode_mcp_config_path(h),
+        "gemini": h / ".gemini" / "settings.json",
         "cursor": h / ".cursor" / "mcp.json",
         "windsurf": h / ".codeium" / "windsurf" / "mcp_config.json",
+        "cline": _cline_mcp_config_path(h, use_env=use_env),
+        "claude-desktop": _claude_desktop_dir(h, use_env=use_env) / "claude_desktop_config.json",
     }
+
+
+def _is_agent_detected(meta: dict[str, Any], h: Path, *, home_is_default: bool) -> bool:
+    aid = meta["id"]
+    if aid == "dsh":
+        dsh_home = _dsh_home_dir(None if home_is_default else h)
+        if dsh_home.exists():
+            return True
+    elif aid == "claude-desktop":
+        return _claude_desktop_dir(h, use_env=home_is_default).exists()
+    elif aid == "cline":
+        if (h / ".cline").exists() or _cline_vscode_storage_dir(h, use_env=home_is_default).exists():
+            return True
+    else:
+        home_dir = str(meta.get("home_dir") or "")
+        if home_dir and (h / home_dir).exists():
+            return True
+        if any((h / d).exists() for d in meta.get("alt_home_dirs", ())):
+            return True
+    if home_is_default:
+        for cmd in meta.get("cli_bins", ()):
+            if shutil.which(cmd):
+                return True
+    return False
 
 
 def _skill_bin_path(home: Path) -> Path:
@@ -80,18 +297,19 @@ def _mcp_bin_path(home: Path) -> Path:
 def _write_cli_wrapper(bin_path: Path, module_name: str) -> None:
     bin_path.parent.mkdir(parents=True, exist_ok=True)
     py_exec = _facade_attr("_find_python_executable", _find_python_executable)()
+    root_dir = _facade_attr("ROOT", ROOT)
     py_home = os.environ.get("PYTHONHOME", "")
     ld_lib = os.environ.get("LD_LIBRARY_PATH", "")
     if sys.platform == "win32":
         wrapper = (
             "@echo off\r\n"
             "chcp 65001 >nul\r\n"
-            f'set "PYTHONPATH={_facade_attr("ROOT", ROOT)};%PYTHONPATH%"\r\n'
+            f'set "PYTHONPATH={root_dir};%PYTHONPATH%"\r\n'
             f'"{py_exec}" -m {module_name} %*\r\n'
         )
         bin_path.write_text(wrapper, encoding="utf-8", newline="")
     else:
-        lines = ["#!/usr/bin/env bash", "set -euo pipefail", f'export PYTHONPATH="{ROOT}:${{PYTHONPATH:-}}"']
+        lines = ["#!/usr/bin/env bash", "set -euo pipefail", f'export PYTHONPATH="{root_dir}:${{PYTHONPATH:-}}"']
         if py_home:
             lines.append(f'export PYTHONHOME="{py_home}"')
         if ld_lib:
@@ -106,61 +324,6 @@ def _normalize_mcp_toolset(toolset: str | None, *, default: str = "safe") -> str
     if val in ("safe", "core", "full"):
         return val
     return default
-
-
-def _inspect_mcp_config(agent_id: str, cfg_path: Path) -> dict[str, Any]:
-    empty = {"installed": False, "toolset": "", "scoped": False, "token_prefix": ""}
-    if not cfg_path.is_file():
-        return empty
-    try:
-        raw = cfg_path.read_text(encoding="utf-8")
-    except OSError:
-        return empty
-    if agent_id == "codex":
-        m_sec = re.search(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n(.*?)(?=^\[|\Z)", raw)
-        if not m_sec:
-            return empty
-        body = m_sec.group(1)
-        m_ts = re.search(r'"--toolset"\s*,\s*"(safe|core|full)"', body)
-        toolset = m_ts.group(1) if m_ts else "full"
-        m_env = re.search(r"(?ms)^\[mcp_servers\.moltskin\.env\]\s*\n(.*?)(?=^\[|\Z)", raw)
-        tok = ""
-        if m_env:
-            m_tok = re.search(r'^\s*MOLTSKIN_TOKEN\s*=\s*"([^"]+)"', m_env.group(1), re.MULTILINE)
-            if m_tok:
-                tok = m_tok.group(1).strip()
-        scoped = tok.startswith("msk_")
-        return {
-            "installed": True,
-            "toolset": toolset,
-            "scoped": scoped,
-            "token_prefix": tok[:12] if scoped else "",
-        }
-    try:
-        data = json.loads(raw) if raw.strip() else {}
-    except ValueError:
-        return empty
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    entry = servers.get("moltskin") if isinstance(servers, dict) else None
-    if not isinstance(entry, dict):
-        return empty
-    args_list = entry.get("args") if isinstance(entry.get("args"), list) else []
-    toolset = "full"
-    for i, item in enumerate(args_list):
-        if item == "--toolset" and i + 1 < len(args_list):
-            cand = str(args_list[i + 1]).strip().lower()
-            if cand in ("safe", "core", "full"):
-                toolset = cand
-            break
-    env_dict = entry.get("env") if isinstance(entry.get("env"), dict) else {}
-    tok = str(env_dict.get("MOLTSKIN_TOKEN") or "").strip()
-    scoped = tok.startswith("msk_")
-    return {
-        "installed": True,
-        "toolset": toolset,
-        "scoped": scoped,
-        "token_prefix": tok[:12] if scoped else "",
-    }
 
 
 def _is_mcp_configured(agent_id: str, cfg_path: Path) -> bool:
@@ -194,37 +357,54 @@ def _mcp_command_preview(home: Path, *, toolset: str = "safe") -> str:
     if mcp_bin.exists():
         return f'claude mcp add moltskin -- "{mcp_bin}" --toolset {eff_toolset} --auto-start'
     py_exec = _facade_attr("_find_python_executable", _find_python_executable)()
-    mcp_script = ROOT / "moltskin" / "services" / "core" / "mcp_server.py"
+    mcp_script = _facade_attr("ROOT", ROOT) / "moltskin" / "services" / "core" / "mcp_server.py"
     return f'claude mcp add moltskin -- "{py_exec}" "{mcp_script}" --toolset {eff_toolset} --auto-start'
+
+
+def _mcp_commands_by_agent(home: Path, *, toolset: str = "safe") -> dict[str, str]:
+    eff_toolset = _normalize_mcp_toolset(toolset, default="safe")
+    return {
+        "all": f"moltskin-browser install-skills --with-mcp --toolset {eff_toolset}",
+        "claude": _mcp_command_preview(home, toolset=eff_toolset),
+        "codex": f"moltskin-browser install-skills --targets codex --with-mcp --toolset {eff_toolset}",
+        "dsh": f"moltskin-browser install-skills --targets dsh --with-mcp --toolset {eff_toolset}",
+        "opencode": f"moltskin-browser install-skills --targets opencode --with-mcp --toolset {eff_toolset}",
+        "gemini": f"moltskin-browser install-skills --targets gemini --with-mcp --toolset {eff_toolset}",
+        "cline": f"moltskin-browser install-skills --targets cline --with-mcp --toolset {eff_toolset}",
+        "claude-desktop": f"moltskin-browser install-mcp --targets claude-desktop --toolset {eff_toolset}",
+    }
 
 
 def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
     h = home or Path.home()
+    home_is_default = home is None
     src_dir = _resolve_skill_source_dir()
     src_skill = src_dir / "SKILL.md"
     src_bytes = src_skill.read_bytes() if src_skill.is_file() else b""
-    targets = default_skill_targets(h)
-    extras = _extra_skill_targets(h)
-    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(h)
+    targets = default_skill_targets(home)
+    extras = _extra_skill_targets(home)
+    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(home)
     bin_path = _skill_bin_path(h)
     mcp_bin = _mcp_bin_path(h)
     agents: list[dict[str, Any]] = []
     for meta in AGENT_META:
         aid = meta["id"]
-        dest = targets[aid]
+        skill_supported = bool(meta.get("skill_supported", True))
+        dest = targets.get(aid) if skill_supported else None
         extra_list = extras.get(aid, [])
-        detected = (h / meta["home_dir"]).exists() or any((h / d).exists() for d in meta.get("alt_home_dirs", ()))
-        symlink_broken = dest.is_symlink() and not dest.exists()
-        dest_skill = dest / "SKILL.md"
-        installed = dest_skill.is_file()
+        detected = _is_agent_detected(meta, h, home_is_default=home_is_default)
+        symlink_broken = bool(dest is not None and dest.is_symlink() and not dest.exists())
+        dest_skill = (dest / "SKILL.md") if dest is not None else None
+        installed = bool(dest_skill is not None and dest_skill.is_file())
         outdated = False
-        if installed and src_bytes and not dest.is_symlink():
+        if installed and dest is not None and dest_skill is not None and src_bytes and not dest.is_symlink():
             try:
                 outdated = dest_skill.read_bytes() != src_bytes
             except OSError:
                 outdated = False
         mcp_cfg = mcp_paths.get(aid)
-        mcp_supported = bool(meta.get("mcp_format")) and mcp_cfg is not None
+        mcp_format = str(meta.get("mcp_format") or "")
+        mcp_supported = bool(mcp_format) and mcp_cfg is not None
         mcp_info = (
             _inspect_mcp_config(aid, mcp_cfg)
             if (mcp_supported and mcp_cfg is not None)
@@ -235,12 +415,15 @@ def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
                 "id": aid,
                 "name": meta["name"],
                 "detected": detected,
+                "skill_supported": skill_supported,
+                "is_universal": bool(meta.get("is_universal", False)),
                 "installed": installed,
                 "skill_outdated": outdated,
                 "symlink_broken": symlink_broken,
-                "skill_path": str(dest),
+                "skill_path": str(dest) if dest is not None else "",
                 "extra_skill_paths": [str(p) for p in extra_list],
                 "mcp_supported": mcp_supported,
+                "mcp_format": mcp_format,
                 "mcp_installed": bool(mcp_info["installed"]),
                 "mcp_toolset": str(mcp_info["toolset"]),
                 "mcp_scoped": bool(mcp_info["scoped"]),
@@ -256,13 +439,15 @@ def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
         "mcp_bin_path": str(mcp_bin),
         "mcp_bin_installed": mcp_bin.exists(),
         "mcp_command": _mcp_command_preview(h),
+        "mcp_commands": _mcp_commands_by_agent(h),
         "agents": agents,
     }
 
 
 def _find_python_executable() -> str:
+    root_dir = _facade_attr("ROOT", ROOT)
     for rel in ((".venv", "bin", "python"), (".venv", "Scripts", "python.exe")):
-        venv_py = ROOT.joinpath(*rel)
+        venv_py = root_dir.joinpath(*rel)
         if venv_py.exists():
             return str(venv_py)
     return sys.executable
@@ -358,17 +543,18 @@ def install_skills(
     all_targets = default_skill_targets(home)
     extras = _extra_skill_targets(home)
     h = home or Path.home()
+    home_is_default = home is None
     meta_by_id = {m["id"]: m for m in AGENT_META}
-    if targets:
-        selected = {k: all_targets[k] for k in targets if k in all_targets}
+    norm_targets = normalize_agent_targets(targets)
+    if norm_targets is not None:
+        selected = {k: all_targets[k] for k in norm_targets if k in all_targets}
     else:
-        # Always install for claude, codex, antigravity; include others when their home config dir exists.
+        # Always install core defaults (claude, codex, antigravity) plus any detected local coding agent.
         selected = {
             k: v
             for k, v in all_targets.items()
             if k in ("claude", "codex", "antigravity")
-            or (h / meta_by_id[k]["home_dir"]).exists()
-            or any((h / d).exists() for d in meta_by_id[k].get("alt_home_dirs", ()))
+            or _is_agent_detected(meta_by_id[k], h, home_is_default=home_is_default)
         }
 
     installed: dict[str, str] = {}
@@ -407,16 +593,17 @@ def resolve_mcp_target_agents(
 ) -> list[str]:
     """Return the exact agent IDs that ``install_mcp_configs`` will configure."""
     h = home or Path.home()
-    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(h)
+    home_is_default = home is None
+    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(home)
     meta_by_id = {m["id"]: m for m in AGENT_META}
-    if targets:
-        return [k for k in mcp_paths if k in targets]
+    norm_targets = normalize_agent_targets(targets)
+    if norm_targets is not None:
+        return [k for k in mcp_paths if k in norm_targets]
     return [
         k
         for k in mcp_paths
-        if (h / meta_by_id[k]["home_dir"]).exists()
-        or any((h / d).exists() for d in meta_by_id[k].get("alt_home_dirs", ()))
-        or k in ("claude", "codex", "antigravity")
+        if k in ("claude", "codex", "antigravity")
+        or (k in meta_by_id and _is_agent_detected(meta_by_id[k], h, home_is_default=home_is_default))
     ]
 
 
@@ -424,19 +611,31 @@ def install_mcp_configs(
     *,
     targets: list[str] | None = None,
     home: Path | None = None,
-    toolset: str = "core",
+    toolset: str = "safe",
     auto_start: bool = True,
     tokens_by_agent: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Safely register Moltskin MCP server into Antigravity, Codex, Claude Code, Cursor & Windsurf configs."""
+    """Safely register Moltskin MCP server into supported Coding Agent configs."""
     h = home or Path.home()
-    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(h)
-    selected_ids = _facade_attr("resolve_mcp_target_agents", resolve_mcp_target_agents)(targets=targets, home=h)
+    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(home)
+    norm_targets = normalize_agent_targets(targets)
+    selected_ids = _facade_attr("resolve_mcp_target_agents", resolve_mcp_target_agents)(
+        targets=norm_targets, home=home
+    )
     selected = {k: mcp_paths[k] for k in selected_ids if k in mcp_paths}
-    eff_toolset = _normalize_mcp_toolset(toolset, default="core")
-    tok_map = tokens_by_agent or {}
+    eff_toolset = _normalize_mcp_toolset(toolset, default="safe")
+    raw_tok_map = tokens_by_agent or {}
+    tok_map: dict[str, str] = {}
+    for k, v in raw_tok_map.items():
+        if k == "*":
+            tok_map["*"] = v
+        else:
+            canon = AGENT_TARGET_ALIASES.get(str(k).strip().lower(), str(k).strip().lower())
+            tok_map[canon] = v
 
-    base_entry = _facade_attr("_build_mcp_server_entry", _build_mcp_server_entry)(h, toolset=eff_toolset, auto_start=auto_start)
+    base_entry = _facade_attr("_build_mcp_server_entry", _build_mcp_server_entry)(
+        h, toolset=eff_toolset, auto_start=auto_start
+    )
     configured: dict[str, str] = {}
     for aid, cfg_path in selected.items():
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
@@ -444,41 +643,7 @@ def install_mcp_configs(
         agent_entry = _facade_attr("_build_mcp_server_entry", _build_mcp_server_entry)(
             h, toolset=eff_toolset, auto_start=auto_start, token=agent_tok or None
         )
-        if aid == "codex":
-            existing = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
-            args_toml = ", ".join(json.dumps(a) for a in agent_entry["args"])
-            block = (
-                "[mcp_servers.moltskin]\n"
-                f"command = {json.dumps(agent_entry['command'])}\n"
-                f"args = [{args_toml}]\n"
-            )
-            if agent_tok:
-                block += (
-                    "\n[mcp_servers.moltskin.env]\n"
-                    f"MOLTSKIN_TOKEN = {json.dumps(agent_tok)}\n"
-                )
-            # Strip any prior [mcp_servers.moltskin] and [mcp_servers.moltskin.env] blocks idempotently
-            cleaned = re.sub(r"(?ms)^\[mcp_servers\.moltskin\.env\]\s*\n.*?(?=^\[|\Z)", "", existing)
-            section_re = re.compile(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n.*?(?=^\[|\Z)")
-            if section_re.search(cleaned):
-                updated = section_re.sub(lambda _m: block + "\n", cleaned, count=1)
-            else:
-                updated = cleaned.rstrip() + ("\n\n" if cleaned.strip() else "") + block
-            cfg_path.write_text(updated, encoding="utf-8")
-        else:
-            data: dict[str, Any] = {}
-            if cfg_path.is_file():
-                raw = cfg_path.read_text(encoding="utf-8").strip()
-                if raw:
-                    parsed = json.loads(raw)
-                    if isinstance(parsed, dict):
-                        data = parsed
-            servers = data.get("mcpServers")
-            if not isinstance(servers, dict):
-                servers = {}
-                data["mcpServers"] = servers
-            servers["moltskin"] = dict(agent_entry)
-            cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _write_mcp_config_entry(aid, cfg_path, agent_entry, agent_tok)
         if agent_tok and sys.platform != "win32":
             try:
                 cfg_path.chmod(0o600)
@@ -489,8 +654,20 @@ def install_mcp_configs(
         "configured": configured,
         "entry": base_entry,
         "toolset": eff_toolset,
-        "scoped_agents": sorted(aid for aid in configured if str(tok_map.get(aid) or tok_map.get("*") or "").startswith("msk_")),
+        "scoped_agents": sorted(
+            aid for aid in configured if str(tok_map.get(aid) or tok_map.get("*") or "").startswith("msk_")
+        ),
     }
+
+
+def _unlink_or_rmtree(dest: Path) -> bool:
+    if dest.is_symlink():
+        dest.unlink(missing_ok=True)
+        return True
+    if dest.is_dir():
+        shutil.rmtree(dest, ignore_errors=True)
+        return True
+    return False
 
 
 def uninstall_skills(
@@ -499,37 +676,48 @@ def uninstall_skills(
     home: Path | None = None,
     remove_mcp: bool = False,
 ) -> dict[str, Any]:
-    h = home or Path.home()
-    all_targets = default_skill_targets(h)
-    extras = _extra_skill_targets(h)
-    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(h)
-    names = [t for t in (targets or list(all_targets.keys())) if t in all_targets]
+    all_targets = default_skill_targets(home)
+    extras = _extra_skill_targets(home)
+    mcp_paths = _facade_attr("default_mcp_config_paths", default_mcp_config_paths)(home)
+    norm_targets = normalize_agent_targets(targets)
+    all_known = list(dict.fromkeys([*all_targets.keys(), *mcp_paths.keys()]))
+    names = [t for t in (norm_targets if norm_targets is not None else all_known) if t in all_targets or t in mcp_paths]
+    name_set = set(names)
     removed: list[str] = []
     removed_mcp: list[str] = []
+
+    # 1. Remove each target's primary skill directory first.
     for name in names:
-        for dest in [all_targets[name], *extras.get(name, [])]:
-            if dest.is_symlink():
-                dest.unlink(missing_ok=True)
-                removed.append(str(dest))
-            elif dest.is_dir():
-                shutil.rmtree(dest, ignore_errors=True)
-                removed.append(str(dest))
-        if remove_mcp and name in mcp_paths and mcp_paths[name].is_file():
-            cfg_path = mcp_paths[name]
+        dest = all_targets.get(name)
+        if dest is not None and _unlink_or_rmtree(dest):
+            removed.append(str(dest))
+
+    # 2. Remove mirrored shared skill paths (e.g. ~/.agents/skills) only when no
+    #    remaining installed agent still relies on that mirror.
+    extra_candidates: list[Path] = []
+    for name in names:
+        for extra_dest in extras.get(name, []):
+            if extra_dest not in extra_candidates:
+                extra_candidates.append(extra_dest)
+    for extra_dest in extra_candidates:
+        still_needed = any(
+            other not in name_set
+            and extra_dest in extras.get(other, [])
+            and (all_targets[other] / "SKILL.md").is_file()
+            for other in all_targets
+        )
+        if not still_needed and _unlink_or_rmtree(extra_dest):
+            removed.append(str(extra_dest))
+
+    # 3. Optionally strip MCP server config entries.
+    if remove_mcp:
+        for name in names:
+            cfg_path = mcp_paths.get(name)
+            if cfg_path is None or not cfg_path.is_file():
+                continue
             try:
-                if name == "codex":
-                    raw = cfg_path.read_text(encoding="utf-8")
-                    updated = re.sub(r"(?ms)^\[mcp_servers\.moltskin\.env\]\s*\n.*?(?=^\[|\Z)", "", raw)
-                    updated = re.sub(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n.*?(?=^\[|\Z)", "", updated)
-                    if updated != raw:
-                        cfg_path.write_text(updated.rstrip() + "\n", encoding="utf-8")
-                        removed_mcp.append(str(cfg_path))
-                else:
-                    data = json.loads(cfg_path.read_text(encoding="utf-8"))
-                    if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and "moltskin" in data["mcpServers"]:
-                        del data["mcpServers"]["moltskin"]
-                        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                        removed_mcp.append(str(cfg_path))
+                if _remove_mcp_config_entry(name, cfg_path):
+                    removed_mcp.append(str(cfg_path))
             except Exception:  # noqa: BLE001
                 pass
     return {"removed": removed, "removed_mcp": removed_mcp}
@@ -548,14 +736,17 @@ def sync_installed_skills_on_startup(*, home: Path | None = None) -> dict[str, A
         return {"refreshed": [], "bin_refreshed": False}
     src_bytes = src_skill.read_bytes()
     h = home or Path.home()
-    all_targets = default_skill_targets(h)
-    extras = _extra_skill_targets(h)
+    all_targets = default_skill_targets(home)
+    extras = _extra_skill_targets(home)
     refreshed: list[str] = []
+    seen_refreshed: set[str] = set()
     for name, dest in all_targets.items():
-        paths = [dest, *extras.get(name, [])]
-        any_present = any(p.is_symlink() or (p / "SKILL.md").is_file() for p in paths)
-        if not any_present:
+        # Only consider an agent opted-in when its own primary skill path exists (or is a broken symlink),
+        # so a shared mirror like ~/.agents/skills never auto-installs unopted agents (e.g. dsh/opencode).
+        primary_present = dest.is_symlink() or (dest / "SKILL.md").is_file()
+        if not primary_present:
             continue
+        paths = [dest, *extras.get(name, [])]
         for p in paths:
             needs_refresh = (
                 (p.is_symlink() and not p.exists())
@@ -564,7 +755,10 @@ def sync_installed_skills_on_startup(*, home: Path | None = None) -> dict[str, A
             )
             if needs_refresh:
                 _link_or_copy_skill(src_dir, p)
-                refreshed.append(str(p))
+                p_str = str(p)
+                if p_str not in seen_refreshed:
+                    seen_refreshed.add(p_str)
+                    refreshed.append(p_str)
 
     bin_refreshed = False
     bin_path = _skill_bin_path(h)
@@ -615,5 +809,3 @@ def render_skill_guide() -> str:
 def _cmd_skill(_args: argparse.Namespace) -> int:
     print(render_skill_guide(), end="")
     return 0
-
-

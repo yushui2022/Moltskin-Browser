@@ -5929,7 +5929,11 @@
     "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "تم تسجيل المهارة وواجهة الأوامر لأدوات الذكاء الاصطناعي المحلية — جاهزة في Codex / Claude Code",
     "推荐主力": "موصى به",
     "历史兼容内核（未含最新防关联补丁）": "نواة توافق قديمة (لا تتضمن أحدث تصحيحات منع التتبع)",
-    "社区三群": "المجموعة 3"
+    "社区三群": "المجموعة 3",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：": "تحقق من ترويسات الطلب وقراءات العتاد. يمكن لوكلاء البرمجة الخارجيين (Antigravity، Codex، Claude Code، DeepSeek Harness (dsh)، OpenCode، Gemini CLI، Cursor، Windsurf، Cline، Claude Desktop) استدعاء جميع أدوات التحكم الخفي الـ عبر خادم MCP Server المدمج:",
+    "安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。": "بعد تثبيت Skill moltskin-browser ورمز MCP المقيّد، يمكن لـ Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline التحكم في المتصفحات مباشرة. يتم إصدار رموز msk_ مستقلة قابلة للإلغاء افتراضياً دون إمكانية قراءة خزنة كلمات المرور أو مفاتيح API أو تصدير ملفات تعريف الارتباط.",
+    "Agent Skills 通用目录": "دليل Agent Skills العام",
+    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "معيار مشترك بين الأدوات (Codex / dsh / OpenCode / Amp)"
   },
   "tpl": [
     [

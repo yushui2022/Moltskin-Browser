@@ -58,7 +58,10 @@ AUTOMATION_ACTIVE_WINDOW_SEC = 6.0
 _PASSIVE_AGENT_ACTIONS = frozenset({
     "status", "pages", "cdp", "cookies", "live", "live/session", "live/input", "live/control",
 })
-_KNOWN_AGENTS = frozenset({"antigravity", "claude", "codex", "cursor", "windsurf", "openclaw", "moltskin", "mcp", "cli"})
+_KNOWN_AGENTS = frozenset({
+    "antigravity", "claude", "codex", "dsh", "opencode", "gemini",
+    "cursor", "windsurf", "cline", "openclaw", "moltskin", "mcp", "cli",
+})
 _stats: dict[str, Any] = {
     "total_hibernations": 0,
     "auto_swaps": 0,
@@ -235,16 +238,24 @@ def normalize_agent_name(raw: str | None) -> str:
     val = (raw or "").strip().lower()
     if not val:
         return ""
-    if "antigravity" in val or "gemini" in val or val == "agy":
+    if "antigravity" in val or val == "agy":
         return "antigravity"
+    if "gemini" in val:
+        return "gemini"
     if "claude" in val:
         return "claude"
     if "codex" in val or "openai" in val:
         return "codex"
+    if val == "dsh" or "dsh" in val or "deepseek" in val:
+        return "dsh"
+    if "opencode" in val or "open-code" in val:
+        return "opencode"
     if "cursor" in val:
         return "cursor"
     if "windsurf" in val or "codeium" in val:
         return "windsurf"
+    if "cline" in val:
+        return "cline"
     if "openclaw" in val:
         return "openclaw"
     if "moltskin" in val:

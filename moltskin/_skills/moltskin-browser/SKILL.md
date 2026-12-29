@@ -1,6 +1,6 @@
 ---
 name: moltskin-browser
-description: Open and operate real Chromium browsers, fill forms, click buttons, take screenshots, extract page data, log in, test web apps, manage isolated multi-account / per-profile proxy anti-detect windows (Chromium 159/158/156), and run structured 11-platform data extraction (YouTube, X, TikTok, Instagram, LinkedIn, Amazon, Reddit, GitHub, Hacker News, Threads, Facebook) from Codex, Claude Code, Antigravity, Cursor, Windsurf, or OpenClaw. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context); pass --profile for isolated multi-account / proxy environments. After conversation compaction or app upgrades, run `moltskin-browser skill` to refresh the version-matched guide.
+description: Open and operate real Chromium browsers, fill forms, click buttons, take screenshots, extract page data, log in, test web apps, manage isolated multi-account / per-profile proxy anti-detect windows (Chromium 159/158/156), and run structured 11-platform data extraction (YouTube, X, TikTok, Instagram, LinkedIn, Amazon, Reddit, GitHub, Hacker News, Threads, Facebook) from Codex, Claude Code, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, or OpenClaw. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context); pass --profile for isolated multi-account / proxy environments. After conversation compaction or app upgrades, run `moltskin-browser skill` to refresh the version-matched guide.
 ---
 
 # Moltskin Browser (`moltskin-browser`)
@@ -125,11 +125,13 @@ log(snapshot_text(include_text=False))
 EOF
 ```
 
-## MCP Integration (One-Click for Antigravity, Codex, Claude Code, Cursor & Windsurf)
+## MCP Integration (One-Click for Antigravity, Codex, Claude Code, DeepSeek Harness, OpenCode, Gemini CLI, Cursor, Windsurf, Cline & Claude Desktop)
 
 ```bash
 # Install Skills + least-privilege MCP config (`--toolset safe --auto-start` + scoped `msk_` token)
 moltskin-browser install-skills --with-mcp
+# Or target specific agents (e.g. DeepSeek Harness dsh Cordis YAML, OpenCode JSON, Gemini CLI, Cline, ~/.agents/skills)
+moltskin-browser install-skills --targets dsh,opencode,gemini --with-mcp
 # Or run MCP server directly (`safe` least-privilege / `core` dev / `full` + plugin workbenches)
 moltskin mcp --toolset safe --auto-start
 moltskin mcp --toolset full --auto-start   # unlocks AI Account Pool (Muse/ChatGPT/Claude) + Social Calendar MCP tools

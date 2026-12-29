@@ -324,7 +324,8 @@ def agent_icon_png(name: str):
 
 AI_PROVIDER_LOGOS = frozenset({
     "deepseek", "openai", "claude", "gemini", "qwen", "doubao", "kimi", "zhipu", "grok",
-    "openrouter", "siliconcloud", "aihubmix", "ai302", "newapi", "ollama", "lmstudio", "vllm", "windsurf", "openclaw",
+    "openrouter", "siliconcloud", "aihubmix", "ai302", "newapi", "ollama", "lmstudio", "vllm",
+    "windsurf", "openclaw", "opencode", "cline", "agents",
 })
 
 

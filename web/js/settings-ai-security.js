@@ -2,15 +2,24 @@ const AGENT_LOGO_SRC = {
   claude: "/assets/agents/claude.png",
   codex: "/assets/agents/codex.png",
   antigravity: "/assets/agents/antigravity.png",
+  dsh: "/assets/ai-providers/deepseek.svg",
+  opencode: "/assets/ai-providers/opencode.svg",
+  gemini: "/assets/ai-providers/gemini.svg",
   cursor: "/assets/agents/cursor.png",
   windsurf: "/assets/ai-providers/windsurf.svg",
+  cline: "/assets/ai-providers/cline.svg",
+  "claude-desktop": "/assets/agents/claude.png",
   openclaw: "/assets/ai-providers/openclaw.svg",
+  agents: "/assets/ai-providers/agents.svg",
 };
+const AGENT_MONO_IDS = new Set(["windsurf", "opencode", "cline", "agents"]);
 function agentLogoImg(a) {
   const src = AGENT_LOGO_SRC[a?.id];
-  if (src) return `<img src="${src}" alt="" width="22" height="22" loading="lazy" class="${a.id === "windsurf" ? "is-mono" : ""}">`;
+  if (src) return `<img src="${src}" alt="" width="22" height="22" loading="lazy" class="${AGENT_MONO_IDS.has(a.id) ? "is-mono" : ""}">`;
   return `<span class="km-logo-txt">${esc(String(a?.name || "?").slice(0, 1).toUpperCase())}</span>`;
 }
+
+let _lastDetectedAgentIds = [];
 
 function renderAgentSkillsList(data) {
   const box = $("agentSkillsList");
@@ -19,6 +28,7 @@ function renderAgentSkillsList(data) {
     $("helpMcpCmd").textContent = data.mcp_command;
   }
   const agents = Array.isArray(data?.agents) ? data.agents : [];
+  _lastDetectedAgentIds = agents.filter((a) => a.detected && !a.is_universal).map((a) => a.id);
   if (!agents.length) {
     box.innerHTML = `<div class="st-row-desc">暂无可检测的外部 Agent</div>`;
     return;
@@ -27,16 +37,21 @@ function renderAgentSkillsList(data) {
     ? `<div class="st-row-desc" style="margin-bottom:8px;color:var(--warn)">提示：CLI 入口已写入 <code class="mono">${esc(data.bin_path || "~/.local/bin/moltskin-browser")}</code>，如终端提示找不到命令，请将 <code class="mono">~/.local/bin</code> 加入系统 PATH。</div>`
     : "";
   const toolsetLabels = { safe: "最小权限", core: "标准权限", full: "完整权限" };
+  const formatLabels = { cordis_yaml: "Cordis YAML", opencode_json: "OpenCode JSON", toml: "TOML" };
   box.innerHTML = pathWarn + agents.map(a => {
+    const skillSupported = a.skill_supported !== false;
     const legacyMaster = Boolean(a.mcp_installed && !a.mcp_scoped);
-    const dotClass = a.installed
-      ? (a.skill_outdated || a.symlink_broken || legacyMaster ? "warn" : "ok")
+    const hasActiveState = skillSupported ? a.installed : a.mcp_installed;
+    const dotClass = hasActiveState
+      ? ((skillSupported && (a.skill_outdated || a.symlink_broken)) || legacyMaster ? "warn" : "ok")
       : "";
-    const skillBtn = a.installed
-      ? (a.skill_outdated || a.symlink_broken
-        ? `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">更新 Skill</button>`
-        : `<span class="km-state ok">Skill 已接入</span>`)
-      : `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">安装 Skill</button>`;
+    const skillBtn = !skillSupported
+      ? ""
+      : (a.installed
+        ? (a.skill_outdated || a.symlink_broken
+          ? `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">更新 Skill</button>`
+          : `<span class="km-state ok">Skill 已接入</span>`)
+        : `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">安装 Skill</button>`);
     let mcpBtn = "";
     let secPill = "";
     if (a.mcp_supported) {
@@ -55,10 +70,14 @@ function renderAgentSkillsList(data) {
         mcpBtn = `<button class="btn small" type="button" style="margin-left:6px" data-agent-mcp-install="${esc(a.id)}">安全接入 MCP</button>`;
       }
     }
-    const hint = a.detected ? "已检测到本机配置目录" : "未检测到配置目录（点击安装会自动创建）";
+    const fmtTag = formatLabels[a.mcp_format] ? ` · ${formatLabels[a.mcp_format]}` : (!skillSupported ? " · 仅 MCP" : "");
+    const hint = a.is_universal
+      ? "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）"
+      : (a.detected ? `已检测到本机配置${fmtTag}` : `未检测到配置目录（点击安装会自动创建）${fmtTag}`);
     const extraInfo = Array.isArray(a.extra_skill_paths) && a.extra_skill_paths.length
       ? ` · 同步 ${a.extra_skill_paths.join(", ")}`
       : "";
+    const primaryPath = skillSupported ? (a.skill_path || "") : (a.mcp_config_path || "");
     return `
       <div class="km-row">
         <div class="km-main">
@@ -69,7 +88,7 @@ function renderAgentSkillsList(data) {
               ${secPill}
               <span class="km-channel">${esc(hint)}</span>
             </div>
-            <div class="km-desc mono">${esc((a.skill_path || "") + extraInfo)}</div>
+            <div class="km-desc mono">${esc(primaryPath + extraInfo)}</div>
           </div>
         </div>
         <div class="km-act">${skillBtn}${mcpBtn}</div>
@@ -103,7 +122,7 @@ function renderAiDiscoverBanner(data) {
   const banner = $("aiDiscoverBanner");
   if (!banner) return;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
-  const missing = agents.filter((a) => a.detected && !a.installed);
+  const missing = agents.filter((a) => a.detected && a.skill_supported !== false && !a.is_universal && !a.installed);
   _aiDiscoverMissingIds = missing.map((a) => a.id);
   if (data?.banner_dismissed || !missing.length) {
     banner.hidden = true;
@@ -156,7 +175,7 @@ if ($("aiDiscoverConnectBtn")) {
       const data = await api("/agent-skills/install", { method: "POST", body: JSON.stringify(payload) });
       renderAgentSkillsList(data);
       renderAiDiscoverBanner(data);
-      toast("已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用");
+      toast("已为本机检测到的 AI 工具注册只读技能与 CLI，打开对应 Coding Agent 即可直接使用");
     } catch (err) {
       toast(err.message || "接入失败", true);
     } finally {
@@ -198,7 +217,10 @@ async function installAgentMcp(targets = null) {
 }
 
 if ($("installAllAgentSkillsBtn")) {
-  $("installAllAgentSkillsBtn").addEventListener("click", () => installAgentSkills(null));
+  $("installAllAgentSkillsBtn").addEventListener("click", () => {
+    const targets = _lastDetectedAgentIds.length ? [..._lastDetectedAgentIds, "agents"] : null;
+    installAgentSkills(targets);
+  });
 }
 
 /* ---------------- 外部 AI 安全权限与受限令牌管理 ---------------- */

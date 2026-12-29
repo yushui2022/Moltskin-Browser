@@ -102,7 +102,7 @@ uv pip install --python .venv/bin/python -e . --no-deps
 
 ## AI Agents, MCP & Playwright
 
-Connect **Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Playwright**, **`browser-use`**, or **Stagehand** to isolated Moltskin profiles:
+Connect **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Harness (`dsh`)**, **OpenCode**, **Gemini CLI**, **Cursor**, **Windsurf**, **Cline**, **Playwright**, **`browser-use`**, or **Stagehand** to isolated Moltskin profiles:
 
 - **Zero-GUI AI Playbook**: Giving this repo directly to an AI agent to bootstrap, create profiles/proxies, and draft/publish posts? Point it to **[`docs/AI_QUICKSTART.md`](docs/AI_QUICKSTART.md)**.
 - **Skill & CLI (`moltskin-browser`)**: Install from **Settings → Import API-Key** or run `moltskin-browser install-skills --with-mcp` (see [`SKILL.md`](skills/moltskin-browser/SKILL.md) & [CLI Reference](docs/cli-reference.md)).

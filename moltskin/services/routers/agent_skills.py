@@ -109,7 +109,9 @@ def install_agent_skills(payload: dict[str, Any] | None = None):
     raw_targets = body.get("targets")
     targets: list[str] | None = None
     if isinstance(raw_targets, list):
-        targets = [str(t).strip().lower() for t in raw_targets if str(t).strip()]
+        targets = browser_cli.normalize_agent_targets(
+            [str(t).strip().lower() for t in raw_targets if str(t).strip()]
+        )
     install_mcp = bool(body.get("install_mcp", True))
     toolset = str(body.get("toolset") or "safe").strip().lower()
     use_scoped = bool(body.get("use_scoped_token", True))
@@ -148,7 +150,9 @@ def install_agent_mcp(payload: dict[str, Any] | None = None):
     raw_targets = body.get("targets")
     targets: list[str] | None = None
     if isinstance(raw_targets, list):
-        targets = [str(t).strip().lower() for t in raw_targets if str(t).strip()]
+        targets = browser_cli.normalize_agent_targets(
+            [str(t).strip().lower() for t in raw_targets if str(t).strip()]
+        )
     toolset = str(body.get("toolset") or "safe").strip().lower()
     use_scoped = bool(body.get("use_scoped_token", True))
     exp_raw = body.get("expires_in_seconds")
@@ -175,7 +179,9 @@ def uninstall_agent_skills(payload: dict[str, Any] | None = None):
     raw_targets = body.get("targets")
     targets: list[str] | None = None
     if isinstance(raw_targets, list):
-        targets = [str(t).strip().lower() for t in raw_targets if str(t).strip()]
+        targets = browser_cli.normalize_agent_targets(
+            [str(t).strip().lower() for t in raw_targets if str(t).strip()]
+        )
     remove_mcp = bool(body.get("remove_mcp", False))
     try:
         res = browser_cli.uninstall_skills(targets=targets, remove_mcp=remove_mcp)

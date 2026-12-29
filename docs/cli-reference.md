@@ -8,7 +8,7 @@
 
 Installing `moltskin` (`pip install moltskin` or from source) provides three entrypoints:
 - **`moltskin`**: kernel installer, standalone stealth launcher (no daemon required), local control server, and MCP server;
-- **`moltskin-mcp`**: direct stdio MCP server entrypoint for Claude Code, OpenAI Codex, Cursor, and Windsurf;
+- **`moltskin-mcp`**: direct stdio MCP server entrypoint for Claude Code, OpenAI Codex, Antigravity, DeepSeek Harness (`dsh`), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, and Claude Desktop;
 - **`moltskin-browser`**: batch browser scripting (`run`), local status inspection, AI skill installation, and pluggable multi-platform site adapters.
 
 ---
@@ -31,7 +31,7 @@ Common `moltskin launch` options also include `--language <tag>`, `--timezone <I
 
 ## 2. `moltskin-browser` Command Suite (15 Subcommands)
 
-`moltskin-browser` is built for both **terminal users** and **AI Agents (Antigravity / Claude Code / OpenAI Codex / Cursor)**:
+`moltskin-browser` is built for both **terminal users** and **AI Agents (Antigravity / Claude Code / OpenAI Codex / DeepSeek Harness `dsh` / OpenCode / Gemini CLI / Cursor / Windsurf / Cline)**:
 - **Tier 1 · Fast API path** (`~150–800 ms`): direct public JSON endpoints without launching a browser window;
 - **Tier 2 · Isolated browser path**:
   - **Cold start (spawning a fresh isolated Chromium process)**: `~2.5–4.8 s`

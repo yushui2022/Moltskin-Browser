@@ -125,20 +125,28 @@ def _resolve_default_connection(
 
 
 def detect_caller_agent(explicit: str | None = None) -> str:
-    """Auto-detect which external AI agent (Antigravity / Claude / Codex / Cursor / Windsurf / OpenClaw) is driving Moltskin."""
+    """Auto-detect which external AI agent is driving Moltskin."""
     raw = (explicit or os.environ.get("MOLTSKIN_AGENT") or os.environ.get("MOLTSKIN_AGENT_CLIENT") or "").strip().lower()
     if raw:
         return raw
-    if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("GEMINI_CLI"):
+    if os.environ.get("ANTIGRAVITY_AGENT"):
         return "antigravity"
+    if os.environ.get("GEMINI_CLI"):
+        return "gemini"
     if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
         return "claude"
     if os.environ.get("CODEX_CI") or os.environ.get("CODEX_SANDBOX") or os.environ.get("OPENAI_CODEX"):
         return "codex"
+    if os.environ.get("DSH_SESSION_ID") or os.environ.get("DSH_AGENT") or os.environ.get("DEEPSEEK_HARNESS"):
+        return "dsh"
+    if os.environ.get("OPENCODE") or os.environ.get("OPENCODE_SESSION_ID"):
+        return "opencode"
     if os.environ.get("CURSOR_AGENT") or os.environ.get("CURSOR_TRACE_ID"):
         return "cursor"
     if os.environ.get("WINDSURF_AGENT") or os.environ.get("CODEIUM_AGENT"):
         return "windsurf"
+    if os.environ.get("CLINE_TASK_ID") or os.environ.get("CLINE_ACTIVE"):
+        return "cline"
     if os.environ.get("OPENCLAW_AGENT") or os.environ.get("OPENCLAW_SESSION"):
         return "openclaw"
     return ""
