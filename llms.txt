@@ -16,6 +16,7 @@
 - [docs/AI_QUICKSTART.md](docs/AI_QUICKSTART.md): Zero-GUI bootstrap, programmatic profile/proxy/cookie/2FA setup, login handoff, and single/multi-window posting templates for AI Agents.
 - [docs/i18n/AI_QUICKSTART.zh-CN.md](docs/i18n/AI_QUICKSTART.zh-CN.md): 中文版 AI Agent 零面板自动部署、建窗配代理与多平台发帖/存草稿派单手册。
 - [skills/moltskin-browser/SKILL.md](skills/moltskin-browser/SKILL.md): Agent Skill specification for `moltskin-browser` CLI heredocs, `@N` persistent snapshot refs, hidden file uploads, and Social Ops commands.
+- [docs/KERNEL_STANDALONE.md](docs/KERNEL_STANDALONE.md): Zero-panel, zero-daemon standalone Chromium 159 kernel downloads (macOS/Windows/Linux), `moltskin kernel-args` generator, and complete `--moltskin-*` CLI flag reference (Chinese: [docs/i18n/KERNEL_STANDALONE.zh-CN.md](docs/i18n/KERNEL_STANDALONE.zh-CN.md)).
 - [docs/cli-reference.md](docs/cli-reference.md): Complete reference for `moltskin`, `moltskin-browser` (15 subcommands), and 11 built-in platform adapters (185 actions).
 - [docs/API.md](docs/API.md): Local FastAPI REST endpoints (`127.0.0.1:8765/api/v1/*`), scoped token RBAC, and all 72 `moltskin-mcp` tools.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 3-layer architecture (Patched Chromium C++ kernel, local FastAPI/CDP runtime, Open-Core plugins & site adapters).

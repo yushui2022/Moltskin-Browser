@@ -73,6 +73,8 @@
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.20`） | [`Moltskin-1.0.20-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159.0.8154.113`（`v120`、`38/38`） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
 | **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.20`） | [`Moltskin-1.0.20-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.tar.gz) | 解压后运行 `./moltskin`（内置 `159.0.8154.113` `v120`） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
 
+> **只想单独使用底层防关联 Chromium 内核（免面板、免后台服务）？** 直接下载 **macOS `arm64` / Windows `x64` / Linux `x64`** 预编译独立内核包，搭配 `--moltskin-*` 启动参数（或用 `moltskin kernel-args --os windows --seed 1000` 一键生成自洽参数）直连 Playwright / Puppeteer / DrissionPage / Go / Rust —— 详见 **[独立内核直连指南与参数速查表](KERNEL_STANDALONE.zh-CN.md)**。
+
 <details>
 <summary><strong>展开查看：独立 Chromium 内核包（<code>159</code> / <code>158</code> / <code>156</code>）与从源码运行</strong></summary>
 
@@ -145,7 +147,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **官方网站与实战攻略** | 产品介绍、图文上手指南与多账号 / AI Agent 实战教程 | [moltskin.org/zh](https://moltskin.org/zh/) · [实战攻略](https://moltskin.org/zh/tutorials/) · [English](https://moltskin.org/en/) |
 | **AI 零面板实战手册** | 外部 Agent 30 秒免面板装机、代码建窗绑代理、首次扫码交接与多窗口发帖模板 | [AI_QUICKSTART.zh-CN.md](AI_QUICKSTART.zh-CN.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt) |
 | **架构与 API** | 本地三层服务架构（`23 个模块化业务域 FastAPI APIRouter`）、REST API、CLI 与插件机制 | [ARCHITECTURE.md](../ARCHITECTURE.md) · [API.md](../API.md) · [CLI 文档](cli-reference.zh-CN.md) |
-| **Chromium C++ 内核** | 10 组正交 C++ 补丁（`0001`–`0010`）、指纹表面覆盖清单、编译指南与上游跟进 SLA | [内核说明](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [上游 SLA](../../chromium/UPSTREAM_SLA.md) |
+| **Chromium C++ 内核** | 独立裸内核直连参数（`--moltskin-*` / `moltskin kernel-args`）、10 组 C++ 补丁、指纹覆盖与编译指南 | [独立内核指南](KERNEL_STANDALONE.zh-CN.md) · [内核说明](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [上游 SLA](../../chromium/UPSTREAM_SLA.md) |
 | **自验、报告与安全** | 本地一键自验脚本（`python3 scripts/verify_moltskin.py`）、验证记录与安全边界 | [VERIFICATION.zh-CN.md](VERIFICATION.zh-CN.md) · [BENCHMARKS.md](../BENCHMARKS.md) · [SECURITY.md](../../SECURITY.md) |
 | **更新日志** | 历次版本更新与修复记录 | [CHANGELOG.md](../../CHANGELOG.md) |
 

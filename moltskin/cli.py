@@ -145,6 +145,43 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_kernel_args(args: argparse.Namespace) -> int:
+    import shlex
+    from .standalone import build_kernel_args
+
+    payload = build_kernel_args(
+        os_family=args.os,
+        seed=args.seed,
+        language=args.language,
+        timezone=args.timezone,
+        window_size=args.window_size,
+        proxy_server=args.proxy,
+        webrtc_policy=args.webrtc_policy,
+        webrtc_public_ip=args.webrtc_public_ip,
+        geolocation=args.geolocation,
+        local_fonts=args.local_fonts,
+        canvas_noise=not args.no_canvas_noise,
+        audio_noise=not args.no_audio_noise,
+        headless=args.headless,
+        profile_dir=args.profile_dir or None,
+        kernel_version=args.kernel,
+    )
+    if args.format == "lines":
+        for item in payload["args"]:
+            print(item)
+        return 0
+    if args.format == "shell":
+        parts = []
+        if payload["env"].get("TZ"):
+            parts.append(f"TZ={shlex.quote(payload['env']['TZ'])}")
+        parts.append(shlex.quote(payload["binary"] or "chrome"))
+        parts.extend(shlex.quote(item) for item in payload["args"])
+        print(" ".join(parts))
+        return 0
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_version(args: argparse.Namespace) -> int:
     try:
         build = chromium_native.resolve_build("")
@@ -195,6 +232,28 @@ def main(argv: list[str] | None = None) -> int:
     p_kern = sub.add_parser("kernels", help="List installed and downloadable Moltskin Chromium kernels")
     p_kern.add_argument("--json", action="store_true", help="Output JSON")
     p_kern.set_defaults(func=_cmd_kernels)
+
+    p_kargs = sub.add_parser(
+        "kernel-args",
+        help="Generate coherent --moltskin-* launch flags for bare-kernel Playwright/Puppeteer/DrissionPage/Go/Rust integration",
+    )
+    p_kargs.add_argument("--os", default="auto", choices=("auto", "macos", "windows", "linux", "android", "ios"), help="Target OS fingerprint family")
+    p_kargs.add_argument("--seed", default=None, help="Deterministic seed (integer or profile name) for reproducible hardware & noise flags")
+    p_kargs.add_argument("--language", default="", help="Browser language (e.g. en-US, ja-JP)")
+    p_kargs.add_argument("--timezone", default="", help="IANA timezone (emitted in env.TZ, e.g. America/New_York)")
+    p_kargs.add_argument("--window-size", default="", help="Window size preset (e.g. 1440x900)")
+    p_kargs.add_argument("--proxy", default="", help="Proxy server URL without credentials (e.g. socks5://127.0.0.1:1080)")
+    p_kargs.add_argument("--webrtc-policy", default="", choices=("", "standard", "proxy", "forward", "local", "disabled"), help="WebRTC IP protection policy")
+    p_kargs.add_argument("--webrtc-public-ip", default="", help="Exit IPv4/IPv6 to synthesize in WebRTC proxy mode")
+    p_kargs.add_argument("--geolocation", default="", help="'blocked' or 'lat,lon[,accuracy]' (e.g. '37.7749,-122.4194,25')")
+    p_kargs.add_argument("--local-fonts", default="restricted", choices=("restricted", "standard"), help="Local font policy (default: restricted)")
+    p_kargs.add_argument("--no-canvas-noise", action="store_true", help="Disable deterministic Canvas/WebGL pixel noise flag")
+    p_kargs.add_argument("--no-audio-noise", action="store_true", help="Disable deterministic AudioContext noise flag")
+    p_kargs.add_argument("--profile-dir", default="", help="Optional --user-data-dir path to include in args")
+    p_kargs.add_argument("--kernel", default="", help="Specific installed Chromium version")
+    p_kargs.add_argument("--headless", action="store_true", help="Include --headless")
+    p_kargs.add_argument("--format", default="json", choices=("json", "lines", "shell"), help="Output format (default: json)")
+    p_kargs.set_defaults(func=_cmd_kernel_args)
 
     p_launch = sub.add_parser("launch", help="Launch a standalone stealth Chromium profile (no daemon required)")
     p_launch.add_argument("--profile", "-p", default="", help="Persistent profile name or directory path (default: temp)")

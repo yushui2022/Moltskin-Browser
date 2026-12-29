@@ -73,6 +73,8 @@
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.20`) | [`Moltskin-1.0.20-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.deb) | Self-contained Python 3.12 + Chromium `159.0.8154.113` (`v120`, `38/38`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
 | **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.20`) | [`Moltskin-1.0.20-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.tar.gz) | Extract and run `./moltskin` (Chromium `159.0.8154.113` `v120`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
 
+> **Only want the underlying anti-detect Chromium kernel (no panel, no daemon)?** Download prebuilt standalone binaries for **macOS `arm64` / Windows `x64` / Linux `x64`** and pass `--moltskin-*` flags (or generate coherent flags with `moltskin kernel-args --os windows --seed 1000`) directly into Playwright, Puppeteer, DrissionPage, Go, or Rust — see **[Standalone Kernel Guide & CLI Flag Reference](docs/KERNEL_STANDALONE.md)**.
+
 <details>
 <summary><strong>Standalone Chromium Kernels (<code>159</code> / <code>158</code> / <code>156</code>) &amp; Run from Source</strong></summary>
 
@@ -145,7 +147,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **Official Website & Tutorials** | Product overview, visual walkthroughs & step-by-step multi-account / AI tutorials | [moltskin.org](https://moltskin.org/en/) · [中文官网](https://moltskin.org/zh/) · [Tutorials](https://moltskin.org/en/tutorials/) |
 | **AI Agent Playbook** | Zero-GUI bootstrap, programmatic profile/proxy/2FA setup & multi-window posting templates | [docs/AI_QUICKSTART.md](docs/AI_QUICKSTART.md) · [`SKILL.md`](skills/moltskin-browser/SKILL.md) · [`llms.txt`](llms.txt) |
 | **Architecture & API** | 3-layer local service (`23 modular FastAPI domain APIRouters`), REST API, CLI & Open-Core plugins | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/API.md](docs/API.md) · [docs/cli-reference.md](docs/cli-reference.md) |
-| **Chromium C++ Kernel** | 10 orthogonal C++ patches (`0001`–`0010`), fingerprint surface map, build guide & upstream rebase SLA | [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
+| **Chromium C++ Kernel** | Standalone bare-kernel flags (`--moltskin-*` / `moltskin kernel-args`), 10 C++ patches, surface map & build guide | [Standalone Kernel Guide](docs/KERNEL_STANDALONE.md) · [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
 | **Verification & Security** | Local self-check (`python3 scripts/verify_moltskin.py`), verification reports, benchmarks & threat model | [docs/VERIFICATION.md](docs/VERIFICATION.md) · [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · [SECURITY.md](SECURITY.md) |
 | **Release History** | Full version history and upgrade notes | [CHANGELOG.md](CHANGELOG.md) |
 

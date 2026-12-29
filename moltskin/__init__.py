@@ -5,6 +5,7 @@ __all__ = [
     "MoltskinClient",
     "MoltskinError",
     "StandaloneBrowser",
+    "build_kernel_args",
     "ensure_kernel",
     "install_kernel",
     "launch_browser",
@@ -16,7 +17,13 @@ def __getattr__(name: str):
         from . import client
 
         return getattr(client, name)
-    if name in ("StandaloneBrowser", "ensure_kernel", "install_kernel", "launch_browser"):
+    if name in (
+        "StandaloneBrowser",
+        "build_kernel_args",
+        "ensure_kernel",
+        "install_kernel",
+        "launch_browser",
+    ):
         from . import standalone
 
         return getattr(standalone, name)

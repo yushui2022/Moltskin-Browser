@@ -73,6 +73,8 @@
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.20`) | [`Moltskin-1.0.20-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.deb) | Python 3.12 autonome + Chromium `159.0.8154.113` (`v120`, `38/38`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
 | **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.20`) | [`Moltskin-1.0.20-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.tar.gz) | Extrayez et lancez `./moltskin` (Chromium `159.0.8154.113` `v120`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
 
+> **Vous souhaitez uniquement le noyau Chromium anti-détection (sans panneau ni démon) ?** Téléchargez les binaires autonomes précompilés pour **macOS `arm64` / Windows `x64` / Linux `x64`** et passez les options `--moltskin-*` (ou générez un jeu cohérent avec `moltskin kernel-args --os windows --seed 1000`) dans Playwright, Puppeteer, DrissionPage, Go ou Rust — voir le **[Guide du noyau autonome et référence des flags](../KERNEL_STANDALONE.md)**.
+
 <details>
 <summary><strong>Noyaux Chromium autonomes (<code>159</code> / <code>158</code> / <code>156</code>) et exécution depuis les sources</strong></summary>
 
@@ -145,7 +147,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **Site officiel et tutoriels** | Présentation du produit, visites visuelles et tutoriels multi-compte / IA pas à pas | [moltskin.org](https://moltskin.org/en/) · [中文官网](https://moltskin.org/zh/) · [Tutoriels](https://moltskin.org/en/tutorials/) |
 | **Guide pour agents IA** | Amorçage sans interface, configuration programmatique profils/proxys/2FA et modèles de publication multi-fenêtre | [docs/AI_QUICKSTART.md](../AI_QUICKSTART.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt) |
 | **Architecture et API** | Service local en 3 couches (`23 modular FastAPI domain APIRouters`), API REST, CLI et plugins Open-Core | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) · [docs/API.md](../API.md) · [docs/cli-reference.md](../cli-reference.md) |
-| **Noyau Chromium C++** | 10 correctifs C++ orthogonaux (`0001`–`0010`), carte des surfaces d'empreinte, guide de compilation et SLA de rebase amont | [chromium/README.md](../../chromium/README.md) · [Couverture](../../chromium/fingerprint-coverage.md) · [SLA](../../chromium/UPSTREAM_SLA.md) |
+| **Noyau Chromium C++** | Noyau autonome (`--moltskin-*` / `moltskin kernel-args`), 10 correctifs C++, couverture et guide de compilation | [Noyau autonome](../KERNEL_STANDALONE.md) · [chromium/README.md](../../chromium/README.md) · [Couverture](../../chromium/fingerprint-coverage.md) · [SLA](../../chromium/UPSTREAM_SLA.md) |
 | **Vérification et sécurité** | Auto-contrôle local (`python3 scripts/verify_moltskin.py`), rapports de vérification, benchmarks et modèle de menace | [docs/VERIFICATION.md](../VERIFICATION.md) · [docs/BENCHMARKS.md](../BENCHMARKS.md) · [SECURITY.md](../../SECURITY.md) |
 | **Historique des versions** | Historique complet des versions et notes de mise à niveau | [CHANGELOG.md](../../CHANGELOG.md) |
 

@@ -361,6 +361,252 @@ class StandaloneBrowser:
         self.close()
 
 
+def build_kernel_args(
+    *,
+    os_family: str = "auto",
+    seed: int | str | None = None,
+    language: str = "",
+    timezone: str = "",
+    window_size: str = "",
+    proxy_server: str = "",
+    webrtc_policy: str = "",
+    webrtc_public_ip: str = "",
+    geolocation: str = "",
+    local_fonts: str = "restricted",
+    canvas_noise: bool = True,
+    audio_noise: bool = True,
+    headless: bool = False,
+    profile_dir: str | Path | None = None,
+    kernel_version: str = "",
+) -> dict[str, Any]:
+    """Generate a coherent, ready-to-use Chromium launch arg list for bare-kernel users.
+
+    Requires neither a running Moltskin daemon nor an existing profile database, and works
+    even before a kernel binary is downloaded (resolving ``binary`` when installed locally).
+    """
+    import secrets
+
+    if local_fonts not in ("restricted", "standard"):
+        raise ValueError("local_fonts must be 'restricted' or 'standard'")
+
+    build: chromium_native.InstalledBuild | None = None
+    try:
+        build = chromium_native.resolve_build(kernel_version)
+    except (FileNotFoundError, ValueError, OSError):
+        build = None
+
+    version = build.version if build is not None else ((kernel_version or "").strip() or recommended_kernel_version())
+    capabilities = build.capabilities if build is not None else None
+
+    if seed is None or str(seed).strip() == "":
+        effective_seed: int = secrets.randbelow(2**31 - 1) + 1
+    elif isinstance(seed, int):
+        effective_seed = abs(seed) % (2**31 - 1) or 1
+    elif str(seed).strip().isdigit():
+        effective_seed = abs(int(str(seed).strip())) % (2**31 - 1) or 1
+    else:
+        effective_seed = _deterministic_u32(str(seed).strip(), "preset")
+
+    fp = chromium_presets.generate_chromium_preset(
+        os_family=os_family,
+        chromium_version=version,
+        seed=effective_seed,
+    )
+    if language:
+        fp["browser_language"] = language.strip()
+    if timezone:
+        fp["browser_timezone"] = timezone.strip()
+    if window_size:
+        fp["browser_window_size"] = window_size.strip()
+
+    canvas_seed = _deterministic_u32(str(effective_seed), "canvas") if canvas_noise else 0
+    rects_seed = _deterministic_u32(str(effective_seed), "rects") if (canvas_noise or audio_noise) else 0
+    audio_seed = _deterministic_u32(str(effective_seed), "audio") if audio_noise else 0
+    hw_seed = _deterministic_u32(str(effective_seed), "hardware")
+
+    platform_spec = str(fp.get("chromium_platform") or "")
+    target_family = chromium._platform_family(platform_spec)
+    cross_os = target_family != host_platform.family
+
+    def _has_cap(cap: str) -> bool:
+        return capabilities is None or cap in capabilities
+
+    args: list[str] = []
+    if profile_dir is not None and str(profile_dir).strip():
+        args.append(f"--user-data-dir={Path(profile_dir).expanduser().resolve()}")
+    args.extend(["--no-first-run", "--no-default-browser-check", "--" + chromium_native.WEBDRIVER_CAPABILITY])
+
+    brand_versions = chromium._brand_versions(
+        str(fp.get("chromium_user_agent") or "") if fp.get("cross_os_simulated") else "",
+        version,
+    )
+    if brand_versions and _has_cap(chromium_native.BRAND_CAPABILITY):
+        args.append("--moltskin-brand=chrome")
+        args.append("--moltskin-brand-version=" + brand_versions[0])
+        args.append("--moltskin-brand-full-version=" + brand_versions[1])
+
+    if platform_spec and _has_cap(chromium_native.PLATFORM_CAPABILITY):
+        args.append("--" + chromium_native.PLATFORM_CAPABILITY + "=" + platform_spec)
+
+    if fp.get("cross_os_simulated") and fp.get("chromium_user_agent"):
+        args.append(f"--user-agent={fp['chromium_user_agent']}")
+
+    webgl_spec = str(fp.get("chromium_webgl") or "")
+    if webgl_spec and "|" in webgl_spec:
+        _, vendor, renderer = webgl_spec.split("|", 2)
+        if _has_cap(chromium_native.WEBGL_INFO_CAPABILITY):
+            args.append("--moltskin-webgl-vendor=" + vendor)
+            args.append("--moltskin-webgl-renderer=" + renderer)
+        webgpu = chromium._webgpu_profile(webgl_spec)
+        if webgpu and _has_cap(chromium_native.WEBGPU_CAPABILITY):
+            args.append("--moltskin-webgpu-vendor=" + webgpu[0])
+            args.append("--moltskin-webgpu-architecture=" + webgpu[1])
+        gl_profile = chromium._webgl_profile_family(target_family, webgl_spec)
+        if gl_profile and _has_cap(chromium_native.WEBGL_GPU_FAMILIES_CAPABILITY):
+            args.append("--moltskin-webgl-profile=" + gl_profile)
+
+    screen_spec = str(fp.get("chromium_screen") or "")
+    win_spec = str(fp.get("browser_window_size") or "")
+    if screen_spec and _has_cap(chromium_native.SCREEN_METRICS_CAPABILITY):
+        screen_val = screen_spec
+        if "|" not in screen_val and _has_cap(chromium_native.SCREEN_AVAIL_CAPABILITY):
+            avail = config.CHROMIUM_SCREEN_AVAIL.get(
+                target_family,
+                config.CHROMIUM_SCREEN_AVAIL["windows"],
+            ).get(screen_val)
+            if avail:
+                screen_val = f"{screen_val}|{avail}"
+        args.append("--" + chromium_native.SCREEN_METRICS_CAPABILITY + "=" + screen_val)
+        if "@" in screen_spec:
+            dpr_tok = screen_spec.split("@", 1)[1].split("|", 1)[0].strip()
+            try:
+                if 0.5 <= float(dpr_tok) <= 4.0:
+                    args.append(f"--force-device-scale-factor={dpr_tok}")
+            except ValueError:
+                pass
+    if win_spec and "x" in win_spec:
+        args.append("--window-size=" + win_spec.replace("x", ","))
+
+    cores = int(fp.get("chromium_hardware_concurrency") or 0)
+    mem = int(fp.get("chromium_device_memory") or 0)
+    if cores:
+        args.append(f"--moltskin-hardware-concurrency={cores}")
+    if mem:
+        args.append(f"--moltskin-device-memory={mem}")
+    if hw_seed and _has_cap(chromium_native.HARDWARE_PROFILE_CAPABILITY):
+        args.append(f"--moltskin-hardware-seed={hw_seed}")
+
+    if canvas_seed and _has_cap(chromium_native.CANVAS_NOISE_CAPABILITY):
+        args.append(f"--{chromium_native.CANVAS_NOISE_CAPABILITY}={canvas_seed}")
+    if rects_seed and _has_cap(chromium_native.CLIENT_RECTS_NOISE_CAPABILITY):
+        args.append(f"--{chromium_native.CLIENT_RECTS_NOISE_CAPABILITY}={rects_seed}")
+    if audio_seed and _has_cap(chromium_native.AUDIO_NOISE_CAPABILITY):
+        args.append(f"--{chromium_native.AUDIO_NOISE_CAPABILITY}={audio_seed}")
+
+    if local_fonts == "restricted":
+        args.append("--" + chromium_native.CAPABILITY)
+    if _has_cap(chromium_native.FONT_FILTER_CAPABILITY) and (cross_os or local_fonts == "restricted"):
+        if target_family in ("windows", "macos", "linux", "android", "ios"):
+            args.append(f"--{chromium_native.FONT_FILTER_CAPABILITY}={target_family}")
+
+    eff_lang = str(fp.get("browser_language") or "").strip()
+    if eff_lang:
+        accept_lang = eff_lang
+        if "-" in eff_lang:
+            base_lang = eff_lang.split("-", 1)[0]
+            if base_lang and base_lang != eff_lang:
+                accept_lang = f"{eff_lang},{base_lang}"
+        args.append(f"--accept-lang={accept_lang}")
+        if _has_cap(chromium_native.LOCALE_CAPABILITY):
+            args.append(f"--{chromium_native.LOCALE_CAPABILITY}={eff_lang}")
+    if target_family == "windows" and (cross_os or eff_lang) and _has_cap(chromium_native.SPEECH_VOICES_CAPABILITY):
+        args.append(f"--{chromium_native.SPEECH_VOICES_CAPABILITY}={eff_lang or 'en-US'}")
+
+    if _has_cap(chromium_native.PORT_SCAN_PROTECTION_CAPABILITY):
+        args.append(f"--{chromium_native.PORT_SCAN_PROTECTION_CAPABILITY}=1")
+
+    clean_proxy = (proxy_server or "").strip()
+    if clean_proxy:
+        args.append(f"--proxy-server={clean_proxy}")
+
+    eff_webrtc = (webrtc_policy or ("proxy" if clean_proxy else "standard")).strip().lower()
+    if eff_webrtc not in config.CHROMIUM_WEBRTC_POLICIES:
+        raise ValueError(f"Unsupported webrtc_policy: {eff_webrtc}")
+    webrtc_flag = ""
+    if eff_webrtc in ("proxy", "disabled") or (eff_webrtc == "standard" and clean_proxy):
+        webrtc_flag = "disable_non_proxied_udp"
+    elif eff_webrtc == "forward":
+        webrtc_flag = "disable_non_proxied_udp" if clean_proxy else "default_public_interface_only"
+    if webrtc_flag:
+        args.append(f"--force-webrtc-ip-handling-policy={webrtc_flag}")
+        args.append(f"--webrtc-ip-handling-policy={webrtc_flag}")
+    if eff_webrtc == "proxy" and (webrtc_public_ip or "").strip():
+        import ipaddress
+
+        raw_ip = webrtc_public_ip.strip()
+        if "%" in raw_ip:
+            raise ValueError("webrtc_public_ip must be a valid IPv4 or IPv6 address without zone ID")
+        try:
+            canon_ip = str(ipaddress.ip_address(raw_ip))
+        except ValueError as exc:
+            raise ValueError(f"Invalid webrtc_public_ip: {raw_ip}") from exc
+        if _has_cap(chromium_native.WEBRTC_IP_CAPABILITY):
+            args.append(f"--{chromium_native.WEBRTC_IP_CAPABILITY}={canon_ip}")
+
+    clean_geo = (geolocation or "").strip()
+    if clean_geo.lower() == "blocked":
+        args.append("--" + chromium_native.GEOLOCATION_CAPABILITY)
+    elif clean_geo:
+        parts = [p.strip() for p in clean_geo.split(",")]
+        if len(parts) not in (2, 3):
+            raise ValueError("geolocation must be 'blocked' or 'lat,lon[,accuracy]'")
+        lat, lon = float(parts[0]), float(parts[1])
+        acc = float(parts[2]) if len(parts) == 3 else 25.0
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0 and acc > 0):
+            raise ValueError("geolocation coordinates out of range")
+        if _has_cap(chromium_native.GEOLOCATION_SPOOF_CAPABILITY):
+            args.append(f"--{chromium_native.GEOLOCATION_SPOOF_CAPABILITY}={lat:.6f},{lon:.6f},{acc:.1f}")
+
+    if target_family in ("android", "ios"):
+        args.extend([
+            "--touch-events=enabled",
+            "--enable-viewport",
+            "--blink-settings=primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1",
+        ])
+    elif cross_os and target_family == "macos":
+        args.extend([
+            "--touch-events=disabled",
+            "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2",
+        ])
+
+    if headless:
+        args.append("--headless")
+
+    eff_tz = str(fp.get("browser_timezone") or "").strip()
+    env_out = {"TZ": eff_tz} if eff_tz else {}
+    return {
+        "binary": str(build.binary) if build is not None else "",
+        "installed": build is not None,
+        "version": version,
+        "seed": effective_seed,
+        "os_family": target_family,
+        "args": args,
+        "env": env_out,
+        "fingerprint": {
+            "platform": platform_spec,
+            "webgl": webgl_spec,
+            "screen": screen_spec,
+            "window_size": win_spec,
+            "hardware_concurrency": cores,
+            "device_memory": mem,
+            "language": eff_lang,
+            "timezone": eff_tz,
+            "webrtc_policy": eff_webrtc,
+            "local_fonts": local_fonts,
+        },
+    }
+
+
 def launch_browser(
     *,
     profile: str | Path | None = None,
