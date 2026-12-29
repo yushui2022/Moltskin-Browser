@@ -349,30 +349,45 @@ def scan_local_extensions_batch_route(payload: dict[str, Any]):
 def pick_local_directory(payload: dict[str, Any] | None = None):
     """呼出系统原生文件夹选择器（仅桌面端 admin 使用），返回选中的本地路径。"""
     body = payload or {}
-    prompt = str(body.get("prompt") or "选择 AdsPower / Chrome 浏览器本地配置目录").replace('"', "").replace("\n", " ")[:120]
+    prompt = str(body.get("prompt") or "选择 AdsPower / Chrome 浏览器本地配置目录")
+    prompt = " ".join(prompt.replace("\0", "").splitlines())[:120]
+    # Pass the display text as data, independent of either interpreter's quoting rules.
+    env = {**os.environ, "MOLTSKIN_PICKER_PROMPT": prompt}
     try:
         if sys.platform == "darwin":
-            script = f'POSIX path of (choose folder with prompt "{prompt}")'
-            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+            script = 'POSIX path of (choose folder with prompt (system attribute "MOLTSKIN_PICKER_PROMPT"))'
+            proc = subprocess.run(
+                ["osascript", "-e", script], env=env, capture_output=True, encoding="utf-8", timeout=120,
+            )
             if proc.returncode != 0:
                 if "-128" in (proc.stderr or ""):
                     return {"data": {"path": "", "cancelled": True, "supported": True}}
                 return {"data": {"path": "", "cancelled": False, "supported": False}}
-            return {"data": {"path": proc.stdout.strip().rstrip("/"), "cancelled": False, "supported": True}}
+            picked = proc.stdout.rstrip("\r\n")
+            if picked != "/":
+                picked = picked.removesuffix("/")
+            return {"data": {"path": picked, "cancelled": not bool(picked), "supported": True}}
         if os.name == "nt":
             ps = (
+                "$ErrorActionPreference = 'Stop'; "
+                "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
                 "Add-Type -AssemblyName System.Windows.Forms; "
                 "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                f"$d.Description = '{prompt.replace(chr(39), '')}'; "
+                "$d.Description = $env:MOLTSKIN_PICKER_PROMPT; "
                 "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
             )
             proc = subprocess.run(
-                ["powershell", "-NoProfile", "-STA", "-Command", ps],
+                ["powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", ps],
+                # The desktop daemon uses pythonw. Suppress only PowerShell's console.
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                env=env,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 timeout=120,
             )
-            picked = proc.stdout.strip()
+            if proc.returncode != 0:
+                return {"data": {"path": "", "cancelled": False, "supported": False}}
+            picked = proc.stdout.rstrip("\r\n")
             return {"data": {"path": picked, "cancelled": not bool(picked), "supported": True}}
         for cmd in (
             ["zenity", "--file-selection", "--directory", f"--title={prompt}"],
@@ -385,6 +400,8 @@ def pick_local_directory(payload: dict[str, Any] | None = None):
         return {"data": {"path": "", "cancelled": False, "supported": False}}
     except subprocess.TimeoutExpired:
         return {"data": {"path": "", "cancelled": True, "supported": True}}
+    except (OSError, UnicodeError):
+        return {"data": {"path": "", "cancelled": False, "supported": False}}
 
 
 @router.get("/api/v1/backup")
