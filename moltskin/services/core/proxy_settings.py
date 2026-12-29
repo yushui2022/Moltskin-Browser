@@ -131,13 +131,14 @@ def parse_relay_url(raw_url: str | None) -> dict[str, Any] | None:
         return None
     username = unquote(parsed.username) if parsed.username is not None else None
     password = unquote(parsed.password) if parsed.password is not None else None
+    url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
     return {
         "protocol": scheme,
         "host": host,
         "port": int(port),
         "username": username,
         "password": password,
-        "url": f"{scheme}://{host}:{int(port)}",
+        "url": f"{scheme}://{url_host}:{int(port)}",
     }
 
 

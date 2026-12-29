@@ -2038,7 +2038,7 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
         gid = group_by_name.get(item["group_name"])
         udd = config.PROFILES_DIR / pid
         udd.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fp = _build_starter_fingerprint_bundle("social", ver_hint=ver_hint, exclude_signatures=used_hw)
+        fp = _build_starter_fingerprint_bundle("social", ver_hint=ver_hint, exclude_signatures=used_hw, conn=conn)
         conn.execute(
             """
             INSERT INTO profiles (
@@ -2134,6 +2134,7 @@ def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bo
                 ver_hint=ver_hint,
                 platform_key=plat_hint,
                 exclude_signatures=used_hw,
+                conn=conn,
             )
             lang = r["browser_language"] if (r["proxy_id"] and r["browser_language"]) else fp["browser_language"]
             tz = r["browser_timezone"] if (r["proxy_id"] and r["browser_timezone"]) else fp["browser_timezone"]
@@ -2183,7 +2184,7 @@ def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bo
 
 def clear_legacy_starter_totp(conn: sqlite3.Connection) -> int:
     """Remove only original starter credentials, within the caller's write transaction."""
-    from .secret_store import decrypt, is_encrypted, key_path
+    from .secret_store import decrypt, is_encrypted
 
     if conn.execute("PRAGMA user_version").fetchone()[0] >= 1:
         return 0
@@ -2207,7 +2208,7 @@ def clear_legacy_starter_totp(conn: sqlite3.Connection) -> int:
         if not digest or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", created_at):
             return False
         try:
-            raw = decrypt(stored, key_path().read_bytes().strip()) if is_encrypted(stored) else stored
+            raw = decrypt(stored) if is_encrypted(stored) else stored
         except (OSError, ValueError):
             retry_needed = True
             return False

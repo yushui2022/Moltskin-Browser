@@ -48,7 +48,7 @@ from . import (
     recycle,
     security,
 )
-from .secret_store import encrypt
+from .secret_store import decrypt, encrypt
 
 BRIDGE_SETTING_KEY = "adspower_compat_bridge"
 DEFAULT_BRIDGE_PORT = 50325
@@ -575,11 +575,14 @@ def op_browser_start(
 
     already_live = False
     if row["status"] == "running":
-        try:
-            cdp.read_devtools_endpoint(profile_dir, timeout=0.6)
-            already_live = True
-        except cdp.CDPError:
-            already_live = False
+        with db.session() as conn:
+            active_sess = launcher._active_session(conn, pid)
+        if active_sess is not None and launcher._session_alive(active_sess):
+            try:
+                cdp.read_devtools_endpoint(profile_dir, timeout=0.6)
+                already_live = True
+            except cdp.CDPError:
+                already_live = False
 
     if not already_live:
         try:
@@ -629,7 +632,7 @@ def op_browser_stop(
     try:
         launcher.stop_profile(pid, actor="compat:adspower")
     except launcher.LaunchError as exc:
-        if exc.code != "SESSION_NOT_FOUND":
+        if exc.code not in ("SESSION_NOT_FOUND", "NOT_RUNNING"):
             return _err(f"{exc.code}: {exc.message}")
     return _ok()
 
@@ -654,20 +657,23 @@ def op_browser_active(
     _assert_profile_allowed(pid, allowed_profile_ids)
     profile_dir = config.stored_profile_directory(pid, row["user_data_dir"])
     if row["status"] == "running":
-        try:
-            ep = cdp.read_devtools_endpoint(profile_dir, timeout=0.8)
-            ws_url = _extract_devtools_ws_url(ep)
-            selenium_addr, debug_port = _parse_ws_endpoint(ws_url)
-            return _ok(
-                {
-                    "status": "Active",
-                    "ws": {"puppeteer": ws_url, "selenium": selenium_addr},
-                    "debug_port": debug_port,
-                    "webdriver": _webdriver_binary_hint(str(row["chromium_version"] or "")),
-                }
-            )
-        except cdp.CDPError:
-            pass
+        with db.session() as conn:
+            active_sess = launcher._active_session(conn, pid)
+        if active_sess is not None and launcher._session_alive(active_sess):
+            try:
+                ep = cdp.read_devtools_endpoint(profile_dir, timeout=0.8)
+                ws_url = _extract_devtools_ws_url(ep)
+                selenium_addr, debug_port = _parse_ws_endpoint(ws_url)
+                return _ok(
+                    {
+                        "status": "Active",
+                        "ws": {"puppeteer": ws_url, "selenium": selenium_addr},
+                        "debug_port": debug_port,
+                        "webdriver": _webdriver_binary_hint(str(row["chromium_version"] or "")),
+                    }
+                )
+            except cdp.CDPError:
+                pass
     return _ok({"status": "Inactive"})
 
 
@@ -750,12 +756,19 @@ def _resolve_adspower_proxy(conn: sqlite3.Connection, cfg: Any, ts: str) -> tupl
         encrypted_refresh_url = proxy_checker.encrypt_refresh_url(cfg.get("refresh_url"))
     except ValueError as exc:
         return None, False, str(exc)
-    existing = conn.execute(
-        "SELECT id FROM proxies WHERE protocol=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=? LIMIT 1",
+    candidates = conn.execute(
+        "SELECT id, password FROM proxies WHERE protocol=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=?",
         (proto, host.lower(), port, user or ""),
-    ).fetchone()
-    if existing:
-        return str(existing["id"]), True, None
+    ).fetchall()
+    for cand in candidates:
+        cand_pwd = ""
+        if cand["password"]:
+            try:
+                cand_pwd = decrypt(cand["password"]) or ""
+            except Exception:  # noqa: BLE001
+                cand_pwd = ""
+        if cand_pwd == (pw or ""):
+            return str(cand["id"]), True, None
     px_id = f"px_{uuid.uuid4().hex[:10]}"
     conn.execute(
         "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, status, created_at, updated_at) "

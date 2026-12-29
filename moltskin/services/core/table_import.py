@@ -15,6 +15,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 
@@ -323,27 +324,52 @@ def read_xlsx_bytes(data: bytes) -> list[list[str]]:
             raise TableImportError("Excel 压缩包条目过多，已拒绝解析")
         total_uncompressed = sum(max(0, info.file_size) for info in infos)
         if total_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
-            raise TableImportError("Excel 解压体积超过安全上限（25 MB），已拒绝解析")
+            raise TableImportError("Excel 解压体积超过安全上限（50 MB），已拒绝解析")
         names = set(zf.namelist())
+        read_budget = [MAX_XLSX_UNCOMPRESSED_BYTES]
+
+        def _read_bounded(member: str) -> bytes:
+            out = bytearray()
+            with zf.open(member, "r") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    read_budget[0] -= len(chunk)
+                    if read_budget[0] < 0:
+                        raise TableImportError("Excel 解压体积超过安全上限（50 MB），已拒绝解析")
+                    out.extend(chunk)
+            return bytes(out)
+
+        def _extract_xlsx_text_without_phonetic(node: ET.Element) -> str:
+            parts: list[str] = []
+
+            def _walk(el: ET.Element) -> None:
+                local = el.tag.rsplit("}", 1)[-1]
+                if local == "rPh":
+                    return
+                if local == "t" and el.text:
+                    parts.append(el.text)
+                    return
+                for ch in el:
+                    _walk(ch)
+
+            _walk(node)
+            return "".join(parts)
 
         # 1. Shared strings table (optional)
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in names:
-            ss_root = _safe_xml_from_bytes(zf.read("xl/sharedStrings.xml"))
+            ss_root = _safe_xml_from_bytes(_read_bounded("xl/sharedStrings.xml"))
             for si in ss_root.iter():
                 if si.tag.endswith("}si") or si.tag == "si":
-                    parts: list[str] = []
-                    for t in si.iter():
-                        if t.tag.endswith("}t") or t.tag == "t":
-                            if t.text:
-                                parts.append(t.text)
-                    shared_strings.append("".join(parts))
+                    shared_strings.append(_extract_xlsx_text_without_phonetic(si))
 
         # 2. Resolve first sheet path via workbook.xml + rels
         sheet_path = ""
         if "xl/workbook.xml" in names and "xl/_rels/workbook.xml.rels" in names:
-            wb_root = _safe_xml_from_bytes(zf.read("xl/workbook.xml"))
-            rels_root = _safe_xml_from_bytes(zf.read("xl/_rels/workbook.xml.rels"))
+            wb_root = _safe_xml_from_bytes(_read_bounded("xl/workbook.xml"))
+            rels_root = _safe_xml_from_bytes(_read_bounded("xl/_rels/workbook.xml.rels"))
             rel_map: dict[str, str] = {}
             for rel in rels_root.iter():
                 if rel.tag.endswith("}Relationship") or rel.tag == "Relationship":
@@ -373,7 +399,7 @@ def read_xlsx_bytes(data: bytes) -> list[list[str]]:
                 raise TableImportError("Excel 文件中未找到任何工作表")
             sheet_path = candidates[0]
 
-        sheet_root = _safe_xml_from_bytes(zf.read(sheet_path))
+        sheet_root = _safe_xml_from_bytes(_read_bounded(sheet_path))
         rows: list[list[str]] = []
         for row_el in sheet_root.iter():
             if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
@@ -405,8 +431,7 @@ def read_xlsx_bytes(data: bytes) -> list[list[str]]:
                         except ValueError:
                             value = ""
                 elif ctype == "inlineStr":
-                    parts = [t.text for t in cell.iter() if (t.tag.endswith("}t") or t.tag == "t") and t.text]
-                    value = "".join(parts)
+                    value = _extract_xlsx_text_without_phonetic(cell)
                 elif ctype == "b":
                     v_el = next((ch for ch in cell if ch.tag.endswith("}v") or ch.tag == "v"), None)
                     value = "TRUE" if (v_el is not None and (v_el.text or "").strip() == "1") else "FALSE"
@@ -465,7 +490,7 @@ def parse_delimited_text(text: str) -> list[list[str]]:
     nonempty_lines = [ln for ln in clean.split("\n") if ln.strip()]
     first_nonempty = nonempty_lines[0]
     sample_lines = nonempty_lines[:5]
-    if "\t" in first_nonempty:
+    if _count_unquoted(first_nonempty, "\t") > 0:
         delimiter = "\t"
     else:
         pipe_n = _count_unquoted(first_nonempty, "|")
@@ -1461,12 +1486,13 @@ def _parse_proxy_for_row(row: list[str], mapping: dict[str, int | None]) -> tupl
     }, None
 
 
-def _proxy_dedup_key(px: dict[str, Any]) -> tuple[str, str, int, str]:
+def _proxy_dedup_key(px: dict[str, Any]) -> tuple[str, str, int, str, str]:
     return (
         str(px["protocol"]).lower(),
         str(px["host"]).strip().lower(),
         int(px["port"]),
         str(px.get("username") or "").strip(),
+        str(px.get("password") or ""),
     )
 
 
@@ -1712,13 +1738,20 @@ def _analyze_rows(
             else:
                 default_group_id = None
 
-        existing_proxies: dict[tuple[str, str, int, str], str] = {}
-        for pr in conn.execute("SELECT id, protocol, host, port, username FROM proxies").fetchall():
+        existing_proxies: dict[tuple[str, str, int, str, str], str] = {}
+        for pr in conn.execute("SELECT id, protocol, host, port, username, password FROM proxies").fetchall():
+            pr_pwd = ""
+            if pr["password"]:
+                try:
+                    pr_pwd = decrypt(pr["password"]) or ""
+                except Exception:  # noqa: BLE001
+                    pr_pwd = ""
             key = (
                 str(pr["protocol"]).lower(),
                 str(pr["host"]).strip().lower(),
                 int(pr["port"]),
                 str(pr["username"] or "").strip(),
+                pr_pwd,
             )
             existing_proxies[key] = pr["id"]
 
@@ -2187,13 +2220,20 @@ def commit_table(
             str(r["name"]).strip().lower(): r["id"]
             for r in conn.execute("SELECT id, name FROM groups").fetchall()
         }
-        existing_proxies: dict[tuple[str, str, int, str], str] = {}
-        for pr in conn.execute("SELECT id, protocol, host, port, username FROM proxies").fetchall():
+        existing_proxies: dict[tuple[str, str, int, str, str], str] = {}
+        for pr in conn.execute("SELECT id, protocol, host, port, username, password FROM proxies").fetchall():
+            pr_pwd = ""
+            if pr["password"]:
+                try:
+                    pr_pwd = decrypt(pr["password"]) or ""
+                except Exception:  # noqa: BLE001
+                    pr_pwd = ""
             key = (
                 str(pr["protocol"]).lower(),
                 str(pr["host"]).strip().lower(),
                 int(pr["port"]),
                 str(pr["username"] or "").strip(),
+                pr_pwd,
             )
             existing_proxies[key] = pr["id"]
         existing_external_ids: dict[str, str] = {}
@@ -2837,12 +2877,17 @@ def export_profiles_table(
                     px_pwd = decrypt(r["px_password"]) or ""
                 except Exception:  # noqa: BLE001
                     px_pwd = ""
+            host_raw = str(r["px_host"])
+            host_fmt = f"[{host_raw}]" if ":" in host_raw and not host_raw.startswith("[") else host_raw
+            _ui_safe = "!$*+,-._~"
             if px_user and px_pwd:
-                px_str = f"{proto}://{px_user}:{px_pwd}@{r['px_host']}:{r['px_port']}"
+                px_str = f"{proto}://{quote(px_user, safe=_ui_safe)}:{quote(px_pwd, safe=_ui_safe)}@{host_fmt}:{r['px_port']}"
             elif px_user:
-                px_str = f"{proto}://{px_user}@{r['px_host']}:{r['px_port']}"
+                px_str = f"{proto}://{quote(px_user, safe=_ui_safe)}@{host_fmt}:{r['px_port']}"
+            elif px_pwd:
+                px_str = f"{proto}://:{quote(px_pwd, safe=_ui_safe)}@{host_fmt}:{r['px_port']}"
             else:
-                px_str = f"{proto}://{r['px_host']}:{r['px_port']}"
+                px_str = f"{proto}://{host_fmt}:{r['px_port']}"
 
         acc_pwd = ""
         if r["account_password"]:

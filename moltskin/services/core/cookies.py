@@ -1333,6 +1333,8 @@ def write_chromium_cookies(
         portable_target.unlink(missing_ok=True)
     if pending_encoded is None:
         pending_target.unlink(missing_ok=True)
+    if replace_all and not items:
+        clear_pending_cookie_errors(base)
 
     return {"applied": len(items), "mode": mode}
 

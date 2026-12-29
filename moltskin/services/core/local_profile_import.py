@@ -340,10 +340,17 @@ def _decrypt_v10_with_key(blob: bytes, key: bytes) -> str | None:
         pad_len = padded[-1]
         if not 1 <= pad_len <= 16 or padded[-pad_len:] != bytes([pad_len]) * pad_len:
             return None
-        text = padded[:-pad_len].decode("utf-8")
-        if any(ord(ch) < 32 and ch != "\t" for ch in text):
-            return None
-        return text
+        raw_plain = padded[:-pad_len]
+        for candidate in (raw_plain, raw_plain[32:] if len(raw_plain) >= 32 else None):
+            if candidate is None:
+                continue
+            try:
+                text = candidate.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if not any(ord(ch) < 32 and ch != "\t" for ch in text):
+                return text
+        return None
     except Exception:  # noqa: BLE001
         return None
 
@@ -695,19 +702,12 @@ def import_local_profile_dir(
         if "storage" in wanted_set:
             step = "storage"
             total = 0
-            # 1) Local Storage: handle older LevelDB (AdsPower/Chrome <159) AND newer SQLite (Chromium 159+)
+            # 1) Local Storage: prefer newer SQLite (Chromium 159+) when both formats coexist
             src_ls_ldb = src_profile / "Local Storage"
             src_ls_sql = src_profile / "LocalStorage"
             has_ls_ldb = _dir_size(src_ls_ldb, src_root) > 0
             has_ls_sql = _sqlite_bundle_size(src_ls_sql, src_root) > 0
-            if has_ls_ldb:
-                staged_ls = stage_default / "Local Storage"
-                total += _copy_safe_tree(src_ls_ldb, staged_ls, src_root)
-                if staged_ls.is_dir():
-                    swaps.append(("storage", staged_ls, dst_default / "Local Storage"))
-                    for p in _sqlite_bundle_paths(dst_default / "LocalStorage"):
-                        removals.append(("storage", p))
-            elif has_ls_sql:
+            if has_ls_sql:
                 staged_sql = stage_default / "LocalStorage"
                 total += copy_sqlite_wal_safe(src_ls_sql, staged_sql, source_root=src_root)
                 _verify_staged_sqlite(staged_sql, "storage/LocalStorage")
@@ -715,20 +715,20 @@ def import_local_profile_dir(
                 removals.append(("storage", dst_default / "Local Storage"))
                 for p in _sqlite_companion_paths(dst_default / "LocalStorage"):
                     removals.append(("storage", p))
+            elif has_ls_ldb:
+                staged_ls = stage_default / "Local Storage"
+                total += _copy_safe_tree(src_ls_ldb, staged_ls, src_root)
+                if staged_ls.is_dir():
+                    swaps.append(("storage", staged_ls, dst_default / "Local Storage"))
+                    for p in _sqlite_bundle_paths(dst_default / "LocalStorage"):
+                        removals.append(("storage", p))
 
-            # 2) Session Storage: same dual LevelDB / SQLite handling
+            # 2) Session Storage: same dual SQLite / LevelDB precedence
             src_ss_ldb = src_profile / "Session Storage"
             src_ss_sql = src_profile / "SessionStorage"
             has_ss_ldb = _dir_size(src_ss_ldb, src_root) > 0
             has_ss_sql = _sqlite_bundle_size(src_ss_sql, src_root) > 0
-            if has_ss_ldb:
-                staged_ss = stage_default / "Session Storage"
-                total += _copy_safe_tree(src_ss_ldb, staged_ss, src_root)
-                if staged_ss.is_dir():
-                    swaps.append(("storage", staged_ss, dst_default / "Session Storage"))
-                    for p in _sqlite_bundle_paths(dst_default / "SessionStorage"):
-                        removals.append(("storage", p))
-            elif has_ss_sql:
+            if has_ss_sql:
                 staged_sql = stage_default / "SessionStorage"
                 total += copy_sqlite_wal_safe(src_ss_sql, staged_sql, source_root=src_root)
                 _verify_staged_sqlite(staged_sql, "storage/SessionStorage")
@@ -736,6 +736,13 @@ def import_local_profile_dir(
                 removals.append(("storage", dst_default / "Session Storage"))
                 for p in _sqlite_companion_paths(dst_default / "SessionStorage"):
                     removals.append(("storage", p))
+            elif has_ss_ldb:
+                staged_ss = stage_default / "Session Storage"
+                total += _copy_safe_tree(src_ss_ldb, staged_ss, src_root)
+                if staged_ss.is_dir():
+                    swaps.append(("storage", staged_ss, dst_default / "Session Storage"))
+                    for p in _sqlite_bundle_paths(dst_default / "SessionStorage"):
+                        removals.append(("storage", p))
 
             # 3) IndexedDB (supports both *.indexeddb.leveldb and Chromium 159 SQLite bucket files)
             src_idb = src_profile / "IndexedDB"

@@ -81,8 +81,8 @@ def _proxy_url(
     if not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError("代理端口范围无效")
     auth = ""
-    if username:
-        enc_user = quote(username, safe="")
+    if username or password is not None:
+        enc_user = quote(username or "", safe="")
         enc_pass = quote(password or "", safe="")
         auth = f"{enc_user}:{enc_pass}@" if password is not None else f"{enc_user}@"
     return f"{scheme}://{auth}{clean_host}:{port}"
@@ -396,7 +396,7 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
 
         return {
             "exit_ip": exit_ip,
-            "country": country.upper() if country and len(country) == 2 else country,
+            "country": country.upper() if country and re.fullmatch(r"[A-Za-z]{2}", country) else None,
             "region": region,
             "city": city,
             "timezone": timezone,
@@ -1319,7 +1319,14 @@ def validate_refresh_url(raw_url: str | None) -> str:
         ip_lit = ip_address(host)
     except ValueError:
         ip_lit = None
-    if ip_lit is not None and _is_blocked_refresh_ip(host):
+        # Reject non-canonical IPv4 literals (e.g. 127.1, 2130706433, 0x7f000001) that
+        # ipaddress.ip_address() rejects as hostnames but OS resolvers accept as IPv4.
+        try:
+            packed = socket.inet_aton(host)
+            ip_lit = ip_address(socket.inet_ntoa(packed))
+        except OSError:
+            ip_lit = None
+    if ip_lit is not None and _is_blocked_refresh_ip(str(ip_lit)):
         raise ValueError("刷新 URL 必须指向公网地址（禁止访问本机或内网 IP）")
     return clean
 
@@ -1363,8 +1370,10 @@ def trigger_proxy_refresh(refresh_url: str, *, timeout: float = 8.0) -> dict[str
     except ValueError:
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except socket.gaierror:
-            infos = []
+        except socket.gaierror as exc:
+            raise ValueError(f"刷新 URL 域名解析失败，已安全拦截：{exc}") from exc
+        if not infos:
+            raise ValueError("刷新 URL 域名未解析到有效公网 IP，已安全拦截")
         for info in infos:
             resolved = info[4][0]
             if _is_blocked_refresh_ip(resolved):
@@ -1372,7 +1381,7 @@ def trigger_proxy_refresh(refresh_url: str, *, timeout: float = 8.0) -> dict[str
 
     t0 = time.monotonic()
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=True) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             resp = client.get(clean_url, headers={"User-Agent": "Moltskin-ProxyRefresh/1.0"})
     except httpx.HTTPError as exc:
         raise ValueError(f"请求刷新 URL 失败：{exc}") from exc

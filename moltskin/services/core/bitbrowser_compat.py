@@ -46,7 +46,7 @@ from . import (
     security,
     window_manager,
 )
-from .secret_store import encrypt
+from .secret_store import decrypt, encrypt
 
 BRIDGE_SETTING_KEY = "bitbrowser_compat_bridge"
 DEFAULT_BRIDGE_PORT = 54345
@@ -469,17 +469,19 @@ def _resolve_or_create_proxy(conn: sqlite3.Connection, body: dict[str, Any], ts:
     if not (1 <= port <= 65535):
         return None, False, "代理端口必须是 1-65535 的整数"
 
-    existing = conn.execute(
-        "SELECT id FROM proxies WHERE LOWER(protocol)=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=? LIMIT 1",
+    candidates = conn.execute(
+        "SELECT id, password FROM proxies WHERE LOWER(protocol)=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=?",
         (proto, host.lower(), port, username),
-    ).fetchone()
-    if existing is not None:
-        if password:
-            conn.execute(
-                "UPDATE proxies SET password=?, updated_at=? WHERE id=?",
-                (encrypt(password), ts, existing["id"]),
-            )
-        return str(existing["id"]), True, None
+    ).fetchall()
+    for cand in candidates:
+        cand_pwd = ""
+        if cand["password"]:
+            try:
+                cand_pwd = decrypt(cand["password"]) or ""
+            except Exception:  # noqa: BLE001
+                cand_pwd = ""
+        if cand_pwd == (password or ""):
+            return str(cand["id"]), True, None
 
     px_id = f"px_{uuid.uuid4().hex[:12]}"
     conn.execute(
@@ -1119,13 +1121,15 @@ def op_browser_pids(
             if not resolved_ids:
                 return _ok({})
             rows = conn.execute(
-                f"SELECT * FROM sessions WHERE profile_id IN ({','.join('?' for _ in resolved_ids)}) "
-                "AND state IN ('starting','running') ORDER BY started_at DESC",
+                launcher.SESSION_QUERY
+                + f"WHERE s.profile_id IN ({','.join('?' for _ in resolved_ids)}) "
+                + "AND s.state IN ('starting','running') ORDER BY s.started_at DESC",
                 resolved_ids,
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM sessions WHERE state IN ('starting','running') ORDER BY started_at DESC"
+                launcher.SESSION_QUERY
+                + "WHERE s.state IN ('starting','running') ORDER BY s.started_at DESC"
             ).fetchall()
 
     result: dict[str, int] = {}

@@ -53,7 +53,7 @@ def _copy_file(src: Path, dst: Path) -> int:
         Path(str(dst) + suffix).unlink(missing_ok=True)
     wal_path = Path(str(src) + "-wal")
     if wal_path.is_file() and not wal_path.is_symlink():
-        tmp_out = dst.parent / f".{dst.name}.tmp-{os.getpid()}"
+        tmp_out = dst.parent / f".{dst.name}.tmp-{os.getpid()}-{secrets.token_hex(4)}"
         try:
             with tempfile.TemporaryDirectory(prefix="moltskin-sync-sqlite-") as td:
                 staged = Path(td) / src.name
