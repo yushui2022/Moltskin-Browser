@@ -5928,7 +5928,8 @@
     "不再提示": "Ne plus afficher",
     "已为本机 AI 工具注册只读技能与 CLI，打开 Codex / Claude Code 即可直接使用": "Skill et CLI enregistrés pour vos outils IA locaux — prêts dans Codex / Claude Code",
     "推荐主力": "Recommandé",
-    "历史兼容内核（未含最新防关联补丁）": "Noyau hérité (sans les derniers correctifs anti-détection)"
+    "历史兼容内核（未含最新防关联补丁）": "Noyau hérité (sans les derniers correctifs anti-détection)",
+    "社区三群": "Groupe 3"
   },
   "tpl": [
     [

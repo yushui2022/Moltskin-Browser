@@ -158,12 +158,12 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 Issues, feature suggestions, and Pull Requests are very welcome at [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) and [Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) — please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. Moltskin will remain **permanently open-source with zero paid add-ons**, built and maintained together with the community.
 
 - **Discord Community**: Join our official Discord server at **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)** for real-time discussion, Agent/MCP workflows, and release updates.
-- **WeChat Groups**: Scan below for technical discussion and feedback (if Group 1 reaches the 200-member QR scan cap, scan Group 2; if a QR code expires, open an Issue for a refreshed invite):
+- **WeChat Groups**: Scan below for technical discussion and feedback (Group 1 is full; if Group 2 reaches the 200-member QR scan cap, scan Group 3; if a QR code expires, open an Issue for a refreshed invite):
 
 <p align="center">
-  <img src="docs/wechat-group-qr.png" width="210" alt="Moltskin Browser WeChat Dev Group 1 QR Code">
-  &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="docs/wechat-group-2-qr.png" width="210" alt="Moltskin Browser WeChat Community Group 2 QR Code">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/wechat-group-3-qr.png" width="210" alt="Moltskin Browser WeChat Community Group 3 QR Code">
 </p>
 
 > **Group Rules**: Open-source technical discussion only (Chromium patches, fingerprint isolation, Agent/MCP workflows, and bug reports). Selling accounts, advertising proxies/VPNs, peddling paid repacks, or unlawful usage is strictly prohibited.

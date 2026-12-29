@@ -347,26 +347,33 @@ def brand_icon_png(name: str):
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
-@router.get("/assets/wechat-group-qr.png")
-def wechat_group_qr_png():
-    web_copy = config.WEB_DIR / "assets" / "wechat-group-qr.png"
-    docs_copy = config.WEB_DIR.parent / "docs" / "wechat-group-qr.png"
+def _serve_wechat_qr(filename: str) -> FileResponse:
+    web_copy = config.WEB_DIR / "assets" / filename
+    docs_copy = config.WEB_DIR.parent / "docs" / filename
     candidates = [p for p in (docs_copy, web_copy) if p.is_file()]
     if not candidates:
         raise HTTPException(404)
     chosen = max(candidates, key=lambda p: p.stat().st_mtime_ns)
     return FileResponse(chosen, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/assets/wechat-group-qr.png")
+def wechat_group_qr_png():
+    # Group 1 is full; fall back to Group 3 for older cached views.
+    try:
+        return _serve_wechat_qr("wechat-group-qr.png")
+    except HTTPException:
+        return _serve_wechat_qr("wechat-group-3-qr.png")
 
 
 @router.get("/assets/wechat-group-2-qr.png")
 def wechat_group_2_qr_png():
-    web_copy = config.WEB_DIR / "assets" / "wechat-group-2-qr.png"
-    docs_copy = config.WEB_DIR.parent / "docs" / "wechat-group-2-qr.png"
-    candidates = [p for p in (docs_copy, web_copy) if p.is_file()]
-    if not candidates:
-        raise HTTPException(404)
-    chosen = max(candidates, key=lambda p: p.stat().st_mtime_ns)
-    return FileResponse(chosen, media_type="image/png", headers={"Cache-Control": "no-cache"})
+    return _serve_wechat_qr("wechat-group-2-qr.png")
+
+
+@router.get("/assets/wechat-group-3-qr.png")
+def wechat_group_3_qr_png():
+    return _serve_wechat_qr("wechat-group-3-qr.png")
 
 
 _SAFE_FONT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")

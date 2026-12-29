@@ -158,12 +158,12 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 Les issues, suggestions de fonctionnalités et Pull Requests sont très bienvenues sur [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) et [Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) — veuillez lire [CONTRIBUTING.md](../../CONTRIBUTING.md) avant d'ouvrir une PR. Moltskin restera **open source en permanence, sans module payant**, construit et maintenu avec la communauté.
 
 - **Communauté Discord** : rejoignez notre serveur Discord officiel sur **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)** pour échanger en direct sur les workflows Agent/MCP et les mises à jour.
-- **Groupes WeChat** : scannez ci-dessous pour les discussions techniques et les retours (si le groupe 1 atteint le plafond de 200 membres par scan QR, scannez le groupe 2 ; si un code QR expire, ouvrez une issue pour une invitation renouvelée) :
+- **Groupes WeChat** : scannez ci-dessous pour les discussions techniques et les retours (le groupe 1 est complet ; si le groupe 2 atteint le plafond de 200 membres par scan QR, scannez le groupe 3 ; si un code QR expire, ouvrez une issue pour une invitation renouvelée) :
 
 <p align="center">
-  <img src="../wechat-group-qr.png" width="210" alt="Code QR du groupe WeChat de développement Moltskin Browser 1">
-  &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="../wechat-group-2-qr.png" width="210" alt="Code QR du groupe communautaire WeChat Moltskin Browser 2">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="../wechat-group-3-qr.png" width="210" alt="Code QR du groupe communautaire WeChat Moltskin Browser 3">
 </p>
 
 > **Règles du groupe** : discussions techniques open source uniquement (correctifs Chromium, isolation d'empreinte, workflows Agent/MCP et rapports de bugs). La vente de comptes, la publicité pour proxys/VPN, la revente de versions payantes ou tout usage illicite sont strictement interdits.
