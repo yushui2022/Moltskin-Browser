@@ -38,6 +38,7 @@ GITHUB_RELEASES_API = os.environ.get(
 )
 EXPECTED_APPLE_TEAM_ID = "XB63DYMB2Y"
 DEFAULT_OSS_BUNDLE_ID = "org.moltskin.app"
+MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety ceiling for installer downloads
 _CUSTOM_CHANNEL_BLOCK_MSG = (
     "当前为带扩展的定制/Pro 版本，尚未配置独立更新源；已自动屏蔽公开开源版更新，防止覆盖已安装的扩展功能。"
 )
@@ -351,8 +352,13 @@ class UpdateManager:
         if not releases:
             return []
 
-        # Resolve downloadable assets for the newest release tag via expanded_assets (zero API rate limit)
-        best = max(releases, key=lambda r: parse_version_key(str(r.get("tag_name") or "").lstrip("vV")))
+        # Resolve downloadable assets for the newest eligible release tag via expanded_assets (zero API rate limit)
+        allow_pre = parse_version_key(__version__)[3] < 99
+        eligible = [
+            r for r in releases
+            if allow_pre or parse_version_key(str(r.get("tag_name") or "").lstrip("vV"))[3] >= 99
+        ] or releases
+        best = max(eligible, key=lambda r: parse_version_key(str(r.get("tag_name") or "").lstrip("vV")))
         best_tag = str(best.get("tag_name") or "").strip()
         try:
             ea_url = f"{GITHUB_RELEASES_WEB}/expanded_assets/{best_tag}"
@@ -442,14 +448,19 @@ class UpdateManager:
         best_any_rel: dict[str, Any] | None = None
         best_any_key: tuple[int, int, int, int, int] = (0, 0, 0, 0, 0)
 
+        allow_prerelease = cur_key[3] < 99
         for rel in releases:
             if not isinstance(rel, dict) or rel.get("draft"):
+                continue
+            if not allow_prerelease and rel.get("prerelease"):
                 continue
             tag = str(rel.get("tag_name") or "").strip()
             if not tag:
                 continue
             ver = tag[1:] if tag.lower().startswith("v") else tag
             vkey = parse_version_key(ver)
+            if not allow_prerelease and vkey[3] < 99:
+                continue
             if vkey > best_any_key:
                 best_any_key = vkey
                 best_any_rel = rel
@@ -595,15 +606,23 @@ class UpdateManager:
                 with client.stream("GET", str(info["download_url"]), headers=headers) as resp:
                     resp.raise_for_status()
                     cl = int(resp.headers.get("content-length") or 0)
+                    if cl > MAX_DOWNLOAD_BYTES:
+                        raise RuntimeError(
+                            f"安装包体积超过安全上限（{MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB），已中止下载"
+                        )
                     if cl > 0:
                         total = cl
                     with part_file.open("wb") as out:
                         for chunk in resp.iter_bytes(chunk_size=262144):
                             if not chunk:
                                 continue
+                            downloaded += len(chunk)
+                            if downloaded > MAX_DOWNLOAD_BYTES:
+                                raise RuntimeError(
+                                    f"安装包下载体积超过安全上限（{MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB），已中止下载"
+                                )
                             out.write(chunk)
                             hasher.update(chunk)
-                            downloaded += len(chunk)
                             pct = min(99, int(downloaded * 100 / total)) if total > 0 else 50
                             self._set_job(
                                 state="downloading",
@@ -720,8 +739,11 @@ class UpdateManager:
                 timeout=10,
                 check=False,
             )
-            if f"TeamIdentifier={EXPECTED_APPLE_TEAM_ID}" in cur_dv.stderr:
-                if f"TeamIdentifier={EXPECTED_APPLE_TEAM_ID}" not in dv.stderr:
+            expected_team_line = f"TeamIdentifier={EXPECTED_APPLE_TEAM_ID}"
+            cur_lines = {ln.strip() for ln in cur_dv.stderr.splitlines()}
+            new_lines = {ln.strip() for ln in dv.stderr.splitlines()}
+            if expected_team_line in cur_lines:
+                if expected_team_line not in new_lines:
                     raise RuntimeError("更新包开发者签名主体不匹配，已拦截替换")
         except Exception:
             subprocess.run(["/usr/bin/hdiutil", "detach", mount_dir, "-force", "-quiet"], check=False)
@@ -759,11 +781,19 @@ PANEL_CACHE={shlex.quote(str(panel_copy))}
 DAEMON_PID={daemon_pid}
 
 cleanup() {{
+  rm -rf "$TMP_APP" 2>/dev/null || true
   /usr/bin/hdiutil detach "$MNT" -quiet 2>/dev/null || /usr/bin/hdiutil detach "$MNT" -force -quiet 2>/dev/null || true
 }}
 trap cleanup EXIT
 
-sleep 0.8
+# Stage and verify the new app bundle BEFORE terminating the running app so a
+# disk-full or codesign failure leaves the current installation completely intact.
+rm -rf "$TMP_APP" "$BACKUP_APP"
+/usr/bin/ditto "$STAGED_APP" "$TMP_APP"
+/usr/bin/xattr -cr "$TMP_APP" 2>/dev/null || true
+/usr/bin/codesign --verify --strict "$TMP_APP"
+
+sleep 0.4
 /usr/bin/pkill -TERM -f "$TARGET/Contents/MacOS/Moltskin" 2>/dev/null || true
 /usr/bin/pkill -TERM -f "$PANEL_CACHE/Contents/MacOS/" 2>/dev/null || true
 kill -TERM "$DAEMON_PID" 2>/dev/null || true
@@ -772,17 +802,16 @@ for _i in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.4
 done
 
-rm -rf "$TMP_APP" "$BACKUP_APP"
-/usr/bin/ditto "$STAGED_APP" "$TMP_APP"
-/usr/bin/xattr -cr "$TMP_APP" 2>/dev/null || true
-/usr/bin/codesign --verify --strict "$TMP_APP"
-
 if [[ -d "$TARGET" ]]; then
   mv "$TARGET" "$BACKUP_APP"
 fi
 if ! mv "$TMP_APP" "$TARGET"; then
   if [[ -d "$BACKUP_APP" && ! -d "$TARGET" ]]; then
     mv "$BACKUP_APP" "$TARGET" || true
+  fi
+  rm -rf "$TMP_APP"
+  if [[ -d "$TARGET" ]]; then
+    /usr/bin/open "$TARGET" || true
   fi
   exit 1
 fi

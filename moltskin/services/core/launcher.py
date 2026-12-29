@@ -1637,8 +1637,13 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
         if _session_alive(session) and chromium.owns_lock(profile_dir, pid):
             host_platform.send_kill(pid)
             forced = True
+            kill_deadline = time.monotonic() + 0.5
+            while _session_alive(session) and time.monotonic() < kill_deadline:
+                time.sleep(0.05)
 
     if alive and not _session_alive(session):
+        if forced:
+            chromium.cleanup_stale_chromium_lock(Path(session["user_data_dir"]))
         _finish_session(session_id, session["profile_id"], "killed" if forced else "stopped")
     db.log("session.stop", session["profile_id"], {"session_id": session_id}, actor=actor)
     with db.session() as conn:

@@ -23,7 +23,7 @@ from moltskin._chromium.native import (
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
     WEBDRIVER_CAPABILITY, WEBGL_DEBUG_INFO_CAPABILITY, WEBGL_GPU_FAMILIES_CAPABILITY, WEBGL_INFO_CAPABILITY, WEBGL_PARAMS_CAPABILITY,
     BRAND_CAPABILITY, HARDWARE_PROFILE_CAPABILITY, WEBGPU_CAPABILITY, WEBRTC_IP_CAPABILITY, WEBRTC_IPV6_RELAY_CAPABILITY,
-    check_access_policies, chromium_owns_directory, resolve_build,
+    check_access_policies, chromium_owns_directory, cleanup_stale_chromium_lock, resolve_build,
 )
 from moltskin._chromium import macos_bundle
 
@@ -321,6 +321,7 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     )
     if chromium_owns_directory(profile_dir):
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
+    cleanup_stale_chromium_lock(profile_dir)
     if show_bookmark_bar and not headless:
         ensure_bookmark_bar_preference(profile_dir, enabled=True, overwrite_existing=False)
     native_tr_active = bool(

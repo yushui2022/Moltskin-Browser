@@ -1359,8 +1359,6 @@ def _exportable_profile_cookies(row: sqlite3.Row) -> list[dict[str, Any]]:
     if row["status"] == "running":
         try:
             raw_items = cdp.export_live_cookies(pdir)
-            if not cookie_store.has_pending_session_cookies(pdir):
-                cookie_store.save_portable_chromium_cookies(pdir, raw_items)
         except Exception:  # noqa: BLE001
             raw_items = []
     if not raw_items:
@@ -1628,11 +1626,19 @@ def import_ai_environments(payload: dict[str, Any]) -> dict[str, Any]:
                                 target_existing = cand
                                 break
 
-            if target_existing is not None and target_existing["status"] == "running":
-                try:
-                    launcher.stop(str(target_existing["id"]))
-                except Exception:  # noqa: BLE001
-                    pass
+            if target_existing is not None:
+                existing_pid = str(target_existing["id"])
+                existing_udd = config.stored_profile_directory(existing_pid, target_existing["user_data_dir"])
+                with db.session() as check_conn:
+                    active_sess = launcher._active_session(check_conn, existing_pid)
+                if (
+                    str(target_existing["status"] or "") == "running"
+                    or active_sess is not None
+                    or launcher.chromium.chromium_owns_directory(existing_udd)
+                ):
+                    raise ValueError(
+                        f"窗口「{target_existing['name']}」正在运行中，无法直接导入覆盖，请先关闭该窗口后再重试"
+                    )
 
             with db.session() as conn:
                 _ensure_ai_table(conn)

@@ -130,19 +130,194 @@ class PosixPlatformAdapter(PlatformAdapter):
         expected = f"{profile_dir.resolve()} --no-first-run --no-default-browser-check"
         return bool(marker) and options.startswith(expected)
 
-    def chromium_owns_directory(self, user_data: Path) -> bool:
-        # Chromium also creates a lock when launched directly, or if our launcher
-        # exits first.
+    @staticmethod
+    def _candidate_user_data_paths(user_data: Path) -> tuple[str, ...]:
+        raw = str(user_data)
         try:
-            owner = os.readlink(user_data / "SingletonLock")
+            resolved = str(user_data.resolve())
+        except OSError:
+            resolved = raw
+        return (raw,) if resolved == raw else (raw, resolved)
+
+    @classmethod
+    def _argv_uses_user_data(cls, argv: list[str], user_data: Path) -> bool:
+        candidates = set(cls._candidate_user_data_paths(user_data))
+        for idx, arg in enumerate(argv):
+            if arg.startswith("--user-data-dir=") and arg[len("--user-data-dir="):] in candidates:
+                return True
+            if arg == "--user-data-dir" and idx + 1 < len(argv) and argv[idx + 1] in candidates:
+                return True
+        return False
+
+    @classmethod
+    def _command_uses_user_data(cls, command: str, user_data: Path) -> bool:
+        if not command:
+            return False
+        for cand in cls._candidate_user_data_paths(user_data):
+            needle = f"--user-data-dir={cand}"
+            start = 0
+            while True:
+                pos = command.find(needle, start)
+                if pos == -1:
+                    break
+                before_ok = pos == 0 or command[pos - 1].isspace()
+                after_pos = pos + len(needle)
+                after_ok = after_pos == len(command) or command[after_pos].isspace()
+                if before_ok and after_ok:
+                    return True
+                start = pos + 1
+        return False
+
+    @staticmethod
+    def _host_matches_local(host: str) -> bool:
+        norm = (host or "").strip().rstrip(".").lower()
+        if not norm:
+            return False
+        local_names = {
+            socket.gethostname().strip().rstrip(".").lower(),
+            os.uname().nodename.strip().rstrip(".").lower(),
+        }
+        local_short = {name.split(".", 1)[0] for name in local_names if name}
+        return norm in local_names or norm.split(".", 1)[0] in local_short
+
+    @staticmethod
+    def _singleton_socket_alive(user_data: Path) -> bool:
+        sock_link = user_data / "SingletonSocket"
+        try:
+            if sock_link.is_symlink():
+                target = os.readlink(sock_link)
+                if not os.path.isabs(target):
+                    target = str(user_data / target)
+            elif sock_link.exists():
+                target = str(sock_link)
+            else:
+                return False
+        except OSError:
+            return False
+
+        import errno
+
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.settimeout(0.2)
+            client.connect(target)
+            return True
+        except OSError as exc:
+            if exc.errno in (
+                errno.ENOENT,
+                errno.ECONNREFUSED,
+                errno.ENOTDIR,
+                errno.ENOTSOCK,
+                errno.EINVAL,
+                errno.EPROTOTYPE,
+            ):
+                return False
+            # Permission or timeout on an existing socket: fail closed to avoid double-launch.
+            return True
+        finally:
+            try:
+                client.close()
+            except OSError:
+                pass
+
+    def _pid_owns_user_data(self, pid: int, user_data: Path) -> bool | None:
+        """Return True if live non-zombie ``pid`` uses ``user_data``, False if dead/unrelated, None if unverifiable."""
+        if psutil is not None:
+            try:
+                proc = psutil.Process(pid)
+                if proc.status() == psutil.STATUS_ZOMBIE:
+                    return False
+                argv = proc.cmdline()
+                if argv:
+                    return self._argv_uses_user_data(argv, user_data)
+            except psutil.NoSuchProcess:
+                return False
+            except psutil.AccessDenied:
+                return False
+            except (psutil.Error, OSError, ValueError):
+                pass
+        try:
+            stat_res = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "stat="],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=3,
+                check=False,
+            )
+            if stat_res.returncode != 0:
+                return False
+            if stat_res.stdout.strip().startswith("Z"):
+                return False
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            command = self.process_command(pid)
+        except OSError:
+            return None
+        if command is None:
+            return False
+        return self._command_uses_user_data(command, user_data)
+
+    def _any_local_process_uses_user_data(self, user_data: Path) -> bool:
+        try:
+            rows = self.process_list()
+        except OSError:
+            return True
+        return any(self._command_uses_user_data(cmd, user_data) for _, cmd in rows)
+
+    def chromium_owns_directory(self, user_data: Path) -> bool:
+        # Chromium creates a SingletonLock symlink (<hostname>-<pid>) alongside
+        # SingletonSocket/SingletonCookie. Verify the PID is actually a live
+        # process bound to this user-data-dir so stale locks, PID reuse, or
+        # macOS hostname changes never permanently wedge profile launches.
+        lock_path = user_data / "SingletonLock"
+        if not lock_path.is_symlink():
+            return lock_path.exists()
+        try:
+            owner = os.readlink(lock_path)
         except FileNotFoundError:
             return False
-        host, _, pid = owner.rpartition("-")
-        if host == socket.gethostname() and pid.isascii() and pid.isdigit() and 0 < int(pid) <= 2**31 - 1:
+        except OSError:
+            return True
+
+        host, sep, pid_str = owner.rpartition("-")
+        if sep == "-" and pid_str.isascii() and pid_str.isdigit() and 0 < int(pid_str) <= 2**31 - 1:
+            pid = int(pid_str)
             try:
-                os.kill(int(pid), 0)
+                os.kill(pid, 0)
             except ProcessLookupError:
-                return False  # Chromium cleans its own stale lock on startup.
+                if self._singleton_socket_alive(user_data):
+                    return True
+                if self._host_matches_local(host):
+                    return False
+                return self._any_local_process_uses_user_data(user_data)
             except PermissionError:
-                pass
-        return True
+                return self._singleton_socket_alive(user_data) or self._any_local_process_uses_user_data(user_data)
+            else:
+                verdict = self._pid_owns_user_data(pid, user_data)
+                if verdict is True:
+                    return True
+                if verdict is None:
+                    return True
+                # PID is alive (or zombie) but belongs to an unrelated process (PID reuse).
+                if self._singleton_socket_alive(user_data):
+                    return True
+                return False
+
+        return self._singleton_socket_alive(user_data) or self._any_local_process_uses_user_data(user_data)
+
+    def cleanup_stale_chromium_lock(self, user_data: Path) -> bool:
+        """Remove stale Chromium Singleton* symlinks only after verifying no live process owns ``user_data``."""
+        if self.chromium_owns_directory(user_data):
+            return False
+        removed = False
+        for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            entry = user_data / name
+            try:
+                if entry.is_symlink():
+                    entry.unlink(missing_ok=True)
+                    removed = True
+            except OSError:
+                continue
+        return removed

@@ -410,11 +410,15 @@ def create_profile(payload: NewProfile):
                 raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
             enc_acc_pwd = encrypt(effective.account_password) or "" if effective.account_password else ""
             can_auto_webrtc_ip = sel_caps is None or chromium_native.WEBRTC_IP_CAPABILITY in sel_caps
+            explicit_webrtc = (
+                "webrtc_policy" in payload.model_fields_set
+                or global_defs.get("webrtc_policy", "standard") != "standard"
+            )
             effective_webrtc = profile_defaults.normalize_new_profile_policies(
                 has_proxy=bool(effective.proxy_id),
                 defaults=global_defs,
                 webrtc_policy=effective.webrtc_policy,
-                explicit_webrtc=True,
+                explicit_webrtc=explicit_webrtc,
                 can_auto_webrtc=can_auto_webrtc_ip,
             )["webrtc_policy"]
             lang_mode = global_defs.get("language_mode", "auto_ip")
@@ -535,6 +539,14 @@ def update_profile(profile_id: str, payload: ProfileUpdate, request: Request = N
             fields[key] = value
     if fields.get("proxy_id") and "webrtc_policy" not in provided and row["webrtc_policy"] == "standard":
         fields["webrtc_policy"] = "proxy"
+    elif (
+        "proxy_id" in fields
+        and not fields["proxy_id"]
+        and row["proxy_id"]
+        and "webrtc_policy" not in provided
+        and row["webrtc_policy"] == "proxy"
+    ):
+        fields["webrtc_policy"] = "standard"
     row_locale_auto = int(row["locale_auto"]) if "locale_auto" in row.keys() and row["locale_auto"] is not None else 1
     if "browser_timezone" in fields or "browser_language" in fields:
         next_tz = fields.get("browser_timezone", row["browser_timezone"]) or ""

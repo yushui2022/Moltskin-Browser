@@ -181,10 +181,18 @@ else:
         user_data = profile / "browser"
         user_data.mkdir()
         native_lock = user_data / "SingletonLock"
-        native_lock.symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)", f"--user-data-dir={user_data}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: (holder.terminate(), holder.wait(timeout=5)) if holder.poll() is None else None)
+        native_lock.symlink_to(f"{socket.gethostname()}-{holder.pid}")
         self.assertIn("already open", self.run_cli("one", "--local-fonts", "restricted").stderr)
         self.assertEqual(json.loads((profile / "permissions.json").read_text())["local_fonts"], "standard")
-        native_lock.unlink()
+        holder.terminate()
+        holder.wait(timeout=5)
+        native_lock.unlink(missing_ok=True)
         self.assertIn(SWITCH, self.browser_args("one", "--local-fonts", "restricted"))
 
     def test_rejects_path_as_profile(self):

@@ -89,3 +89,6 @@ class PlatformAdapter(ABC):
     @abstractmethod
     def chromium_owns_directory(self, user_data: Path) -> bool:
         raise NotImplementedError
+
+    def cleanup_stale_chromium_lock(self, user_data: Path) -> bool:
+        return False

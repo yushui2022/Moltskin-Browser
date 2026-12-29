@@ -320,6 +320,11 @@ def _persist_master_key(key: bytes, *, prefer_existing_backend: bool = False) ->
             account = ref_path.read_text(encoding="ascii").strip().removeprefix("keychain:") or _keychain_account_for(config.DATA_DIR)
             if _macos_keychain_write(account, key):
                 return "macos-keychain"
+            raise MasterKeyUnavailableError(
+                f"无法将新主密钥写入 macOS 钥匙串（账户：{account}），已拒绝回退到明文密钥文件以防新旧密钥分裂。",
+                reason="keychain_write_failed",
+                backend="macos-keychain",
+            )
         if dpapi_path.is_file() and sys.platform == "win32":
             protected = _win_dpapi_protect(key)
             if protected is not None:
@@ -328,10 +333,20 @@ def _persist_master_key(key: bytes, *, prefer_existing_backend: bool = False) ->
                     (DPAPI_PREFIX + base64.b64encode(protected).decode("ascii") + "\n").encode("ascii"),
                 )
                 return "windows-dpapi"
+            raise MasterKeyUnavailableError(
+                "无法通过 Windows DPAPI 写入新主密钥（proxy.key.dpapi），已拒绝回退到明文密钥文件以防新旧密钥分裂。",
+                reason="dpapi_write_failed",
+                backend="windows-dpapi",
+            )
         if ls_path.is_file() and sys.platform.startswith("linux"):
             account = ls_path.read_text(encoding="ascii").strip().removeprefix("libsecret:") or _keychain_account_for(config.DATA_DIR)
             if _linux_libsecret_write(account, key):
                 return "linux-libsecret"
+            raise MasterKeyUnavailableError(
+                f"无法将新主密钥写入系统密钥环（libsecret，账户：{account}），已拒绝回退到明文密钥文件以防新旧密钥分裂。",
+                reason="libsecret_write_failed",
+                backend="linux-libsecret",
+            )
 
     if allow_os and sys.platform == "darwin":
         account = _keychain_account_for(config.DATA_DIR)
@@ -370,6 +385,11 @@ def _persist_pending_key(key: bytes) -> str:
         if _macos_keychain_write(pending_account, key):
             _write_atomic_bytes(pending_keychain_ref_path(), f"keychain:{pending_account}\n".encode("ascii"))
             return "macos-keychain"
+        raise MasterKeyUnavailableError(
+            f"无法在 macOS 钥匙串暂存待轮换主密钥（账户：{pending_account}），已中止轮换并保留原密钥。",
+            reason="keychain_write_failed",
+            backend="macos-keychain",
+        )
     if dpapi_path.is_file() and sys.platform == "win32":
         protected = _win_dpapi_protect(key)
         if protected is not None:
@@ -378,12 +398,22 @@ def _persist_pending_key(key: bytes) -> str:
                 (DPAPI_PREFIX + base64.b64encode(protected).decode("ascii") + "\n").encode("ascii"),
             )
             return "windows-dpapi"
+        raise MasterKeyUnavailableError(
+            "无法通过 Windows DPAPI 暂存待轮换主密钥，已中止轮换并保留原密钥。",
+            reason="dpapi_write_failed",
+            backend="windows-dpapi",
+        )
     if ls_path.is_file() and sys.platform.startswith("linux"):
         base_account = ls_path.read_text(encoding="ascii").strip().removeprefix("libsecret:") or _keychain_account_for(config.DATA_DIR)
         pending_account = f"{base_account}:pending"
         if _linux_libsecret_write(pending_account, key):
             _write_atomic_bytes(pending_libsecret_ref_path(), f"libsecret:{pending_account}\n".encode("ascii"))
             return "linux-libsecret"
+        raise MasterKeyUnavailableError(
+            f"无法在系统密钥环（libsecret）暂存待轮换主密钥（账户：{pending_account}），已中止轮换并保留原密钥。",
+            reason="libsecret_write_failed",
+            backend="linux-libsecret",
+        )
 
     _write_atomic_bytes(pending_key_path(), key)
     return "file-0600"
@@ -1092,9 +1122,14 @@ def encrypt(value: str | None, key: bytes | None = None) -> str | None:
         return value
     if is_encrypted(value):
         return value
-    cipher = Fernet(key) if key is not None else _fernet()
-    token = cipher.encrypt(value.encode("utf-8")).decode("ascii")
-    return PREFIX + token
+    if key is not None:
+        cipher = Fernet(key)
+        token = cipher.encrypt(value.encode("utf-8")).decode("ascii")
+        return PREFIX + token
+    with _ROTATION_LOCK:
+        cipher = _fernet()
+        token = cipher.encrypt(value.encode("utf-8")).decode("ascii")
+        return PREFIX + token
 
 
 def decrypt(value: str | None, key: bytes | None = None) -> str | None:

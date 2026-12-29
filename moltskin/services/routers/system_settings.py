@@ -348,15 +348,19 @@ def _store_import_profile(item: Any) -> str:
 
             if proxy_id:
                 _check_chromium_proxy(conn, proxy_id)
+            has_manual_locale = bool(
+                (item.browser_language or "").strip() or (item.browser_timezone or "").strip()
+            )
+            locale_auto_val = 0 if has_manual_locale else 1
             conn.execute(
                 "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, fingerprint, "
                 "user_data_dir, headless, status, created_at, updated_at, engine, chromium_version, local_fonts, media_capture, "
                 "geolocation, geolocation_latitude, geolocation_longitude, geolocation_accuracy, webrtc_policy, webrtc_public_ip, "
                 "startup_page, startup_urls, block_images, chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                 "chromium_hardware_concurrency, chromium_device_memory, "
-                "browser_language, browser_timezone, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_speech_factory_only, chromium_do_not_track, chromium_gpu_mode, chromium_user_agent, "
+                "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_speech_factory_only, chromium_do_not_track, chromium_gpu_mode, chromium_user_agent, "
                 "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting, badge_text, badge_color) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     profile_id,
                     name,
@@ -390,6 +394,7 @@ def _store_import_profile(item: Any) -> str:
                     item.chromium_device_memory,
                     item.browser_language,
                     item.browser_timezone,
+                    locale_auto_val,
                     item.browser_window_size,
                     item.chromium_screen,
                     item.chromium_platform,

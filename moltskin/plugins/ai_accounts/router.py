@@ -309,6 +309,8 @@ def api_clear_session(account_id: str, request: Request, payload: dict[str, Any]
         return {"data": store.clear_session_and_relogin(account_id, relaunch=relaunch)}
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": str(exc)}) from exc
 
 
 @router.get("/accounts/{account_id}/cookies")

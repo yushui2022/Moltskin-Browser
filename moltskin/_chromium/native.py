@@ -265,3 +265,7 @@ def probe(path: Path, *, capability: str = CAPABILITY) -> tuple[Path, str]:
 
 def chromium_owns_directory(user_data: Path) -> bool:
     return host_platform.chromium_owns_directory(user_data)
+
+
+def cleanup_stale_chromium_lock(user_data: Path) -> bool:
+    return host_platform.cleanup_stale_chromium_lock(user_data)

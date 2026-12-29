@@ -1418,8 +1418,16 @@ def clear_session_and_relogin(account_id: str, *, relaunch: bool = True) -> dict
         live_view.live_manager.stop(profile_id)
         try:
             launcher.stop(str(sess_row["id"]))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"无法停止正在运行的窗口，已中止清除会话：{exc}") from exc
+
+    with db.session() as conn:
+        still_active = conn.execute(
+            "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running','stopping') LIMIT 1",
+            (profile_id,),
+        ).fetchone()
+    if still_active is not None or launcher.chromium.chromium_owns_directory(profile_dir):
+        raise RuntimeError("窗口仍在运行或仍被浏览器进程占用，已中止清除会话，请先关闭窗口后重试")
 
     with cookie_store.pending_lock(profile_dir):
         cookie_store.write_cookies(profile_dir, [], mode="replace", engine="chromium")

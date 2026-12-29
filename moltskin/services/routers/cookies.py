@@ -61,7 +61,8 @@ def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, 
                     merged[(c["domain"], c.get("path") or "/", c["name"])] = c
                 items = list(merged.values())
             else:
-                cookie_store.save_portable_chromium_cookies(pdir, live)
+                # Read endpoints must remain side-effect-free: never overwrite or
+                # unlink the portable cookie snapshot during a GET query (Issue #229).
                 items = live
             if domain:
                 needle = domain.lower().lstrip(".")

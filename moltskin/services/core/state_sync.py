@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from contextlib import closing
 import os
 from pathlib import Path
+import secrets
 import shutil
 import sqlite3
 import tempfile
@@ -71,26 +72,57 @@ def _copy_file(src: Path, dst: Path) -> int:
                     tmp_out.unlink(missing_ok=True)
         finally:
             tmp_out.unlink(missing_ok=True)
-    shutil.copy2(src, dst)
+    tmp_copy = dst.parent / f".{dst.name}.copy-{os.getpid()}-{secrets.token_hex(4)}"
+    try:
+        shutil.copy2(src, tmp_copy)
+        os.replace(tmp_copy, dst)
+    finally:
+        tmp_copy.unlink(missing_ok=True)
     return dst.stat().st_size
 
 
 def _copy_tree(src: Path, dst: Path, *, excluded_names: frozenset[str] = frozenset()) -> int:
     if not src.is_dir() or src.is_symlink():
         return 0
-    if dst.exists():
-        shutil.rmtree(dst, ignore_errors=True)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    token = f"{os.getpid()}-{secrets.token_hex(4)}"
+    stage = dst.parent / f".{dst.name}.sync-stage-{token}"
+    backup = dst.parent / f".{dst.name}.sync-bak-{token}"
     total = 0
-    for item in src.rglob("*"):
-        if item.is_symlink() or not item.is_file():
-            continue
-        rel = item.relative_to(src)
-        if any(part in excluded_names for part in rel.parts) or rel.name == "LOCK":
-            continue
-        out = dst / rel
-        out.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(item, out)
-        total += out.stat().st_size
+    try:
+        stage.mkdir(parents=True, exist_ok=False)
+        for item in src.rglob("*"):
+            if item.is_symlink() or not item.is_file():
+                continue
+            rel = item.relative_to(src)
+            if any(part in excluded_names for part in rel.parts) or rel.name == "LOCK":
+                continue
+            out = stage / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, out)
+            total += out.stat().st_size
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+    had_dst = dst.exists() or dst.is_symlink()
+    moved_old = False
+    try:
+        if had_dst:
+            dst.rename(backup)
+            moved_old = True
+        stage.rename(dst)
+    except BaseException:
+        if moved_old and backup.exists() and not dst.exists():
+            try:
+                backup.rename(dst)
+            except OSError:
+                pass
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    else:
+        if moved_old:
+            shutil.rmtree(backup, ignore_errors=True)
     return total
 
 

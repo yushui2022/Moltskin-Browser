@@ -1264,47 +1264,75 @@ def write_chromium_cookies(
         else None
     )
 
-    # Maintain an empty/scrubbed v24 SQLite container with ZERO plaintext cookie rows.
-    incoming_keys = [(c["domain"], c["path"], c["name"]) for c in items]
-    _scrub_sqlite_file(
-        db_path,
-        delete_all=replace_all,
-        delete_keys=() if replace_all else incoming_keys,
-        ensure_schema=True,
-        scrub_all_plaintext=True,
+    # Persist encrypted snapshots atomically BEFORE scrubbing SQLite so disk-full
+    # or write failures never wipe SQLite sessions (Issue #227). Snapshot prior bytes
+    # so a subsequent SQLite scrub error rolls snapshots back cleanly.
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    portable_target = base / CHROMIUM_PORTABLE_FILENAME
+    pending_target = base / PENDING_SESSION_FILENAME
+    prev_portable = (
+        portable_target.read_bytes()
+        if (portable_target.is_file() and not portable_target.is_symlink())
+        else None
     )
+    prev_pending = (
+        pending_target.read_bytes()
+        if (pending_target.is_file() and not pending_target.is_symlink())
+        else None
+    )
+
+    if portable_encoded is not None:
+        secret_store._write_atomic_bytes(portable_target, portable_encoded.encode("utf-8"))
+    if pending_encoded is not None:
+        secret_store._write_atomic_bytes(pending_target, pending_encoded.encode("utf-8"))
+
+    try:
+        # Maintain an empty/scrubbed v24 SQLite container with ZERO plaintext cookie rows.
+        incoming_keys = [(c["domain"], c["path"], c["name"]) for c in items]
+        _scrub_sqlite_file(
+            db_path,
+            delete_all=replace_all,
+            delete_keys=() if replace_all else incoming_keys,
+            ensure_schema=True,
+            scrub_all_plaintext=True,
+        )
+        if not replace_all:
+            other = (
+                (base / "Default" / "Cookies")
+                if db_path.parent.name == "Network"
+                else (base / "Default" / "Network" / "Cookies")
+            )
+            if other.is_file() and not other.is_symlink():
+                _scrub_sqlite_file(
+                    other,
+                    delete_keys=incoming_keys,
+                    ensure_schema=False,
+                    scrub_all_plaintext=True,
+                )
+    except BaseException:
+        if portable_encoded is not None:
+            if prev_portable is None:
+                portable_target.unlink(missing_ok=True)
+            else:
+                secret_store._write_atomic_bytes(portable_target, prev_portable)
+        if pending_encoded is not None:
+            if prev_pending is None:
+                pending_target.unlink(missing_ok=True)
+            else:
+                secret_store._write_atomic_bytes(pending_target, prev_pending)
+        raise
+
     if replace_all and db_path.parent.name == "Network":
         # An older database can coexist after an upgrade. Never discard it
         # before the replacement transaction succeeds.
         legacy = base / "Default" / "Cookies"
         for suffix in ("", "-journal", "-shm", "-wal"):
             Path(str(legacy) + suffix).unlink(missing_ok=True)
-    elif not replace_all:
-        other = (
-            (base / "Default" / "Cookies")
-            if db_path.parent.name == "Network"
-            else (base / "Default" / "Network" / "Cookies")
-        )
-        if other.is_file() and not other.is_symlink():
-            _scrub_sqlite_file(
-                other,
-                delete_keys=incoming_keys,
-                ensure_schema=False,
-                scrub_all_plaintext=True,
-            )
 
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    portable_target = base / CHROMIUM_PORTABLE_FILENAME
     if portable_encoded is None:
         portable_target.unlink(missing_ok=True)
-    else:
-        secret_store._write_atomic_bytes(portable_target, portable_encoded.encode("utf-8"))
-
-    pending_target = base / PENDING_SESSION_FILENAME
     if pending_encoded is None:
         pending_target.unlink(missing_ok=True)
-    else:
-        secret_store._write_atomic_bytes(pending_target, pending_encoded.encode("utf-8"))
 
     return {"applied": len(items), "mode": mode}
 
