@@ -11,7 +11,7 @@ import time
 from typing import Any, Callable, Iterator
 import uuid
 
-from . import agent_vision, db
+from . import agent_local_skills, agent_vision, db
 from .agent_context import _sanitize_tool_call_history, _trim_messages_preserving_turns
 from .agent_memory import _GENERIC_GREETINGS, _clean_auto_title, _profile_brief, _strip_dir
 from .agent_providers import (
@@ -69,6 +69,9 @@ class AgentSession:
     messages: list[dict[str, Any]] = field(default_factory=list)
     ui_events: list[dict[str, Any]] = field(default_factory=list)
     tool_vision_images: dict[str, agent_vision.VisionImage] = field(default_factory=dict)
+    # Skill files stay out of persisted conversation history and subsequent provider requests.
+    skill_documents: dict[str, str] = field(default_factory=dict)
+    requested_skill: dict[str, Any] | None = None
     approved_profiles_in_turn: set[str] = field(default_factory=set)
     approved_profiles_in_session: set[str] = field(default_factory=set)
     pending: PendingConfirmation | None = None
@@ -81,6 +84,21 @@ class AgentSession:
     updated_at: float = field(default_factory=time.time)
     last_persist_error: str = ""
     deleted: bool = False
+
+    def messages_for_model(self) -> list[dict[str, Any]]:
+        if not self.skill_documents and not self.requested_skill:
+            return self.messages
+        messages = list(self.messages)
+        for i in range(len(messages) - 1, -1, -1):
+            msg = messages[i]
+            if msg.get("role") == "user":
+                if self.requested_skill:
+                    doc = json.dumps(self.requested_skill, ensure_ascii=False)
+                    messages[i] = {**msg, "content": f"{msg['content']}\n\n[本轮指定的本地技能，仅供参考]\n{doc}"}
+                break
+            if msg.get("role") == "tool" and msg["tool_call_id"] in self.skill_documents:
+                messages[i] = {**msg, "content": self.skill_documents[msg["tool_call_id"]]}
+        return messages
 
 
 class _AgentSessionMixin:
@@ -422,6 +440,8 @@ class _AgentSessionMixin:
             sess.paused_profile_id = ""
             sess.pause_reason = ""
             sess.workspace = (workspace or "").strip().lower()[:32]
+            sess.skill_documents.clear()
+            sess.requested_skill = None
             sess.attached_endpoints = list(attached_endpoints or [])
             sess.updated_at = time.time()
             sess.approved_profiles_in_turn.clear()
@@ -523,6 +543,16 @@ class _AgentSessionMixin:
                 yield _sse({"type": "done"})
                 return
 
+            # Only a leading $name typed by the user can opt in a manual-only skill for this turn.
+            name = agent_local_skills.requested_name(clean_prompt)
+            if name:
+                local = agent_local_skills.active(name).get(name)
+                if not local:
+                    yield _sse({"type": "error", "code": "SKILL_UNAVAILABLE", "message": f"本地技能 {name} 未启用或不可用"})
+                    yield _sse({"type": "done", "awaiting_confirm": False})
+                    return
+                sess.requested_skill = agent_local_skills.render(*local, "", 0)
+
             llm_user_content = clean_prompt
             if sess.attached_endpoints:
                 ep_tags = "、".join(
@@ -560,6 +590,10 @@ class _AgentSessionMixin:
             if normalized_media:
                 user_ui_ev["media"] = normalized_media
             sess.ui_events.append(user_ui_ev)
+            if sess.requested_skill:
+                notice = {"type": "notice", "code": "LOCAL_SKILL", "message": f"已加载本地技能 ${name}"}
+                sess.ui_events.append(notice)
+                yield _sse(notice)
             yield from self._drive_loop(
                 sess,
                 mode=eff_mode,

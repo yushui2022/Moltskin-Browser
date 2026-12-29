@@ -1,5 +1,18 @@
 {
   "exact": {
+    "本地技能": "Habilidades locales",
+    "仓库或技能目录": "Repositorio o carpeta de habilidades",
+    "只启用可信技能。技能摘要及按需加载的正文和参考资料会发送给当前模型。": "Activa solo habilidades de confianza. El resumen y las instrucciones o referencias que se carguen bajo demanda se envían al modelo activo.",
+    "搜索技能": "Buscar habilidades",
+    "仅手动调用": "Solo manual",
+    "没有匹配的技能": "No hay habilidades coincidentes",
+    "扫描包含 SKILL.md 的目录，勾选要启用的技能。": "Escanea una carpeta con archivos SKILL.md y selecciona las habilidades que quieras activar.",
+    "使用技能": "Usar habilidad",
+    "保存并使用": "Guardar y usar",
+    "目录不可用，请重新扫描或移除。": "Carpeta no disponible. Vuelve a escanearla o quítala.",
+    "请粘贴本地目录的绝对路径。": "Pega la ruta absoluta de una carpeta local.",
+    "未发现有效的 SKILL.md，请检查目录和文件头": "No hay ningún SKILL.md válido. Revisa la carpeta y los metadatos iniciales.",
+    "无法打开该技能目录": "No se pudo abrir la carpeta de habilidades.",
     "原目录缺失，确认恢复为空环境？": "Falta el directorio original — ¿restaurar como perfil vacío?",
     "仍恢复空环境": "Restaurar perfil vacío",
     "旧版记录无法自动校验目录身份": "Registro antiguo — identidad de directorio sin verificar",

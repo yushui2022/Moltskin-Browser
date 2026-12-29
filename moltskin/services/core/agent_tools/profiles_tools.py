@@ -129,7 +129,10 @@ def _tool_list_profiles(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_load_skill(args: dict[str, Any]) -> dict[str, Any]:
     from .. import agent_skills
 
-    data = agent_skills.render_for_tool(str(args.get("name") or ""))
+    data = agent_skills.render_for_tool(
+        str(args.get("name") or ""), str(args.get("reference") or ""), args.get("offset", 0),
+        requested=args.get("_requested_skill", ""),
+    )
     return {
         "result": data,
         "summary": f"已加载技能「{data.get('title')}」" if data.get("found") else "未找到该技能",

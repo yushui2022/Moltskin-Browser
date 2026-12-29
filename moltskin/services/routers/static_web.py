@@ -177,7 +177,7 @@ JS_FILES = frozenset({
     "extensions-center", "local-dir-import", "cookies-schedules", "dashboard-runtime",
     "team-sync",
     "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-provider-hub", "agent-cards", "agent",
-    "live-view", "workspaces",
+    "agent-local-skills", "live-view", "workspaces",
     "i18n-patterns", "appearance-usage",
 })
 

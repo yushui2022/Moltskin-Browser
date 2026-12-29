@@ -1,5 +1,18 @@
 {
   "exact": {
+    "本地技能": "Local skills",
+    "仓库或技能目录": "Repository or skills folder",
+    "只启用可信技能。技能摘要及按需加载的正文和参考资料会发送给当前模型。": "Enable only trusted skills. Summaries and any instructions or references loaded on demand are sent to the active model.",
+    "搜索技能": "Search skills",
+    "仅手动调用": "Manual only",
+    "没有匹配的技能": "No matching skills",
+    "扫描包含 SKILL.md 的目录，勾选要启用的技能。": "Scan a folder containing SKILL.md files and select the skills to enable.",
+    "使用技能": "Use skill",
+    "保存并使用": "Save and use",
+    "目录不可用，请重新扫描或移除。": "Folder unavailable. Scan it again or remove it.",
+    "请粘贴本地目录的绝对路径。": "Paste the absolute path to a local folder.",
+    "未发现有效的 SKILL.md，请检查目录和文件头": "No valid SKILL.md found. Check the folder and front matter.",
+    "无法打开该技能目录": "Could not open the skills folder.",
     "原目录缺失，确认恢复为空环境？": "Original directory missing — restore as empty profile?",
     "仍恢复空环境": "Restore Empty Profile",
     "旧版记录无法自动校验目录身份": "Legacy trash record — directory identity unverified",

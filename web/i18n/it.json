@@ -1,5 +1,18 @@
 {
   "exact": {
+    "本地技能": "Competenze locali",
+    "仓库或技能目录": "Repository o cartella delle competenze",
+    "只启用可信技能。技能摘要及按需加载的正文和参考资料会发送给当前模型。": "Attiva solo competenze affidabili. I riepiloghi e le istruzioni o i riferimenti caricati su richiesta vengono inviati al modello attivo.",
+    "搜索技能": "Cerca competenze",
+    "仅手动调用": "Solo manuale",
+    "没有匹配的技能": "Nessuna competenza corrispondente",
+    "扫描包含 SKILL.md 的目录，勾选要启用的技能。": "Scansiona una cartella con file SKILL.md e seleziona le competenze da attivare.",
+    "使用技能": "Usa competenza",
+    "保存并使用": "Salva e usa",
+    "目录不可用，请重新扫描或移除。": "Cartella non disponibile. Ripeti la scansione o rimuovila.",
+    "请粘贴本地目录的绝对路径。": "Incolla il percorso assoluto di una cartella locale.",
+    "未发现有效的 SKILL.md，请检查目录和文件头": "Nessun file SKILL.md valido. Verifica la cartella e i metadati iniziali.",
+    "无法打开该技能目录": "Impossibile aprire la cartella delle competenze.",
     "原目录缺失，确认恢复为空环境？": "Cartella originale mancante — ripristinare come profilo vuoto?",
     "仍恢复空环境": "Ripristina profilo vuoto",
     "旧版记录无法自动校验目录身份": "Voce legacy — identità cartella non verificata",

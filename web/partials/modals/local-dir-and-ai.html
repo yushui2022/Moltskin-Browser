@@ -1,3 +1,32 @@
+<dialog class="mask" id="localSkillsMask" aria-labelledby="localSkillsTitle">
+  <div class="modal local-skills">
+    <div class="head">
+      <svg class="i" aria-hidden="true"><use href="#i-puzzle"/></svg>
+      <span id="localSkillsTitle">本地技能</span>
+      <button type="button" class="x" data-close="localSkillsMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="local-skills-controls">
+      <form id="localSkillsForm" class="field">
+        <label for="localSkillsPath">仓库或技能目录</label>
+        <div class="local-skills-path">
+          <input class="input mono" id="localSkillsPath" type="text" placeholder="…/.agents/skills" dir="ltr" autocomplete="off" spellcheck="false" required>
+          <button type="button" class="btn small" id="localSkillsPick">选择文件夹</button>
+          <button type="submit" class="btn small" id="localSkillsScan">扫描目录</button>
+        </div>
+      </form>
+      <div class="hint">只启用可信技能。技能摘要及按需加载的正文和参考资料会发送给当前模型。</div>
+      <div id="localSkillsError" class="field-error" role="alert"></div>
+      <input type="search" class="input" id="localSkillsSearch" placeholder="搜索技能" aria-label="搜索技能" autocomplete="off" hidden>
+    </div>
+    <div id="localSkillsList" class="local-skills-list"></div>
+    <div class="foot">
+      <div class="local-skills-count" role="status"><span>已启用</span> <span id="localSkillsCount"></span></div>
+      <button type="button" class="btn" data-close="localSkillsMask">取消</button>
+      <button type="button" class="btn primary" id="localSkillsSave">保存</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- 从本地 AdsPower / Chrome / Chromium 目录导入完整浏览器数据 -->
 <dialog class="mask" id="localDirImportMask" aria-labelledby="localDirImportTitle">
   <div class="modal" style="width:min(580px, 95vw)">

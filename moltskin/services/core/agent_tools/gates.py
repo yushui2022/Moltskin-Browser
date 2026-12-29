@@ -197,6 +197,8 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
     if tool_name == "request_human_takeover":
         return (f"请求人工接管 · {p_tag}" if p_tag else "请求人工接管窗口", str(args.get("reason") or "")[:96], prof)
     if tool_name == "load_skill":
+        if args.get("reference"):
+            return ("读取技能参考资料", f"{args.get('name')} · {args['reference']}"[:160], None)
         return ("加载技能手册", str(args.get("name") or ""), None)
     if tool_name == "search_scrape_endpoints":
         bits = [str(args.get(k)) for k in ("platform", "category", "query") if args.get(k)]

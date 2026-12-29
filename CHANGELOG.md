@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Side Agent can use local `SKILL.md` folders across model providers. Scan a repository, enable individual skills, and use `$name` in chat to request one explicitly. Linked Markdown references load on demand.
+
 ## 1.0.20 — 2026-12-27
 
 ### `v119` (`40/40`) Anti-Detect Kernel, Custom Pre-Proxy Chaining & Clash Bulk Import, Least-Privilege MCP/CLI Security, Idle CPU/RAM Governance & Systemic Security Guardrails (`Issues #118–#165`, `PRs #156, #164, #166, #167, #170–#174`)

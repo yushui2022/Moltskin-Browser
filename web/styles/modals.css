@@ -15,6 +15,49 @@
   box-shadow: var(--shadow-lg); overflow: hidden;
 }
 .modal.wide { width: 760px; }
+.modal.local-skills { width: 680px; max-height: min(88dvh, 760px); }
+.local-skills-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 16px 18px; }
+.local-skills-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.local-skills-path .btn { min-height: 32px; }
+.local-skills-path .input { flex: 1 1 220px; min-width: 0; }
+.local-skills .field-error { overflow-wrap: anywhere; }
+.local-skills .field-error:empty { display: none; }
+.local-skills-list {
+  min-height: 68px; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--border);
+  font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.local-skill-empty { padding: 24px 18px; text-align: center; color: var(--muted); }
+.local-skill-source {
+  position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; padding: 6px 18px;
+  background: var(--panel-2); color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border-soft);
+}
+.local-skill-source .mono { min-width: 0; text-align: start; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-skills .btn, .local-skills .i { flex-shrink: 0; }
+.local-skill-warning { margin: 10px 18px; color: var(--warn); }
+.local-skill { display: flex; align-items: flex-start; padding: 12px 18px; gap: 12px; scroll-margin-top: 50px; }
+.local-skill + .local-skill { border-top: 1px solid var(--border-soft); }
+.local-skill input { margin: 3px 0 0; width: 15px; height: 15px; flex: none; accent-color: var(--accent); cursor: pointer; }
+.local-skill-info { flex: 1; min-width: 0; }
+.local-skill-info strong { font-weight: 600; }
+.local-skill-info div { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.local-skill-manual { margin-inline-start: 6px; color: var(--dim); font-size: 11.5px; }
+.local-skill .btn { align-self: center; }
+.local-skills-count { margin-inline-end: auto; align-self: center; font-size: 12px; color: var(--muted); }
+.local-skills-count span + span { margin-inline-start: 4px; color: var(--text); font-variant-numeric: tabular-nums; }
+@media (max-width: 540px) {
+  .local-skills-path .input { flex-basis: 100%; }
+  .local-skills-path .btn { flex: 1 1 auto; }
+  .local-skill-source { padding-inline: 12px; }
+}
+@media (max-width: 540px), (max-height: 540px) {
+  #localSkillsMask { padding: 8px; }
+  .modal.local-skills { max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .local-skills-controls { padding: 10px 12px; }
+  .local-skill { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .local-skill-info { flex-basis: calc(100% - 32px); }
+  .local-skill .btn { margin-inline-start: 23px; }
+  .local-skills .foot { flex-wrap: wrap; padding: 10px 12px; }
+}
 .trash-dialog { padding: 0; max-width: calc(100vw - 24px); color: var(--text); }
 .trash-dialog:not([open]) { display: none; }
 .trash-dialog::backdrop { background: rgb(25 35 54 / 35%); }

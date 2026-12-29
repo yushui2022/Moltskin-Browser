@@ -102,6 +102,8 @@ uv pip install --python .venv/bin/python -e . --no-deps
 
 ## AI Agent、MCP 与 Playwright
 
+在 **AI 中控 → 本地技能** 扫描仓库或技能目录，勾选可信的 `SKILL.md` 并保存。内置助手会按任务匹配技能，也可以在消息开头输入 `$weekly-report` 指定本轮使用的技能。技能摘要和按需加载的内容会发送给当前模型。详见[文件格式与权限范围](../API.md#local-side-agent-skills)。
+
 让 **Antigravity、Claude Code、Codex、Cursor、Playwright、`browser-use` 与 Stagehand** 直接驱动 Moltskin 隔离窗口：
 
 - **AI 零面板全自动接入**：把仓库直接丢给 AI 自动装环境、建窗口、绑代理并发帖/存草稿？让 AI 直接阅读 **[`AI_QUICKSTART.zh-CN.md`](AI_QUICKSTART.zh-CN.md)**。

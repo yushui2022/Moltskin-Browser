@@ -939,14 +939,13 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                                     "UPDATE trashed_profiles SET profile_json=? WHERE id=?",
                                     (json.dumps(prof, ensure_ascii=False), ident),
                                 )
-                    # Never auto-execute local Python plugin directories or untrusted native Widevine
-                    # libraries imported from a backup archive, and never accept attacker-supplied
-                    # api_tokens rows from a backup database.
+                    # Never trust imported local code paths, skill grants or API tokens.
                     if conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
                     ).fetchone():
                         conn.execute(
-                            "DELETE FROM settings WHERE key IN ('moltskin_plugin_dirs', 'widevine_cdm_mode', 'widevine_cdm_path')"
+                            "DELETE FROM settings WHERE key IN ('moltskin_plugin_dirs', 'widevine_cdm_mode', "
+                            "'widevine_cdm_path', 'agent_local_skill_sources')"
                         )
                     if conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_tokens'"

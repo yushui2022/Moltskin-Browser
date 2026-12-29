@@ -8,12 +8,48 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import agent as side_agent
-from ..core import data_export, db, security, social_accounts
+from ..core import agent_local_skills, data_export, db, security, social_accounts
 from ..core.profile_helpers import get_profile_row
 
 router = APIRouter()
+
+
+class SkillDirectory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class SkillSource(SkillDirectory):
+    enabled: list[str] = Field(max_length=agent_local_skills.MAX_ENABLED)
+
+
+class SkillSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sources: list[SkillSource] = Field(max_length=agent_local_skills.MAX_SOURCES)
+
+
+@router.get("/api/v1/agent/skills")
+def get_local_skills():
+    return {"data": agent_local_skills.settings()}
+
+
+@router.post("/api/v1/agent/skills/scan")
+def scan_local_skills(payload: SkillDirectory):
+    try:
+        return {"data": agent_local_skills.scan_source(payload.path)}
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SKILL_SOURCE", "message": str(exc)}) from exc
+
+
+@router.put("/api/v1/agent/skills")
+def configure_local_skills(payload: SkillSettings):
+    try:
+        return {"data": agent_local_skills.configure([item.model_dump() for item in payload.sources])}
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SKILL_SOURCE", "message": str(exc)}) from exc
 
 
 @router.get("/api/v1/agent/config")

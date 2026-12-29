@@ -461,6 +461,8 @@ def is_external_secret_route(method: str, path: str) -> bool:
         return True
     if _path_matches_prefix(path, "/api/v1/agent-skills") and m in ("POST", "PUT", "PATCH", "DELETE"):
         return True
+    if _path_matches_prefix(path, "/api/v1/agent/skills"):
+        return True
     if _path_matches_prefix(path, "/api/v1/agent/providers") and m != "GET":
         return True
     if path in ("/api/v1/agent/test", "/api/v1/agent/fetch-models"):

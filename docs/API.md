@@ -636,6 +636,34 @@ All page endpoints reject `Runtime.enable`, `Debugger.enable`, and `Console.enab
 | GET / DELETE | `/agent/threads/{thread_id}` | Load full timeline events (`ui_events`, `scope_profiles`) for a thread or delete it |
 | POST | `/agent/preview/{profile_id}` | Capture an on-demand live JPEG frame of a running browser window for the Multi-Window Live Monitor |
 
+### Local Side Agent skills
+
+Open **Local skills** beside the Side Agent input or in **Settings → Import API-Key**. Scan a repository, a collection of skill folders, or one folder containing `SKILL.md`. Select the skills you trust and save. All model providers share the selection. This feature is separate from `/agent-skills`, which installs Moltskin integration files for external agents.
+
+For example, save this UTF-8 file as `.agents/skills/weekly-report/SKILL.md` in a repository.
+
+```markdown
+---
+name: weekly-report
+description: Summarize this week's order volumes and flag missing data.
+---
+Use only the windows the user selected. Follow the [report format](references/format.md).
+```
+
+The assistant can match a request to the skill description. To load it explicitly, start a message with `$weekly-report` followed by a space and the task. Set `disable-model-invocation: true` in the YAML header for a skill that should only be available when explicitly requested. While a source is configured, a request for an unavailable skill stops before contacting the model.
+
+| Admin endpoint | Request and result |
+|---|---|
+| `POST /agent/skills/scan` | Send `{"path":"/work/reports"}`. Returns a normalized directory, names, descriptions, manual flags and skipped entries without saving or returning playbooks. |
+| `PUT /agent/skills` | Replace the selection with `{"sources":[{"path":"/work/reports/.agents/skills","enabled":["weekly-report"]}]}`. Empty `sources` removes all local sources. Removing a source leaves its files intact. |
+| `GET /agent/skills` | Refresh the saved sources and show available and enabled skills, skipped entries and unavailable directories. |
+
+- Use an absolute path or `~/…` on the daemon host. Repository detection checks `.agents/skills`, `.claude/skills`, `.codex/skills`, then `skills`. Scan separate folders explicitly to use multiple collections. Only immediate child skill directories are discovered. New skills start disabled. Changes to enabled files take effect without restarting.
+- Up to eight sources and 64 enabled skills. Names must be unique across the selection and cannot override bundled skills. Files are limited to 256 KiB each. The agent reads instructions with `load_skill(name="weekly-report")` and linked Markdown with `load_skill(name="weekly-report", reference="references/format.md")`. For long documents, pass the returned `next_offset` as `offset` until it is null.
+- A link such as `../orders/references/status.md` or `../orders/SKILL.md` works only if `orders` is an independently enabled sibling skill with the same folder name. Manual-only skills still require a direct request from the user.
+- The active model receives the names and short descriptions of enabled automatic skills and the requested content. The original playbooks and references stay out of stored tool results and future turns. A model may quote content in its replies. Review files before enabling them, especially when using a remote provider. Restoring a backup clears local skill grants.
+- Skills supply guidance. They cannot register tools, run local scripts, grant access to unrelated files or change approval settings. Workflows requiring a separate CLI, external agent session or local handoff file still need those capabilities.
+
 ## Open-Core Extensions
 
 Optional commercial or community extensions registered via `moltskin/services/core/extensions_loader.py` mount their own `/api/v1/...` routers and serve static assets under `/ext/{ext_id}/styles/{name}.css` and `/ext/{ext_id}/js/{name}.js`.

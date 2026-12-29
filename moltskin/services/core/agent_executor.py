@@ -77,7 +77,7 @@ class _AgentExecutorMixin:
                     cached_touched_snapshot = cur_touched
 
                 scoped_msgs = _hook("build_scoped_llm_messages", build_scoped_llm_messages)(
-                    sess.messages,
+                    sess.messages_for_model(),
                     pinned_profile_ids=sess.pinned_profile_ids,
                     touched_profile_ids=sess.touched_profile_ids,
                     workspace=sess.workspace,
@@ -319,6 +319,10 @@ class _AgentExecutorMixin:
             self._persist_session(sess)
             yield _sse({"type": "error", "code": "INTERNAL_ERROR", "message": f"执行异常：{exc}"})
             yield _sse({"type": "done", "awaiting_confirm": False})
+        finally:
+            if sess.pending is None:
+                sess.skill_documents.clear()
+                sess.requested_skill = None
 
     def _preposition_publish_cursors(
         self, remaining_calls: list[dict[str, Any]], *, input_mode: str = "auto"
@@ -743,6 +747,9 @@ class _AgentExecutorMixin:
                             if m["tool"] in ("run_browser_steps", "batch_dispatch_windows")
                             else m["args"]
                         )
+                        if m["tool"] == "load_skill":
+                            # Ignore any model-supplied opt-in. Only the current user message can grant it.
+                            run_args = {**run_args, "_requested_skill": (sess.requested_skill or {}).get("name", "")}
                         out = _hook("execute_agent_tool", execute_agent_tool)(m["tool"], run_args)
                         return {
                             "w_idx": w_idx,
@@ -863,11 +870,15 @@ class _AgentExecutorMixin:
                             while len(sess.tool_vision_images) > 6:
                                 oldest_key = next(iter(sess.tool_vision_images))
                                 sess.tool_vision_images.pop(oldest_key, None)
+                    result = out_i["result"]
+                    if m["tool"] == "load_skill" and isinstance(result, dict) and result.get("source") == "local":
+                        sess.skill_documents[cid] = json.dumps(result, ensure_ascii=False)
+                        result = {"name": result["name"], "source": "local", "reload_required": True}
                     sess.messages.append(
                         {
                             "role": "tool",
                             "tool_call_id": cid,
-                            "content": json.dumps(out_i["result"], ensure_ascii=False),
+                            "content": json.dumps(result, ensure_ascii=False),
                         }
                     )
                     answered_ids.add(cid)

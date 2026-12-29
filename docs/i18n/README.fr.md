@@ -102,6 +102,8 @@ uv pip install --python .venv/bin/python -e . --no-deps
 
 ## Agents IA, MCP et Playwright
 
+Dans l’assistant intégré, ouvrez **Compétences locales** près de la zone de saisie. Analysez un dépôt ou un dossier de fichiers `SKILL.md`, cochez les compétences de confiance et enregistrez. Pour en choisir une, commencez votre message par `$weekly-report`. [Format, données transmises au modèle et limites](../API.md#local-side-agent-skills)
+
 Connectez **Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Playwright**, **`browser-use`** ou **Stagehand** aux profils isolés Moltskin :
 
 - **Guide IA sans interface** : vous donnez directement ce dépôt à un agent IA pour l'amorcer, créer des profils/proxys et rédiger/publier des posts ? Orientez-le vers **[`docs/AI_QUICKSTART.md`](../AI_QUICKSTART.md)**.

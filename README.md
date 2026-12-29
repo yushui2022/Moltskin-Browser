@@ -102,6 +102,8 @@ uv pip install --python .venv/bin/python -e . --no-deps
 
 ## AI Agents, MCP & Playwright
 
+To reuse your own `SKILL.md` files in the built-in Side Agent, open **Local skills** beside the message box. Scan a repository or skills folder, select trusted skills and save. Start a message with `$weekly-report` to use that skill explicitly. [Local skill format, model visibility and limits](docs/API.md#local-side-agent-skills)
+
 Connect **Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Playwright**, **`browser-use`**, or **Stagehand** to isolated Moltskin profiles:
 
 - **Zero-GUI AI Playbook**: Giving this repo directly to an AI agent to bootstrap, create profiles/proxies, and draft/publish posts? Point it to **[`docs/AI_QUICKSTART.md`](docs/AI_QUICKSTART.md)**.

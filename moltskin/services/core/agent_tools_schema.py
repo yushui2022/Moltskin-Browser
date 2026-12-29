@@ -147,10 +147,14 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "load_skill",
-            "description": "读取某个业务模块的操作手册（详细流程、该模块可用的工具清单、红线与注意事项）。接到属于某个模块的任务时先调用一次；可用技能名见系统提示里的「可用技能目录」。",
+            "description": "按名称读取技能流程与红线。任务匹配时先加载技能，遇到引用时按需读取参考资料。next_offset 非空时继续读取。",
             "parameters": {
                 "type": "object",
-                "properties": {"name": {"type": "string", "description": "技能名，如 data-scrape、social-ops、base-env、ecommerce、ai-web、memory"}},
+                "properties": {
+                    "name": {"type": "string", "description": "可用技能目录中的名称，如 data-scrape"},
+                    "reference": {"type": "string", "description": "可选，技能中的 Markdown 链接，如 references/guide.md、../同级技能名/references/guide.md 或 ../同级技能名/SKILL.md。仅支持已启用的技能。"},
+                    "offset": {"type": "integer", "minimum": 0, "description": "续读时传入上次返回的 next_offset"},
+                },
                 "required": ["name"],
             },
         },
