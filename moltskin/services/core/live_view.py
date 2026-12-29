@@ -1155,8 +1155,13 @@ class _LoopbackWsServer:
             # Expected path: /ws/<token>
             parts = path.strip("/").split("/")
             ws_token = parts[1] if len(parts) >= 2 and parts[0] == "ws" else ""
-            relay = self._manager.resolve_ws_token(ws_token)
-            if relay is None or not relay.is_alive:
+            resolved = self._manager.resolve_ws_token_with_policy(ws_token)
+            if resolved is None:
+                conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                conn.close()
+                return
+            relay, allow_non_http = resolved
+            if not relay.is_alive:
                 conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 conn.close()
                 return
@@ -1212,6 +1217,16 @@ class _LoopbackWsServer:
                     act = str(msg.get("action") or "")
                     if act:
                         try:
+                            if not allow_non_http and act in ("navigate", "new_tab"):
+                                raw_u = str(msg.get("url") or "").strip()
+                                if raw_u and raw_u.lower() != "about:blank":
+                                    sch = (urlparse(raw_u).scheme or "").lower()
+                                    if sch and sch not in ("http", "https"):
+                                        raise cdp.CDPError(
+                                            "URL_SCHEME_BLOCKED",
+                                            f"受限 token 不允许导航到 {sch}:// 协议",
+                                            403,
+                                        )
                             relay.control(act, msg)
                         except cdp.CDPError as exc:
                             ws_client.send_json({"type": "error", "message": exc.message})
@@ -1229,7 +1244,7 @@ class LiveViewportManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._relays: dict[str, LiveViewportRelay] = {}
-        self._tokens: dict[str, tuple[str, float]] = {}  # token -> (profile_id, expires_monotonic)
+        self._tokens: dict[str, tuple[str, float, bool]] = {}  # token -> (profile_id, expires_monotonic, allow_non_http)
         self._ws_server: _LoopbackWsServer | None = None
 
     def _ensure_ws_server(self) -> _LoopbackWsServer:
@@ -1241,7 +1256,7 @@ class LiveViewportManager:
         with self._lock:
             if self._relays.get(profile_id) is relay:
                 self._relays.pop(profile_id, None)
-                dead_tokens = [k for k, (pid, _) in self._tokens.items() if pid == profile_id]
+                dead_tokens = [k for k, entry in self._tokens.items() if entry[0] == profile_id]
                 for k in dead_tokens:
                     self._tokens.pop(k, None)
 
@@ -1296,6 +1311,7 @@ class LiveViewportManager:
         dpr: float = 1.0,
         quality: int = 78,
         passive: bool = False,
+        allow_non_http: bool = True,
     ) -> dict[str, Any]:
         eff_dpr = max(1.0, min(2.0, float(dpr or 1.0)))
         eff_quality = max(35, min(92, int(quality or 78)))
@@ -1346,11 +1362,11 @@ class LiveViewportManager:
             srv = self._ensure_ws_server()
             now = time.monotonic()
             # Prune expired tokens
-            expired = [k for k, (_, exp) in self._tokens.items() if exp < now]
+            expired = [k for k, entry in self._tokens.items() if entry[1] < now]
             for k in expired:
                 self._tokens.pop(k, None)
             tok = secrets.token_urlsafe(32)
-            self._tokens[tok] = (profile_id, now + 3600.0)
+            self._tokens[tok] = (profile_id, now + 3600.0, bool(allow_non_http))
             relay._ws_attach_pending = True
         return {
             "ws_url": f"ws://127.0.0.1:{srv.port}/ws/{tok}",
@@ -1358,19 +1374,25 @@ class LiveViewportManager:
             **relay.snapshot_state(),
         }
 
-    def resolve_ws_token(self, token: str) -> LiveViewportRelay | None:
+    def resolve_ws_token_with_policy(self, token: str) -> tuple[LiveViewportRelay, bool] | None:
         if not token:
             return None
         with self._lock:
             now = time.monotonic()
-            for tok_key, (pid, exp) in list(self._tokens.items()):
+            for tok_key, entry in list(self._tokens.items()):
+                pid, exp = entry[0], entry[1]
+                allow_non_http = bool(entry[2]) if len(entry) >= 3 else True
                 if hmac.compare_digest(tok_key, token):
                     if exp < now:
                         self._tokens.pop(tok_key, None)
                         return None
                     relay = self._relays.get(pid)
-                    return relay if (relay and relay.is_alive) else None
+                    return (relay, allow_non_http) if (relay and relay.is_alive) else None
         return None
+
+    def resolve_ws_token(self, token: str) -> LiveViewportRelay | None:
+        resolved = self.resolve_ws_token_with_policy(token)
+        return resolved[0] if resolved is not None else None
 
     def get(self, profile_id: str) -> LiveViewportRelay | None:
         with self._lock:
@@ -1384,7 +1406,7 @@ class LiveViewportManager:
     def stop(self, profile_id: str) -> None:
         with self._lock:
             relay = self._relays.pop(profile_id, None)
-            dead_tokens = [k for k, (pid, _) in self._tokens.items() if pid == profile_id]
+            dead_tokens = [k for k, entry in self._tokens.items() if entry[0] == profile_id]
             for k in dead_tokens:
                 self._tokens.pop(k, None)
         if relay is not None:

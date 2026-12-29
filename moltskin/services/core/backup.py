@@ -652,9 +652,34 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
     manifest = {}
     if MANIFEST in names:
         try:
-            manifest = json.loads(zf.read(MANIFEST).decode("utf-8"))
+            with zf.open(MANIFEST, "r") as mfh:
+                raw_manifest = mfh.read(4 * 1024 * 1024 + 1)
+            if len(raw_manifest) > 4 * 1024 * 1024:
+                raise ValueError("备份清单超过安全大小上限（4 MB）")
+            manifest = json.loads(raw_manifest.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             manifest = {}
+
+    # Preserve existing host api_tokens so an untrusted backup zip cannot inject admin tokens.
+    preserved_host_tokens: list[tuple[Any, ...]] = []
+    preserved_token_cols: list[str] = []
+    if config.DB_PATH.is_file():
+        try:
+            with db.session() as live_conn:
+                if live_conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_tokens'"
+                ).fetchone():
+                    preserved_token_cols = [
+                        row[1] for row in live_conn.execute("PRAGMA table_info(api_tokens)").fetchall()
+                    ]
+                    if preserved_token_cols:
+                        col_sql = ", ".join(preserved_token_cols)
+                        preserved_host_tokens = [
+                            tuple(r) for r in live_conn.execute(f"SELECT {col_sql} FROM api_tokens").fetchall()
+                        ]
+        except sqlite3.Error:
+            preserved_host_tokens = []
+            preserved_token_cols = []
 
     workdir = Path(tempfile.mkdtemp(prefix="moltskin-restore-"))
     try:
@@ -914,12 +939,36 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                                     "UPDATE trashed_profiles SET profile_json=? WHERE id=?",
                                     (json.dumps(prof, ensure_ascii=False), ident),
                                 )
-                    # Never auto-execute local Python plugin directories imported from a backup
-                    # archive: strip `moltskin_plugin_dirs` so untrusted backups cannot achieve RCE.
+                    # Never auto-execute local Python plugin directories or untrusted native Widevine
+                    # libraries imported from a backup archive, and never accept attacker-supplied
+                    # api_tokens rows from a backup database.
                     if conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
                     ).fetchone():
-                        conn.execute("DELETE FROM settings WHERE key = 'moltskin_plugin_dirs'")
+                        conn.execute(
+                            "DELETE FROM settings WHERE key IN ('moltskin_plugin_dirs', 'widevine_cdm_mode', 'widevine_cdm_path')"
+                        )
+                    if conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_tokens'"
+                    ).fetchone():
+                        conn.execute("DELETE FROM api_tokens")
+                        if preserved_host_tokens and preserved_token_cols:
+                            target_cols = {
+                                row[1] for row in conn.execute("PRAGMA table_info(api_tokens)").fetchall()
+                            }
+                            common_idx = [
+                                (idx, col)
+                                for idx, col in enumerate(preserved_token_cols)
+                                if col in target_cols
+                            ]
+                            if common_idx:
+                                ins_cols = ", ".join(col for _, col in common_idx)
+                                ins_ph = ", ".join("?" for _ in common_idx)
+                                for row_vals in preserved_host_tokens:
+                                    conn.execute(
+                                        f"INSERT OR IGNORE INTO api_tokens ({ins_cols}) VALUES ({ins_ph})",
+                                        tuple(row_vals[idx] for idx, _ in common_idx),
+                                    )
             except Exception as exc:
                 rollback_ok = True
                 for live_dst, rb_slot in reversed(undo):

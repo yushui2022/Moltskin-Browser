@@ -441,8 +441,11 @@ $("selfTestBtn").onclick = async () => {
   try {
     const data = await api(`/profiles/${detailId}/self-test`, { method: "POST" });
     if (detailView !== view) return;
+    const imgUrl = data.image_url && String(data.image_url).startsWith("/api/v1/selftest/")
+      ? `${data.image_url}${String(data.image_url).includes("?") ? "&" : "?"}token=${encodeURIComponent(TOKEN)}`
+      : (data.image_url || "");
     $("selfTestResult").innerHTML = `
-      <img src="${esc(data.image_url)}" alt="CreepJS 自检截图">
+      <img src="${esc(imgUrl)}" alt="CreepJS 自检截图">
       <div class="selftest-meta">${esc(data.url)} · ${esc(fmtTime(data.created_at))}</div>`;
   } catch (err) {
     if (detailView === view) $("selfTestResult").innerHTML = `<div class="check-warning">${esc(err.message)}</div>`;

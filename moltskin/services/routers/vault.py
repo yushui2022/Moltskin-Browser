@@ -19,7 +19,7 @@ def _vault_access_context(
     agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
     is_ext_ai = security.is_external_ai_caller(auth, agent_hdr)
     blocked_ids = security.blocked_ai_profile_ids() if is_ext_ai else frozenset()
-    hide_totp = bool(agent_hdr and bool(db.get_setting("ai_block_external_secret_routes", True)))
+    hide_totp = bool(is_ext_ai and bool(db.get_setting("ai_block_external_secret_routes", True)))
     return auth, allowed_ids, blocked_ids, hide_totp
 
 

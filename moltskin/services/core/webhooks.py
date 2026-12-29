@@ -14,13 +14,14 @@ import base64
 import hashlib
 import hmac
 import json
+import socket
 import time
 from typing import Any
-import urllib.error
 from urllib.parse import parse_qs, quote_plus, urlencode, urlsplit, urlunsplit
-import urllib.request
 
-from . import db
+import httpx
+
+from . import db, proxy_checker
 
 _IM_BOT_DOMAINS = (
     "feishu.cn",
@@ -144,25 +145,48 @@ def build_webhook_request(
     }
 
 
+def validate_webhook_url(target_url: str, *, resolve_dns: bool = True) -> str:
+    """Validate that a webhook URL targets a public HTTP(S) host (blocks loopback/LAN/metadata SSRF)."""
+    clean = proxy_checker.validate_refresh_url(target_url)
+    if not clean:
+        raise ValueError("Webhook URL 不能为空")
+    if resolve_dns:
+        parsed = urlsplit(clean)
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise ValueError(f"Webhook 域名解析失败：{exc}") from exc
+        if not infos:
+            raise ValueError("Webhook 域名未解析到有效公网 IP")
+        for info in infos:
+            resolved = info[4][0]
+            if proxy_checker._is_blocked_refresh_ip(resolved):
+                raise ValueError(f"Webhook 域名解析到非公网地址（{resolved}），已安全拦截")
+    return clean
+
+
 def post_webhook_json(target_url: str, payload: dict[str, Any], *, timeout: float = 5.0) -> tuple[bool, str]:
     """POST JSON payload and inspect IM platform `errcode` / `code` fields so soft rejections aren't masked."""
-    url = (target_url or "").strip()
-    if not url.startswith(("http://", "https://")):
-        return False, "Webhook URL 须以 http:// 或 https:// 开头"
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": "Moltskin-Notifier/1.0"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            code = int(getattr(resp, "status", 200) or 200)
-            raw_resp = resp.read(4096).decode("utf-8", errors="replace").strip()
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        url = validate_webhook_url(target_url, resolve_dns=True)
+    except ValueError as exc:
+        return False, str(exc)[:160]
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+            resp = client.post(
+                url,
+                json=payload,
+                headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": "Moltskin-Notifier/1.0"},
+            )
+            code = int(resp.status_code)
+            raw_resp = (resp.text or "")[:4096].strip()
+    except (httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
         return False, str(exc)[:160]
 
+    if 300 <= code < 400:
+        return False, f"Webhook 返回重定向（HTTP {code}），已拒绝跟随"
     if not (200 <= code < 300):
         return False, f"HTTP {code}"
 

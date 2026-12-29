@@ -489,14 +489,18 @@ def _post_webhook_if_configured(schedule: dict[str, Any], cfg: dict[str, Any], r
     url = (cfg.get("webhook_url") or "").strip()
     if not url.startswith(("http://", "https://")):
         return
-    if webhooks.is_im_bot_url(url):
+    try:
+        clean_url = webhooks.validate_webhook_url(url)
+    except ValueError:
+        return
+    if webhooks.is_im_bot_url(clean_url):
         title = f"定时任务执行完毕 · {schedule.get('name') or schedule['id']}"
         summary = str(result.get("summary") or json.dumps(result, ensure_ascii=False)[:220])
-        webhooks.send_webhook(url, title, summary, tag="Moltskin 定时任务", event="moltskin.schedule", extra=result)
+        webhooks.send_webhook(clean_url, title, summary, tag="Moltskin 定时任务", event="moltskin.schedule", extra=result)
         return
     try:
         httpx.post(
-            url,
+            clean_url,
             json={
                 "schedule_id": schedule["id"],
                 "name": schedule.get("name"),
@@ -505,6 +509,8 @@ def _post_webhook_if_configured(schedule: dict[str, Any], cfg: dict[str, Any], r
                 "result": result,
             },
             timeout=6.0,
+            follow_redirects=False,
+            trust_env=False,
         )
     except Exception:  # noqa: BLE001
         pass

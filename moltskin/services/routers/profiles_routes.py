@@ -1103,7 +1103,10 @@ def clear_today_profile_daily_checks(request: Request, payload: dict[str, Any] |
     tz_raw = body.get("tz_offset_minutes")
     tz_offset = int(tz_raw) if isinstance(tz_raw, (int, float)) and not isinstance(tz_raw, bool) else None
     day_start, day_end = _local_day_utc_bounds(tz_offset)
-    allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
+    auth_ctx = getattr(request.state, "auth", None)
+    allowed = security.allowed_profile_ids_for_auth(auth_ctx)
+    agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+    blocked_ai = security.blocked_ai_profile_ids() if security.is_external_ai_caller(auth_ctx, agent_hdr) else frozenset()
     ts = db.now()
     cleared_ids: list[str] = []
     with db.session() as conn:
@@ -1113,6 +1116,8 @@ def clear_today_profile_daily_checks(request: Request, payload: dict[str, Any] |
         for row in rows:
             pid = str(row["id"])
             if allowed is not None and pid not in allowed:
+                continue
+            if blocked_ai and pid in blocked_ai:
                 continue
             dt = _parse_utc_timestamp(row["task_checked_at"])
             if dt is not None and day_start <= dt < day_end:
@@ -1129,14 +1134,16 @@ def clear_today_profile_daily_checks(request: Request, payload: dict[str, Any] |
 @router.post("/api/v1/profiles/batch")
 def batch_profiles(payload: BatchRequest, request: Request):
     auth_ctx = getattr(request.state, "auth", None)
+    agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+    is_ext_ai = security.is_external_ai_caller(auth_ctx, agent_hdr)
     if payload.apply_all and payload.action == "noise":
         allowed = security.allowed_profile_ids_for_auth(auth_ctx)
-        if allowed:
+        if allowed or (is_ext_ai and security.blocked_ai_profile_ids()):
             raise HTTPException(
                 403,
                 detail={
                     "code": "PROFILE_ACL_DENIED",
-                    "message": "受限范围的访问令牌不支持全量存量环境修改，请显式传入授权范围内的环境 ID",
+                    "message": "受限令牌或存在防 AI 保护锁窗口时不支持全量存量环境修改，请显式传入授权范围内的环境 ID",
                     "required_scope": "profile-acl",
                 },
             )

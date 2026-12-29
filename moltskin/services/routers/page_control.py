@@ -661,7 +661,11 @@ async def move_profile_mouse(profile_id: str, payload: dict[str, Any]):
 
 
 @router.post("/api/v1/profiles/{profile_id}/live/session")
-def create_profile_live_ws_session(profile_id: str, payload: dict[str, Any] | None = Body(default=None)):
+def create_profile_live_ws_session(
+    profile_id: str,
+    request: Request,
+    payload: dict[str, Any] | None = Body(default=None),
+):
     directory = _running_chromium_dir(profile_id)
     body = payload or {}
     target_id = str(body.get("target_id") or "")
@@ -670,6 +674,10 @@ def create_profile_live_ws_session(profile_id: str, payload: dict[str, Any] | No
     dpr = float(body.get("dpr") or 1.0)
     quality = int(body.get("quality") or 78)
     passive = bool(body.get("passive", False))
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    allow_non_http = bool(
+        auth is None or auth.is_master or "admin" in auth.scopes or "evaluate" in auth.scopes
+    )
     try:
         data = live_view.live_manager.create_ws_session(
             profile_id,
@@ -680,6 +688,7 @@ def create_profile_live_ws_session(profile_id: str, payload: dict[str, Any] | No
             dpr=dpr,
             quality=quality,
             passive=passive,
+            allow_non_http=allow_non_http,
         )
         return {"data": data}
     except cdp.CDPError as exc:
@@ -749,11 +758,13 @@ def relay_profile_live_input(profile_id: str, payload: dict[str, Any]):
 
 
 @router.post("/api/v1/profiles/{profile_id}/live/control")
-def control_profile_live_view(profile_id: str, payload: dict[str, Any]):
+def control_profile_live_view(profile_id: str, request: Request, payload: dict[str, Any]):
     directory = _running_chromium_dir(profile_id)
     action = str(payload.get("action") or "").strip()
     if not action:
         raise HTTPException(422, detail={"code": "MISSING_ACTION", "message": "缺少控制动作"})
+    if action in ("navigate", "new_tab"):
+        _enforce_navigation_url_policy(request, str(payload.get("url") or ""))
     try:
         relay = live_view.live_manager.get_or_create(
             profile_id,

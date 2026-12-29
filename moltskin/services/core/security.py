@@ -425,13 +425,35 @@ def is_external_secret_route(method: str, path: str) -> bool:
     m = (method or "GET").upper()
     if m == "POST" and _path_matches_prefix(path, "/api/v1/vault") and path.endswith("/reveal"):
         return True
-    if m == "GET" and _path_matches_prefix(path, "/api/v1/profiles") and path.endswith("/credentials"):
+    if m == "GET" and _path_matches_prefix(path, "/api/v1/profiles") and (
+        path.endswith("/credentials")
+        or path.endswith("/cookies")
+        or path.endswith("/cookies/export")
+        or path.endswith("/totp")
+    ):
         return True
-    if m == "GET" and _path_matches_prefix(path, "/api/v1/profiles") and path.endswith("/cookies/export"):
+    if _path_matches_prefix(path, "/api/v1/profiles") and (
+        path.endswith("/autofill-email-otp")
+        or path.endswith("/autofill-sms-otp")
+        or "/email-oauth" in path
+    ):
         return True
-    if path in ("/api/v1/sms-inbox/config", "/api/v1/sms-inbox/rotate-secret"):
+    if m == "GET" and _path_matches_prefix(path, "/api/v1/ext/ai-accounts/accounts") and path.endswith("/cookies"):
         return True
-    if path in ("/api/v1/backup", "/api/v1/backup/restore"):
+    if m == "POST" and path == "/api/v1/ai-web/export":
+        return True
+    if _path_matches_prefix(path, "/api/v1/export"):
+        return True
+    if _path_matches_prefix(path, "/api/v1/sync") and (
+        path in ("/api/v1/sync/config", "/api/v1/sync/test", "/api/v1/sync/now")
+        or _path_matches_prefix(path, "/api/v1/sync/invite")
+        or path.endswith("/export-bundle")
+        or path.endswith("/push")
+    ):
+        return True
+    if path in ("/api/v1/sms-inbox/config", "/api/v1/sms-inbox/rotate-secret", "/api/v1/sms-inbox/messages"):
+        return True
+    if _path_matches_prefix(path, "/api/v1/backup"):
         return True
     if path in ("/api/v1/security/rotate-key", "/api/v1/security/reset-key"):
         return True
@@ -465,6 +487,9 @@ def blocked_ai_profile_ids() -> frozenset[str]:
         from . import default_browser
 
         blocked.add(default_browser.DEFAULT_BROWSER_ID)
+        active_default = default_browser.get_default_browser_id()
+        if active_default:
+            blocked.add(active_default)
     return frozenset(blocked)
 
 
@@ -507,8 +532,9 @@ def check_external_ai_guard(
         from . import default_browser
 
         if path in ("/api/v1/default-browser", "/api/v1/default-browser/launch"):
-            if default_browser.DEFAULT_BROWSER_ID not in target_pids:
-                target_pids.append(default_browser.DEFAULT_BROWSER_ID)
+            for def_pid in (default_browser.DEFAULT_BROWSER_ID, default_browser.get_default_browser_id()):
+                if def_pid and def_pid not in target_pids:
+                    target_pids.append(def_pid)
         for pid in target_pids:
             if pid in blocked:
                 return (
@@ -592,10 +618,15 @@ def required_scope_for_request(method: str, path: str) -> str:
     is_read = m in ("GET", "HEAD")
 
     # 1. Token management, agent-skills/MCP installation, provider secrets, built-in Side Agent
-    #    execution/approval control, critical system lifecycle & arbitrary local filesystem reads -> admin only
+    #    execution/approval control, backup/restore, sensitive sync config/export,
+    #    critical system lifecycle & arbitrary local filesystem reads -> admin only
     if (
         _path_matches_prefix(path, "/api/v1/auth/tokens")
         or _path_matches_prefix(path, "/api/v1/security")
+        or _path_matches_prefix(path, "/api/v1/backup")
+        or path in ("/api/v1/sync/config", "/api/v1/sync/test", "/api/v1/sync/now")
+        or _path_matches_prefix(path, "/api/v1/sync/invite")
+        or (_path_matches_prefix(path, "/api/v1/sync") and path.endswith("/export-bundle"))
         or (_path_matches_prefix(path, "/api/v1/agent-skills") and not is_read)
         or (
             _path_matches_prefix(path, "/api/v1/agent")
@@ -608,15 +639,14 @@ def required_scope_for_request(method: str, path: str) -> str:
     ):
         return "admin"
 
-    # 2. Updater & backup/restore/team-sync -> update
+    # 2. Updater & team-sync operations -> update
     if (
         _path_matches_prefix(path, "/api/v1/system/update")
-        or _path_matches_prefix(path, "/api/v1/backup")
         or _path_matches_prefix(path, "/api/v1/sync")
     ):
         return "update"
 
-    # 3. Vault, credentials, TOTP, autofill, email/SMS OTP -> vault
+    # 3. Vault, credentials, TOTP, autofill, email/SMS OTP, email OAuth -> vault
     if (
         _path_matches_prefix(path, "/api/v1/vault")
         or _path_matches_prefix(path, "/api/v1/email-otp")
@@ -624,6 +654,9 @@ def required_scope_for_request(method: str, path: str) -> str:
         or "/credentials" in path
         or "/totp" in path
         or path.endswith("/autofill")
+        or path.endswith("/autofill-email-otp")
+        or path.endswith("/autofill-sms-otp")
+        or "/email-oauth" in path
     ):
         return "vault"
 

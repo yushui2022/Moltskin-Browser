@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 
@@ -267,15 +268,16 @@ def self_test(profile_id: str):
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(500, detail={"code": "SELF_TEST_FAILED", "message": str(exc)})
         db.log("profile.selftest", profile_id, {"image": result["image"]})
-        return {"data": {**result, "image_url": f"/selftest/{result['image']}"}}
+        return {"data": {**result, "image_url": f"/api/v1/selftest/{result['image']}"}}
 
 
-@router.get("/selftest/{name}")
+@router.get("/api/v1/selftest/{name}")
 def selftest_file(name: str):
-    if "/" in name or ".." in name:
+    if not name or not re.fullmatch(r"[A-Za-z0-9._-]+", name) or ".." in name:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "文件不存在"})
+    base = config.SELFTEST_DIR.resolve()
     path = config.SELFTEST_DIR / name
-    if not path.is_file():
+    if path.is_symlink() or path.resolve().parent != base or not path.is_file():
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "文件不存在"})
     media = "image/png" if name.endswith(".png") else "application/json"
     return FileResponse(path, media_type=media)
@@ -298,12 +300,26 @@ def clear_profiles_cache(request: Request, payload: dict[str, Any] | None = None
                 "message": "请传入非空的 profile_ids 列表；如需清理全部已关闭环境缓存，请显式传入 all_profiles=true",
             },
         )
-    allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
+    auth_ctx = getattr(request.state, "auth", None)
+    agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+    is_ext_ai = security.is_external_ai_caller(auth_ctx, agent_hdr)
+    blocked_ai = security.blocked_ai_profile_ids() if is_ext_ai else frozenset()
+    if blocked_ai and target_ids is not None:
+        hit = next((pid for pid in target_ids if pid in blocked_ai), None)
+        if hit is not None:
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "AI_PROFILE_PROTECTED",
+                    "message": f"窗口 {hit} 已开启「禁止外部 AI 操控」保护锁，已拦截外部 AI 访问",
+                },
+            )
+    allowed = security.allowed_profile_ids_for_auth(auth_ctx)
     if allowed is not None:
         if target_ids is None:
             target_ids = set(allowed)
         else:
-            ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), target_ids)
+            ok_acl, acl_code, acl_msg = security.check_profile_acl(auth_ctx, target_ids)
             if not ok_acl:
                 raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
 
@@ -315,6 +331,8 @@ def clear_profiles_cache(request: Request, payload: dict[str, Any] | None = None
     freed_bytes = 0
 
     for r in rows:
+        if blocked_ai and r["id"] in blocked_ai:
+            continue
         if target_ids is not None and r["id"] not in target_ids:
             continue
         if r["status"] in ("running", "starting"):

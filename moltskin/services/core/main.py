@@ -312,7 +312,9 @@ async def auth_middleware(request: Request, call_next):
     query_tok = (
         request.query_params.get("token", "")
         if request.method in ("GET", "HEAD")
-        and path.startswith(("/api/v1/social-ops/media/", "/api/v1/social-ops/evidence/"))
+        and path.startswith(
+            ("/api/v1/social-ops/media/", "/api/v1/social-ops/evidence/", "/api/v1/selftest/")
+        )
         else ""
     )
     is_sms_webhook = False

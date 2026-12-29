@@ -12,7 +12,18 @@ router = APIRouter(tags=["compat-bitbrowser"])
 
 
 def _allowed_profiles(request: Request) -> frozenset[str] | None:
-    return security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
+    auth = getattr(request.state, "auth", None)
+    allowed = security.allowed_profile_ids_for_auth(auth)
+    agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+    if security.is_external_ai_caller(auth, agent_hdr):
+        blocked = security.blocked_ai_profile_ids()
+        if blocked:
+            if allowed is not None:
+                return allowed - blocked
+            with db.session() as conn:
+                all_ids = {str(r["id"]) for r in conn.execute("SELECT id FROM profiles").fetchall()}
+            return frozenset(all_ids - blocked)
+    return allowed
 
 
 def _check_update_payload_scopes(request: Request, payload: dict[str, Any] | None) -> None:
@@ -29,7 +40,11 @@ def _check_update_payload_scopes(request: Request, payload: dict[str, Any] | Non
                 "required_scope": "cookies",
             },
         )
-    if (body.get("password") or body.get("faSecretKey")) and "vault" not in auth_ctx.scopes:
+    has_cred_mutation = (
+        ("password" in body and body.get("password") is not None)
+        or ("faSecretKey" in body and body.get("faSecretKey") is not None)
+    )
+    if has_cred_mutation and "vault" not in auth_ctx.scopes:
         raise HTTPException(
             403,
             detail={
@@ -182,7 +197,11 @@ def _check_adspower_payload_scopes(request: Request, payload: dict[str, Any] | N
                 "required_scope": "cookies",
             },
         )
-    if (body.get("password") or body.get("fakey")) and "vault" not in auth_ctx.scopes:
+    has_cred_mutation = (
+        ("password" in body and body.get("password") is not None)
+        or ("fakey" in body and body.get("fakey") is not None)
+    )
+    if has_cred_mutation and "vault" not in auth_ctx.scopes:
         raise HTTPException(
             403,
             detail={

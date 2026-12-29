@@ -639,7 +639,7 @@ def probe_preproxy_endpoint(payload: PreproxyProbeRequest = Body(default_factory
 
 
 @router.put("/api/v1/profiles/{profile_id}/proxy")
-def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
+def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, request: Request):
     check_res: dict[str, Any] | None = None
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -663,6 +663,16 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
                 except ValueError as exc:
                     raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
                 if payload.refresh_url is not None or payload.auto_refresh is not None:
+                    allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
+                    if allowed is not None:
+                        raise HTTPException(
+                            403,
+                            detail={
+                                "code": "SCOPE_DENIED",
+                                "message": "受限范围的访问令牌不允许修改全局代理池配置",
+                                "required_scope": "admin",
+                            },
+                        )
                     upd_parts: list[str] = []
                     upd_vals: list[Any] = []
                     if payload.refresh_url is not None:

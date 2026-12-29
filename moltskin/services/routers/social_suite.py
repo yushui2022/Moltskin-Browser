@@ -177,10 +177,25 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
 
 
 @router.post("/api/v1/profiles/{profile_id}/autofill-email-otp")
-def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None = None):
+def autofill_profile_email_otp(profile_id: str, request: Request, payload: dict[str, Any] | None = None):
     from ..core import email_oauth, email_otp
 
-    get_profile_row(profile_id)
+    prof = get_profile_row(profile_id)
+    email_pid = str(prof["email_profile_id"] or "").strip() if "email_profile_id" in prof.keys() else ""
+    if email_pid:
+        auth_ctx = getattr(request.state, "auth", None)
+        ok_acl, acl_code, acl_msg = security.check_profile_acl(auth_ctx, [email_pid])
+        if not ok_acl:
+            raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+        agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+        if security.is_external_ai_caller(auth_ctx, agent_hdr) and email_pid in security.blocked_ai_profile_ids():
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "AI_PROFILE_PROTECTED",
+                    "message": f"关联邮箱窗口 {email_pid} 已开启「禁止外部 AI 操控」保护锁，已拦截访问",
+                },
+            )
     body = payload or {}
     try:
         res = email_otp.autofill_email_otp_for_profile(
@@ -679,6 +694,9 @@ def warmup_batch_profiles(payload: dict[str, Any]):
 def _is_admin_request(request: Request) -> bool:
     auth_ctx = getattr(request.state, "auth", None)
     if auth_ctx is None:
+        return False
+    agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+    if security.is_external_ai_caller(auth_ctx, agent_hdr):
         return False
     return bool(auth_ctx.is_master or "admin" in auth_ctx.scopes)
 

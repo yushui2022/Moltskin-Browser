@@ -7,9 +7,9 @@ import re
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
-from ..core import bookmarks_warmup, config, db, scheduler, task_state
+from ..core import bookmarks_warmup, config, db, scheduler, security, task_state
 from .common import ScheduleCreate, ScheduleUpdate, new_id
 
 router = APIRouter(tags=["schedules"])
@@ -95,15 +95,75 @@ def list_schedules():
     return {"data": [_serialize_schedule(row) for row in rows]}
 
 
+def _enforce_schedule_auth(
+    request: Request | None,
+    *,
+    action: str,
+    target_type: str,
+    target_ids: list[str] | None,
+    task_config: dict[str, Any] | None = None,
+) -> None:
+    if request is None:
+        return
+    auth_ctx = getattr(request.state, "auth", None)
+    agent_hdr = request.headers.get("x-moltskin-agent", "").strip()
+    is_admin = bool(auth_ctx is None or auth_ctx.is_master or "admin" in auth_ctx.scopes)
+    is_ext_ai = security.is_external_ai_caller(auth_ctx, agent_hdr)
+
+    cfg = task_config if isinstance(task_config, dict) else {}
+    has_webhook = bool(str(cfg.get("webhook_url") or "").strip())
+    if (action in ("ai_agent", "custom_flow") or has_webhook) and not is_admin:
+        raise HTTPException(
+            403,
+            detail={
+                "code": "SCOPE_DENIED",
+                "message": "创建或执行 AI 智能体 / 自定义流程 / Webhook 定时任务需要 admin 权限",
+                "required_scope": "admin",
+            },
+        )
+    if is_ext_ai and target_type in ("all", "group"):
+        raise HTTPException(
+            403,
+            detail={
+                "code": "SCOPE_DENIED",
+                "message": "外部 AI 或受限 token 不允许创建/执行全量或分组定时任务，请显式指定允许的环境 ID",
+                "required_scope": "profile-acl",
+            },
+        )
+    pids = [str(x).strip() for x in (target_ids or []) if str(x).strip()]
+    if pids:
+        ok_acl, acl_code, acl_msg = security.check_profile_acl(auth_ctx, pids)
+        if not ok_acl:
+            raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+        if is_ext_ai:
+            blocked = security.blocked_ai_profile_ids()
+            for pid in pids:
+                if pid in blocked:
+                    raise HTTPException(
+                        403,
+                        detail={
+                            "code": "AI_PROFILE_PROTECTED",
+                            "message": f"窗口 {pid} 已开启「禁止外部 AI 操控」保护锁，已拦截外部 AI 访问",
+                        },
+                    )
+
+
 @router.post("/api/v1/schedules", status_code=201)
-def create_schedule(payload: ScheduleCreate):
+def create_schedule(payload: ScheduleCreate, request: Request):
     fields = payload.model_dump()
     _validate_schedule(fields)
-    schedule_id = new_id("sch")
-    ts = db.now()
     act = fields["action"]
     norm_cfg = scheduler.normalize_task_config(fields.get("task_config"), act)
     norm_perms = scheduler.normalize_permissions(fields.get("permissions"), act)
+    _enforce_schedule_auth(
+        request,
+        action=act,
+        target_type=str(fields.get("target_type") or "all"),
+        target_ids=fields.get("target_ids") or [],
+        task_config=norm_cfg,
+    )
+    schedule_id = new_id("sch")
+    ts = db.now()
     with db.session() as conn:
         conn.execute(
             "INSERT INTO schedules(id, name, action, mode, interval_minutes, warmup_preset, time_of_day, weekdays, "
@@ -134,7 +194,7 @@ def create_schedule(payload: ScheduleCreate):
 
 
 @router.patch("/api/v1/schedules/{schedule_id}")
-def update_schedule(schedule_id: str, payload: ScheduleUpdate):
+def update_schedule(schedule_id: str, payload: ScheduleUpdate, request: Request):
     fields = {k: v for k, v in payload.model_dump().items() if v is not None}
     version = fields.pop("version", None)
     _validate_schedule(fields)
@@ -148,15 +208,28 @@ def update_schedule(schedule_id: str, payload: ScheduleUpdate):
         if cur["run_owner"] or (version is not None and cur["version"] != version):
             raise task_state.TaskConflict("定时任务正在执行或已发生变化，请刷新后重试")
         eff_action = str(fields.get("action") or cur["action"])
+        eff_target_type = str(fields.get("target_type") or cur["target_type"])
+        cur_target_ids = json.loads(cur["target_ids"] or "[]") if cur["target_ids"] else []
+        eff_target_ids = fields.get("target_ids", cur_target_ids)
+        cur_cfg = scheduler.normalize_task_config(cur["task_config"], str(cur["action"]))
+        eff_cfg = (
+            scheduler.normalize_task_config(fields["task_config"], eff_action)
+            if "task_config" in fields
+            else cur_cfg
+        )
+        _enforce_schedule_auth(
+            request,
+            action=eff_action,
+            target_type=eff_target_type,
+            target_ids=eff_target_ids if isinstance(eff_target_ids, list) else [],
+            task_config=eff_cfg,
+        )
         if "weekdays" in fields:
             fields["weekdays"] = json.dumps(sorted(set(fields["weekdays"])))
         if "target_ids" in fields:
             fields["target_ids"] = json.dumps(fields["target_ids"])
         if "task_config" in fields:
-            fields["task_config"] = json.dumps(
-                scheduler.normalize_task_config(fields["task_config"], eff_action),
-                ensure_ascii=False,
-            )
+            fields["task_config"] = json.dumps(eff_cfg, ensure_ascii=False)
         if "permissions" in fields:
             fields["permissions"] = json.dumps(
                 scheduler.normalize_permissions(fields["permissions"], eff_action),
@@ -190,10 +263,22 @@ def delete_schedule(schedule_id: str, version: int | None = None):
 
 
 @router.post("/api/v1/schedules/{schedule_id}/run")
-def run_schedule_now(schedule_id: str, version: int | None = None):
+def run_schedule_now(schedule_id: str, request: Request, version: int | None = None):
     with db.session() as conn:
-        row = conn.execute("SELECT version FROM schedules WHERE id=?", (schedule_id,)).fetchone()
+        row = conn.execute(
+            "SELECT version, action, target_type, target_ids, task_config FROM schedules WHERE id=?",
+            (schedule_id,),
+        ).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "SCHEDULE_NOT_FOUND", "message": "定时任务不存在"})
+    parsed_ids = json.loads(row["target_ids"] or "[]") if row["target_ids"] else []
+    parsed_cfg = scheduler.normalize_task_config(row["task_config"], str(row["action"]))
+    _enforce_schedule_auth(
+        request,
+        action=str(row["action"] or ""),
+        target_type=str(row["target_type"] or "all"),
+        target_ids=parsed_ids if isinstance(parsed_ids, list) else [],
+        task_config=parsed_cfg,
+    )
     result = scheduler.run_schedule({"id": schedule_id, "version": row["version"] if version is None else version})
     return {"data": result}
