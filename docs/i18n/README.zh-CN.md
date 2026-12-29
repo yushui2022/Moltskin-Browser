@@ -7,6 +7,15 @@
 ### 面向多账号与 AI Agent 的开源指纹浏览器
 
 <p>
+  <a href="https://trendshift.io/repositories/400561?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-400561" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/repositories/400561?theme=dark">
+      <img src="https://trendshift.io/api/badge/repositories/400561" alt="yushui2022/Moltskin-Browser | Trendshift" width="250" height="55">
+    </picture>
+  </a>
+</p>
+
+<p>
   <a href="https://moltskin.org/zh/"><img src="https://img.shields.io/badge/官网-moltskin.org-10b981?style=flat-square" alt="官方网站"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.20"><img src="https://img.shields.io/badge/版本-v1.0.20-2563eb?style=flat-square" alt="v1.0.20"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">

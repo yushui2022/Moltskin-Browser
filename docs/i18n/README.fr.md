@@ -7,6 +7,15 @@
 ### Navigateur open source à empreinte anti-détection pour le multi-compte et les agents IA
 
 <p>
+  <a href="https://trendshift.io/repositories/400561?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-400561" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/repositories/400561?theme=dark">
+      <img src="https://trendshift.io/api/badge/repositories/400561" alt="yushui2022/Moltskin-Browser | Trendshift" width="250" height="55">
+    </picture>
+  </a>
+</p>
+
+<p>
   <a href="https://moltskin.org/en/"><img src="https://img.shields.io/badge/Website-moltskin.org-10b981?style=flat-square" alt="Site officiel"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.20"><img src="https://img.shields.io/badge/Release-v1.0.20-2563eb?style=flat-square" alt="Version v1.0.20"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
