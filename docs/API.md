@@ -621,12 +621,16 @@ All page endpoints reject `Runtime.enable`, `Debugger.enable`, and `Console.enab
 | POST | `/profiles/{id}/pages/evaluate` | Evaluate JS without `Runtime.enable` (`expression`, `isolated`, `await_promise`) |
 | POST | `/profiles/{id}/pages/screenshot` | Capture viewport or `full_page` PNG/JPEG screenshot |
 
-## Built-In Multi-Window DeepSeek Side Agent (SSE Streaming, Per-Window Memory & Interactive Cards)
+## Built-In Multi-Window Side Agent (SSE Streaming, Per-Window Memory & Interactive Cards)
+
+The Side Agent sends function definitions with chat requests. Functions perform actions such as listing windows or reading a skill with `load_skill`. A skill supplies instructions and does not grant permission to perform actions.
+
+When using GPT-6 tools on `api.openai.com`, the agent streams from `/v1/responses` with `store: false` and replays encrypted reasoning in memory across tool calls. Compatible gateways keep using Chat Completions unless they explicitly report a tool and reasoning conflict. In that case the agent tries Responses on the same gateway. A successful connectivity test alone does not establish support for tool calls.
 
 | Method | Path | Description |
 |---|---|---|
-| GET / PUT | `/agent/config` | Read or update encrypted DeepSeek official API key (`deepseek-chat` \| `deepseek-reasoner`) and default mode (`confirm_account` \| `confirm_publish` \| `auto`) |
-| POST | `/agent/test` | Test connectivity and latency against `https://api.deepseek.com` |
+| GET / PUT | `/agent/config` | Read provider settings or update the model, encrypted API key and default mode (`confirm_account` \| `confirm_publish` \| `auto`) |
+| POST | `/agent/test` | Test connectivity and latency with a text request to the selected provider |
 | POST | `/agent/chat` | Stream SSE (`text/event-stream`) events (`session`, `reasoning`, `text`, `step_start`, `step_done` with `window_frames` & structured `card`, `confirm_required` with `editable_drafts`, `done`); accepts `pinned_profile_ids` for `@Window` scoping |
 | POST | `/agent/confirm` | Approve/cancel a paused `confirm_id` (passing optional `selected_profile_ids` from picker cards or `draft_overrides` from inline draft editors) and resume SSE streaming |
 | POST | `/agent/stop` · `/agent/reset` | Abort an active agent run or start a fresh conversation session |

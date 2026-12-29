@@ -10,6 +10,7 @@ import uuid
 
 import httpx
 
+from . import agent_responses
 from .agent_providers import (
     AgentError,
     _anthropic_messages_url,
@@ -457,20 +458,20 @@ def stream_deepseek_completion(
         )
         return
 
+    tools = get_active_agent_tools()
     clean_messages = [
-        {k: v for k, v in m.items() if k != "attachments"} if isinstance(m, dict) else m
-        for m in messages
+        {k: v for k, v in m.items() if k not in ("attachments", "_responses")} for m in messages
     ]
-    payload: dict[str, Any] = {
-        "model": eff_model,
-        "messages": clean_messages,
-        "tools": get_active_agent_tools(),
-        "stream": True,
-    }
-    if target["provider"] in ("deepseek", "openai", "openrouter", "qwen", "moonshot", "gemini"):
-        payload["stream_options"] = {"include_usage": True}
-    if not _omits_sampling_temperature(eff_model):
-        payload["temperature"] = 0.2
+    chat_urls = _candidate_openai_chat_urls(target["base_url"])
+    responses_url = agent_responses.preferred_url(target, messages, chat_urls) if tools else ""
+    if responses_url:
+        payload = agent_responses.build_payload(target, messages, tools)
+    else:
+        payload = {"model": eff_model, "messages": clean_messages, "tools": tools, "stream": True}
+        if target["provider"] in ("deepseek", "openai", "openrouter", "qwen", "moonshot", "gemini"):
+            payload["stream_options"] = {"include_usage": True}
+        if not _omits_sampling_temperature(eff_model):
+            payload["temperature"] = 0.2
 
     headers = {"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"}
     if target["provider"] == "openrouter":
@@ -560,7 +561,6 @@ def stream_deepseek_completion(
                 continue
             yield from _consume_openai_chunk(chunk)
 
-    chat_urls = _candidate_openai_chat_urls(target["base_url"])
     for attempt in range(len(_hook("_TRANSIENT_RETRY_DELAYS", _TRANSIENT_RETRY_DELAYS)) + 1):
         content_parts.clear()
         reasoning_parts.clear()
@@ -571,12 +571,16 @@ def stream_deepseek_completion(
         last_status = 0
         try:
             with httpx.Client(timeout=httpx.Timeout(90.0, connect=15.0), trust_env=_should_trust_env(target["base_url"])) as client:
-                for url_idx, chat_url in enumerate(chat_urls):
-                    has_fallback_url = url_idx + 1 < len(chat_urls)
+                urls = [responses_url] if responses_url else list(chat_urls)
+                while urls:
+                    if cancel_event.is_set():
+                        raise AgentError("已手动停止当前 Agent 任务")
+                    url = urls.pop(0)
+                    has_fallback_url = bool(urls)
                     non_sse_lines.clear()
                     with client.stream(
                         "POST",
-                        chat_url,
+                        url,
                         headers=headers,
                         json=payload,
                     ) as resp:
@@ -591,7 +595,22 @@ def stream_deepseek_completion(
                                 msg = err_obj.get("message") if isinstance(err_obj, dict) else (str(err_obj) if err_obj else raw_err[:240])
                             except Exception:  # noqa: BLE001
                                 msg = raw_err[:240]
+                            if (
+                                resp.status_code == 400 and tools and not responses_url
+                                and agent_responses.is_tool_reasoning_conflict(msg)
+                            ):
+                                responses_url = agent_responses.responses_url(url)
+                                urls = [responses_url]
+                                payload = agent_responses.build_payload(target, messages, tools)
+                                continue
                             raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
+
+                        if responses_url:
+                            for event in agent_responses.stream_response(resp, target, clean_messages, cancel_event):
+                                if event["type"] == "text":
+                                    content_parts.append(event["delta"])
+                                yield event
+                            return
 
                         ctype = (resp.headers.get("content-type") or "").lower()
                         if "text/event-stream" in ctype:

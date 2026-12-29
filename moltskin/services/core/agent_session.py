@@ -204,6 +204,8 @@ class _AgentSessionMixin:
         trimmed_msgs = _trim_messages_preserving_turns(sess.messages, limit=60)
         if sess.pending is None:
             trimmed_msgs = _sanitize_tool_call_history(trimmed_msgs)
+        # Responses output (including encrypted reasoning) only belongs to the live tool turn.
+        trimmed_msgs = [{k: v for k, v in m.items() if k != "_responses"} for m in trimmed_msgs]
         try:
             with db.session() as conn:
                 conn.execute(
@@ -467,10 +469,11 @@ class _AgentSessionMixin:
 
             sess.messages = _sanitize_tool_call_history(sess.messages)
 
-            # DeepSeek R1 rule: clear reasoning_content on prior turns before starting a new user message
+            # Provider-specific reasoning state is scoped to a single user turn.
             for msg in sess.messages:
                 if msg.get("role") == "assistant":
                     msg.pop("reasoning_content", None)
+                    msg.pop("_responses", None)
 
             normalized_media = agent_vision.normalize_attached_media(attached_media, inline_text=user_message)
             clean_prompt = user_message.strip()
