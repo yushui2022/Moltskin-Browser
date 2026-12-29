@@ -334,7 +334,178 @@ def test_api_install_new_agents_and_svg_assets(data_dir: Path, tmp_path: Path, m
         assert by_id[aid]["mcp_scoped"] is True
 
     # New SVG icons are served cleanly by static_web
-    for icon in ("deepseek", "opencode", "gemini", "cline", "agents"):
+    for icon in (
+        "deepseek", "opencode", "gemini", "cline", "agents",
+        "pi", "omp", "amp", "copilot", "roo", "kilo", "kiro", "droid", "kimi", "goose",
+    ):
         r = api.get(f"/assets/ai-providers/{icon}.svg")
         assert r.status_code == 200
         assert "svg" in r.headers.get("content-type", "")
+
+
+def test_pi_and_oh_my_pi_skills_mcp_and_env_override(tmp_path: Path, monkeypatch):
+    pi_dir = tmp_path / ".pi" / "agent"
+    omp_dir = tmp_path / ".omp" / "agent"
+    pi_dir.mkdir(parents=True)
+    omp_dir.mkdir(parents=True)
+
+    # Pre-existing Pi mcp.json must be preserved
+    pi_mcp = pi_dir / "mcp.json"
+    pi_mcp.write_text('{"mcpServers": {"other": {"command": "echo"}}}\n', encoding="utf-8")
+
+    assert browser_cli.normalize_agent_targets(["pi-coding-agent", "oh-my-pi", "pi-mono"]) == ["pi", "omp"]
+
+    sk = browser_cli.install_skills(targets=["pi-coding-agent", "oh-my-pi"], home=tmp_path, install_bin=True)
+    assert set(sk["installed"].keys()) == {"pi", "omp"}
+    assert (pi_dir / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+    assert (omp_dir / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+    assert (tmp_path / ".agents" / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+
+    mcp_res = browser_cli.install_mcp_configs(
+        targets=["pi", "omp"],
+        home=tmp_path,
+        toolset="safe",
+        tokens_by_agent={"pi": "msk_pi_token_1111", "omp": "msk_omp_token_2222"},
+    )
+    assert mcp_res["configured"]["pi"] == str(pi_mcp)
+    assert mcp_res["configured"]["omp"] == str(omp_dir / "mcp.json")
+
+    pi_parsed = json.loads(pi_mcp.read_text(encoding="utf-8"))
+    assert "other" in pi_parsed["mcpServers"]
+    assert pi_parsed["mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_pi_token_1111"
+
+    omp_parsed = json.loads((omp_dir / "mcp.json").read_text(encoding="utf-8"))
+    assert omp_parsed["mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_omp_token_2222"
+
+    det = {a["id"]: a for a in browser_cli.detect_agent_skills(home=tmp_path)["agents"]}
+    assert det["pi"]["detected"] is True and det["pi"]["installed"] is True and det["pi"]["mcp_scoped"] is True
+    assert det["omp"]["detected"] is True and det["omp"]["installed"] is True and det["omp"]["mcp_scoped"] is True
+
+    # Uninstalling pi keeps ~/.agents/skills because omp still needs it; uninstalling omp cleans both
+    browser_cli.uninstall_skills(targets=["pi"], home=tmp_path, remove_mcp=True)
+    assert "moltskin" not in json.loads(pi_mcp.read_text(encoding="utf-8"))["mcpServers"]
+    assert "other" in json.loads(pi_mcp.read_text(encoding="utf-8"))["mcpServers"]
+    assert (tmp_path / ".agents" / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+
+    browser_cli.uninstall_skills(targets=["omp"], home=tmp_path, remove_mcp=True)
+    assert not (tmp_path / ".agents" / "skills" / "moltskin-browser").exists()
+
+
+def test_amp_kilo_goose_copilot_roo_kiro_droid_kimi_formats(tmp_path: Path):
+    # Pre-seed native config directories & existing user settings
+    (tmp_path / ".config" / "amp").mkdir(parents=True)
+    amp_cfg = tmp_path / ".config" / "amp" / "settings.json"
+    amp_cfg.write_text('{"amp.mcpServers": {"linear": {"url": "https://mcp.linear.app/sse"}}}\n', encoding="utf-8")
+
+    (tmp_path / ".config" / "kilo").mkdir(parents=True)
+    kilo_cfg = tmp_path / ".config" / "kilo" / "kilo.jsonc"
+    kilo_cfg.write_text('// Kilo comment\n{"mcp": {"other": {"type": "local", "command": ["echo"],},}}\n', encoding="utf-8")
+
+    (tmp_path / ".config" / "goose").mkdir(parents=True)
+    goose_cfg = tmp_path / ".config" / "goose" / "config.yaml"
+    goose_cfg.write_text(
+        "GOOSE_PROVIDER: openai\n"
+        "extensions:\n"
+        "  developer:\n"
+        "    name: developer\n"
+        "    type: builtin\n"
+        "    enabled: true\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / ".copilot").mkdir(parents=True)
+    (tmp_path / ".kiro").mkdir(parents=True)
+    (tmp_path / ".factory").mkdir(parents=True)
+    (tmp_path / ".kimi-code").mkdir(parents=True)
+
+    if sys.platform == "darwin":
+        roo_vs = tmp_path / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+    elif sys.platform == "win32":
+        roo_vs = tmp_path / "AppData" / "Roaming" / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+    else:
+        roo_vs = tmp_path / ".config" / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+    roo_vs.mkdir(parents=True)
+
+    targets = ["amp", "kilo-code", "goose", "github-copilot", "roo-code", "kiro", "factory-droid", "kimi-code"]
+    browser_cli.install_skills(targets=targets, home=tmp_path, install_bin=True)
+    browser_cli.install_mcp_configs(
+        targets=targets,
+        home=tmp_path,
+        toolset="safe",
+        tokens_by_agent={"*": "msk_eco_token_98765"},
+    )
+
+    # Amp uses amp.mcpServers and preserves existing servers
+    amp_data = json.loads(amp_cfg.read_text(encoding="utf-8"))
+    assert "linear" in amp_data["amp.mcpServers"]
+    assert amp_data["amp.mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_eco_token_98765"
+
+    # Kilo uses mcp.moltskin with type=local, command=[...], enabled=True, environment={...}
+    kilo_data = json.loads(kilo_cfg.read_text(encoding="utf-8"))
+    assert "other" in kilo_data["mcp"]
+    assert kilo_data["mcp"]["moltskin"]["type"] == "local"
+    assert kilo_data["mcp"]["moltskin"]["enabled"] is True
+    assert kilo_data["mcp"]["moltskin"]["environment"] == {"MOLTSKIN_TOKEN": "msk_eco_token_98765"}
+
+    # Goose merges under top-level extensions: without clobbering developer: or GOOSE_PROVIDER
+    goose_raw = goose_cfg.read_text(encoding="utf-8")
+    assert goose_raw.count("extensions:") == 1
+    assert "GOOSE_PROVIDER: openai" in goose_raw
+    assert "  developer:" in goose_raw
+    assert "  moltskin:" in goose_raw
+    assert 'MOLTSKIN_TOKEN: "msk_eco_token_98765"' in goose_raw
+    # Re-installing Goose is idempotent
+    browser_cli.install_mcp_configs(targets=["goose"], home=tmp_path, toolset="core", tokens_by_agent={"goose": "msk_goose_new1"})
+    goose_raw2 = goose_cfg.read_text(encoding="utf-8")
+    assert goose_raw2.count("  moltskin:") == 1
+    assert "msk_goose_new1" in goose_raw2 and "msk_eco_token_98765" not in goose_raw2
+    assert "  developer:" in goose_raw2
+
+    # Copilot & Factory Droid include explicit "type": "stdio"
+    cop_data = json.loads((tmp_path / ".copilot" / "mcp-config.json").read_text(encoding="utf-8"))
+    assert cop_data["mcpServers"]["moltskin"]["type"] == "stdio"
+    droid_data = json.loads((tmp_path / ".factory" / "mcp.json").read_text(encoding="utf-8"))
+    assert droid_data["mcpServers"]["moltskin"]["type"] == "stdio"
+
+    # Roo Code uses VS Code globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json
+    assert (roo_vs / "settings" / "mcp_settings.json").is_file()
+    # Kiro uses ~/.kiro/settings/mcp.json; Kimi uses ~/.kimi-code/mcp.json when .kimi-code exists
+    assert (tmp_path / ".kiro" / "settings" / "mcp.json").is_file()
+    assert (tmp_path / ".kimi-code" / "mcp.json").is_file()
+
+    # Detection reports all 8 accurately
+    det = {a["id"]: a for a in browser_cli.detect_agent_skills(home=tmp_path)["agents"]}
+    for aid in ("amp", "kilo", "goose", "copilot", "roo", "kiro", "droid", "kimi"):
+        assert det[aid]["detected"] is True, aid
+        assert det[aid]["installed"] is True, aid
+        assert det[aid]["mcp_installed"] is True, aid
+        assert det[aid]["mcp_scoped"] is True, aid
+    assert det["goose"]["mcp_toolset"] == "core"
+
+    # Uninstall cleanly strips MCP entries while preserving user config
+    browser_cli.uninstall_skills(targets=["amp", "kilo", "goose"], home=tmp_path, remove_mcp=True)
+    assert "moltskin" not in json.loads(amp_cfg.read_text(encoding="utf-8"))["amp.mcpServers"]
+    assert "linear" in json.loads(amp_cfg.read_text(encoding="utf-8"))["amp.mcpServers"]
+    assert "moltskin" not in json.loads(kilo_cfg.read_text(encoding="utf-8"))["mcp"]
+    assert "other" in json.loads(kilo_cfg.read_text(encoding="utf-8"))["mcp"]
+    goose_after = goose_cfg.read_text(encoding="utf-8")
+    assert "  moltskin:" not in goose_after
+    assert "  developer:" in goose_after
+
+
+def test_normalize_agent_name_no_substring_collisions():
+    # Ensure short IDs like pi / amp / roo never hijack unrelated names
+    assert memory_governor.normalize_agent_name("pi") == "pi"
+    assert memory_governor.normalize_agent_name("pi-coding-agent") == "pi"
+    assert memory_governor.normalize_agent_name("oh-my-pi") == "omp"
+    assert memory_governor.normalize_agent_name("github-copilot") == "copilot"
+    assert memory_governor.normalize_agent_name("amp") == "amp"
+    assert memory_governor.normalize_agent_name("example-tool") == "cli"
+    assert memory_governor.normalize_agent_name("roo-code") == "roo"
+    assert memory_governor.normalize_agent_name("root-bot") == "cli"
+    assert memory_governor.normalize_agent_name("kilo-code") == "kilo"
+    assert memory_governor.normalize_agent_name("kiro-cli") == "kiro"
+    assert memory_governor.normalize_agent_name("factory-droid") == "droid"
+    assert memory_governor.normalize_agent_name("kimi-cli") == "kimi"
+    assert memory_governor.normalize_agent_name("goose") == "goose"
+

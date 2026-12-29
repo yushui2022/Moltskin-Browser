@@ -59,8 +59,9 @@ _PASSIVE_AGENT_ACTIONS = frozenset({
     "status", "pages", "cdp", "cookies", "live", "live/session", "live/input", "live/control",
 })
 _KNOWN_AGENTS = frozenset({
-    "antigravity", "claude", "codex", "dsh", "opencode", "gemini",
-    "cursor", "windsurf", "cline", "openclaw", "moltskin", "mcp", "cli",
+    "antigravity", "claude", "codex", "dsh", "pi", "omp", "opencode", "gemini",
+    "amp", "copilot", "cursor", "windsurf", "cline", "roo", "kilo", "kiro",
+    "droid", "kimi", "goose", "openclaw", "moltskin", "mcp", "cli",
 })
 _stats: dict[str, Any] = {
     "total_hibernations": 0,
@@ -248,14 +249,34 @@ def normalize_agent_name(raw: str | None) -> str:
         return "codex"
     if val == "dsh" or "dsh" in val or "deepseek" in val:
         return "dsh"
+    if "copilot" in val:
+        return "copilot"
+    if val in ("omp", "oh-my-pi", "oh_my_pi", "ohmypi") or "oh-my-pi" in val or val.startswith("omp-"):
+        return "omp"
+    if val in ("pi", "pi-agent", "pi_agent", "pi-coding-agent", "pi-mono") or val.startswith("pi-"):
+        return "pi"
     if "opencode" in val or "open-code" in val:
         return "opencode"
+    if val in ("amp", "ampcode", "sourcegraph-amp") or val.startswith("amp-"):
+        return "amp"
     if "cursor" in val:
         return "cursor"
     if "windsurf" in val or "codeium" in val:
         return "windsurf"
+    if val in ("roo", "roo-code", "roo_code", "roo-cline") or val.startswith("roo-"):
+        return "roo"
     if "cline" in val:
         return "cline"
+    if "kilo" in val:
+        return "kilo"
+    if "kiro" in val:
+        return "kiro"
+    if "droid" in val or "factory" in val:
+        return "droid"
+    if "kimi" in val:
+        return "kimi"
+    if "goose" in val:
+        return "goose"
     if "openclaw" in val:
         return "openclaw"
     if "moltskin" in val:

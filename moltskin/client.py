@@ -139,14 +139,34 @@ def detect_caller_agent(explicit: str | None = None) -> str:
         return "codex"
     if os.environ.get("DSH_SESSION_ID") or os.environ.get("DSH_AGENT") or os.environ.get("DEEPSEEK_HARNESS"):
         return "dsh"
+    if os.environ.get("OMP_SESSION_ID") or os.environ.get("OMP_AGENT"):
+        return "omp"
+    if os.environ.get("PI_SESSION_ID") or os.environ.get("PI_AGENT") or os.environ.get("PI_CODING_AGENT"):
+        return "pi"
     if os.environ.get("OPENCODE") or os.environ.get("OPENCODE_SESSION_ID"):
         return "opencode"
+    if os.environ.get("AMP_THREAD_ID") or os.environ.get("AMP_CLI"):
+        return "amp"
+    if os.environ.get("GITHUB_COPILOT_CLI") or os.environ.get("COPILOT_CLI"):
+        return "copilot"
     if os.environ.get("CURSOR_AGENT") or os.environ.get("CURSOR_TRACE_ID"):
         return "cursor"
     if os.environ.get("WINDSURF_AGENT") or os.environ.get("CODEIUM_AGENT"):
         return "windsurf"
     if os.environ.get("CLINE_TASK_ID") or os.environ.get("CLINE_ACTIVE"):
         return "cline"
+    if os.environ.get("ROO_CODE") or os.environ.get("ROO_TASK_ID"):
+        return "roo"
+    if os.environ.get("KILO_CODE") or os.environ.get("KILO_SESSION_ID"):
+        return "kilo"
+    if os.environ.get("KIRO_AGENT") or os.environ.get("KIRO_CLI"):
+        return "kiro"
+    if os.environ.get("FACTORY_DROID") or os.environ.get("DROID_SESSION_ID"):
+        return "droid"
+    if os.environ.get("KIMI_CLI") or os.environ.get("KIMI_CODE"):
+        return "kimi"
+    if os.environ.get("GOOSE_SESSION_ID") or os.environ.get("GOOSE_CLI"):
+        return "goose"
     if os.environ.get("OPENCLAW_AGENT") or os.environ.get("OPENCLAW_SESSION"):
         return "openclaw"
     return ""

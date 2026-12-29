@@ -326,6 +326,7 @@ AI_PROVIDER_LOGOS = frozenset({
     "deepseek", "openai", "claude", "gemini", "qwen", "doubao", "kimi", "zhipu", "grok",
     "openrouter", "siliconcloud", "aihubmix", "ai302", "newapi", "ollama", "lmstudio", "vllm",
     "windsurf", "openclaw", "opencode", "cline", "agents",
+    "pi", "omp", "amp", "copilot", "roo", "kilo", "kiro", "droid", "goose",
 })
 
 

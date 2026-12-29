@@ -3,16 +3,29 @@ const AGENT_LOGO_SRC = {
   codex: "/assets/agents/codex.png",
   antigravity: "/assets/agents/antigravity.png",
   dsh: "/assets/ai-providers/deepseek.svg",
+  pi: "/assets/ai-providers/pi.svg",
+  omp: "/assets/ai-providers/omp.svg",
   opencode: "/assets/ai-providers/opencode.svg",
   gemini: "/assets/ai-providers/gemini.svg",
   cursor: "/assets/agents/cursor.png",
   windsurf: "/assets/ai-providers/windsurf.svg",
+  amp: "/assets/ai-providers/amp.svg",
+  copilot: "/assets/ai-providers/copilot.svg",
   cline: "/assets/ai-providers/cline.svg",
+  roo: "/assets/ai-providers/roo.svg",
+  kilo: "/assets/ai-providers/kilo.svg",
+  kiro: "/assets/ai-providers/kiro.svg",
+  droid: "/assets/ai-providers/droid.svg",
+  kimi: "/assets/ai-providers/kimi.svg",
+  goose: "/assets/ai-providers/goose.svg",
   "claude-desktop": "/assets/agents/claude.png",
   openclaw: "/assets/ai-providers/openclaw.svg",
   agents: "/assets/ai-providers/agents.svg",
 };
-const AGENT_MONO_IDS = new Set(["windsurf", "opencode", "cline", "agents"]);
+const AGENT_MONO_IDS = new Set([
+  "windsurf", "opencode", "cline", "agents",
+  "pi", "omp", "amp", "copilot", "roo", "kilo", "kiro", "droid", "goose",
+]);
 function agentLogoImg(a) {
   const src = AGENT_LOGO_SRC[a?.id];
   if (src) return `<img src="${src}" alt="" width="22" height="22" loading="lazy" class="${AGENT_MONO_IDS.has(a.id) ? "is-mono" : ""}">`;
@@ -37,8 +50,15 @@ function renderAgentSkillsList(data) {
     ? `<div class="st-row-desc" style="margin-bottom:8px;color:var(--warn)">提示：CLI 入口已写入 <code class="mono">${esc(data.bin_path || "~/.local/bin/moltskin-browser")}</code>，如终端提示找不到命令，请将 <code class="mono">~/.local/bin</code> 加入系统 PATH。</div>`
     : "";
   const toolsetLabels = { safe: "最小权限", core: "标准权限", full: "完整权限" };
-  const formatLabels = { cordis_yaml: "Cordis YAML", opencode_json: "OpenCode JSON", toml: "TOML" };
-  box.innerHTML = pathWarn + agents.map(a => {
+  const formatLabels = {
+    cordis_yaml: "Cordis YAML",
+    opencode_json: "OpenCode JSON",
+    amp_json: "Amp JSON",
+    kilo_json: "Kilo JSON",
+    goose_yaml: "Goose YAML",
+    toml: "TOML",
+  };
+  const renderRow = (a) => {
     const skillSupported = a.skill_supported !== false;
     const legacyMaster = Boolean(a.mcp_installed && !a.mcp_scoped);
     const hasActiveState = skillSupported ? a.installed : a.mcp_installed;
@@ -72,7 +92,7 @@ function renderAgentSkillsList(data) {
     }
     const fmtTag = formatLabels[a.mcp_format] ? ` · ${formatLabels[a.mcp_format]}` : (!skillSupported ? " · 仅 MCP" : "");
     const hint = a.is_universal
-      ? "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）"
+      ? "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / Amp 等共享）"
       : (a.detected ? `已检测到本机配置${fmtTag}` : `未检测到配置目录（点击安装会自动创建）${fmtTag}`);
     const extraInfo = Array.isArray(a.extra_skill_paths) && a.extra_skill_paths.length
       ? ` · 同步 ${a.extra_skill_paths.join(", ")}`
@@ -93,7 +113,25 @@ function renderAgentSkillsList(data) {
         </div>
         <div class="km-act">${skillBtn}${mcpBtn}</div>
       </div>`;
-  }).join("");
+  };
+  const isActive = (a) => Boolean(a.detected || a.installed || a.mcp_installed);
+  const primary = [
+    ...agents.filter((a) => isActive(a) && !a.is_universal),
+    ...agents.filter((a) => !isActive(a) && a.featured && !a.is_universal),
+    ...agents.filter((a) => a.is_universal),
+  ];
+  const primaryIds = new Set(primary.map((a) => a.id));
+  const secondary = agents.filter((a) => !primaryIds.has(a.id));
+  const moreHtml = secondary.length
+    ? `<details class="km-more-agents">
+        <summary>
+          <span>更多兼容的外部 Agent（${secondary.length} 个：${esc(secondary.slice(0, 5).map((a) => a.name).join(" / "))}${secondary.length > 5 ? " …" : ""}）</span>
+          <span class="km-more-chev" aria-hidden="true">▸</span>
+        </summary>
+        ${secondary.map(renderRow).join("")}
+      </details>`
+    : "";
+  box.innerHTML = pathWarn + primary.map(renderRow).join("") + moreHtml;
 }
 
 document.addEventListener("click", (ev) => {

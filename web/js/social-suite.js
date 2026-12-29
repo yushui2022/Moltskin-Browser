@@ -83,6 +83,16 @@ const AGENT_CTRL_META = {
     color: "#4d6bfe",
     svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/deepseek.svg" alt="DeepSeek Harness">`,
   },
+  pi: {
+    label: "Pi",
+    color: "#0f766e",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/pi.svg" alt="Pi">`,
+  },
+  omp: {
+    label: "Oh My Pi",
+    color: "#0d9488",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/omp.svg" alt="Oh My Pi">`,
+  },
   opencode: {
     label: "OpenCode",
     color: "#111827",
@@ -93,6 +103,16 @@ const AGENT_CTRL_META = {
     color: "#4285f4",
     svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/gemini.svg" alt="Gemini CLI">`,
   },
+  amp: {
+    label: "Amp",
+    color: "#f59e0b",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/amp.svg" alt="Amp">`,
+  },
+  copilot: {
+    label: "Copilot CLI",
+    color: "#24292f",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/copilot.svg" alt="Copilot CLI">`,
+  },
   windsurf: {
     label: "Windsurf",
     color: "#0ea5e9",
@@ -102,6 +122,36 @@ const AGENT_CTRL_META = {
     label: "Cline",
     color: "#6366f1",
     svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/cline.svg" alt="Cline">`,
+  },
+  roo: {
+    label: "Roo Code",
+    color: "#7c3aed",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/roo.svg" alt="Roo Code">`,
+  },
+  kilo: {
+    label: "Kilo Code",
+    color: "#eab308",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/kilo.svg" alt="Kilo Code">`,
+  },
+  kiro: {
+    label: "Kiro",
+    color: "#8b5cf6",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/kiro.svg" alt="Kiro">`,
+  },
+  droid: {
+    label: "Factory Droid",
+    color: "#0f172a",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/droid.svg" alt="Factory Droid">`,
+  },
+  kimi: {
+    label: "Kimi Code",
+    color: "#0284c7",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/kimi.svg" alt="Kimi Code">`,
+  },
+  goose: {
+    label: "Goose",
+    color: "#475569",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/goose.svg" alt="Goose">`,
   },
   openclaw: {
     label: "OpenClaw",

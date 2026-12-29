@@ -5933,7 +5933,8 @@
     "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：": "Перевіряйте заголовки запитів і параметри заліза. Зовнішні AI-агенти (Antigravity, Codex, Claude Code, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop) можуть викликати інструментів прихованої автоматизації через вбудований MCP Server:",
     "安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。": "Після встановлення Skill moltskin-browser та обмеженого токена MCP, Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline зможуть напряму керувати профілями. За замовчуванням видаються окремі відкличні токени msk_ без доступу до сховища паролів, API-ключів та експорту Cookie.",
     "Agent Skills 通用目录": "Універсальний каталог Agent Skills",
-    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "Крос-агентний стандарт (спільний для Codex / dsh / OpenCode / Amp)"
+    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "Крос-агентний стандарт (спільний для Codex / dsh / OpenCode / Amp)",
+    "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / Amp 等共享）": "Крос-агентний стандарт (спільний для Codex / dsh / Pi / omp / OpenCode / Amp)"
   },
   "tpl": [
     [

@@ -572,11 +572,11 @@ def _cmd_install_mcp(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="moltskin-browser",
-        description="Code-driven batch browser CLI for Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf & Cline.",
+        description="Code-driven batch browser CLI for Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), Pi, Oh My Pi (omp), OpenCode, Gemini CLI, Amp, Copilot CLI, Cursor, Windsurf, Cline, Roo, Kilo, Kiro, Droid, Kimi & Goose.",
     )
     parser.add_argument("--base-url", default=None, help="Override Moltskin Core API URL")
     parser.add_argument("--token", default=None, help="Override Moltskin API token (prefer MOLTSKIN_TOKEN env var)")
-    parser.add_argument("--agent", default=None, help="Override caller agent badge (antigravity|claude|codex|dsh|opencode|gemini|cursor|windsurf|cline|openclaw|cli)")
+    parser.add_argument("--agent", default=None, help="Override caller agent badge (antigravity|claude|codex|dsh|pi|omp|opencode|gemini|amp|copilot|cursor|windsurf|cline|roo|kilo|kiro|droid|kimi|goose|openclaw|cli)")
     parser.add_argument("--session", default="", help="Session ID to isolate active-tab state across concurrent agents")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -810,16 +810,16 @@ def main(argv: list[str] | None = None) -> int:
     p_skill = sub.add_parser("skill", help="Print the live version-matched AI agent usage guide")
     p_skill.set_defaults(func=_cmd_skill)
 
-    p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, OpenClaw & ~/.agents/skills")
-    p_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,dsh,opencode,gemini,cursor,windsurf,cline,openclaw,agents")
+    p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity, dsh, Pi, omp, OpenCode, Gemini CLI, Amp, Copilot CLI, Cursor, Windsurf, Cline, Roo, Kilo, Kiro, Droid, Kimi, Goose, OpenClaw & ~/.agents/skills")
+    p_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,dsh,pi,omp,opencode,gemini,amp,copilot,cursor,windsurf,cline,roo,kilo,kiro,droid,kimi,goose,openclaw,agents")
     p_inst.add_argument("--no-bin", action="store_true", help="Skip installing ~/.local/bin/moltskin-browser wrapper")
     p_inst.add_argument("--with-mcp", action="store_true", help="Also configure Moltskin MCP server for selected agents")
     p_inst.add_argument("--toolset", default="safe", choices=("safe", "core", "full"), help="MCP toolset when --with-mcp is set (default: safe)")
     p_inst.add_argument("--no-scoped-token", action="store_true", help="Skip auto-minting a least-privilege msk_ token (MCP then falls back to the local master token)")
     p_inst.set_defaults(func=_cmd_install_skills)
 
-    p_mcp_inst = sub.add_parser("install-mcp", help="Configure Moltskin MCP server for Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline & Claude Desktop")
-    p_mcp_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,dsh,opencode,gemini,cursor,windsurf,cline,claude-desktop")
+    p_mcp_inst = sub.add_parser("install-mcp", help="Configure Moltskin MCP server for supported Coding Agents (Claude Code, Codex, Antigravity, dsh, Pi, omp, OpenCode, Gemini CLI, Amp, Copilot CLI, Cursor, Windsurf, Cline, Roo, Kilo, Kiro, Droid, Kimi, Goose & Claude Desktop)")
+    p_mcp_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,dsh,pi,omp,opencode,gemini,amp,copilot,cursor,windsurf,cline,roo,kilo,kiro,droid,kimi,goose,claude-desktop")
     p_mcp_inst.add_argument("--toolset", default="safe", choices=("safe", "core", "full"), help="Expose 'safe' (least-privilege, default), 'core' (~32 tools), or 'full'")
     p_mcp_inst.add_argument("--no-auto-start", action="store_true", help="Do not pass --auto-start to MCP server")
     p_mcp_inst.add_argument("--no-scoped-token", action="store_true", help="Skip auto-minting a least-privilege msk_ token (MCP then falls back to the local master token)")

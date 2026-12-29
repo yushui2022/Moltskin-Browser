@@ -1,4 +1,13 @@
-"""Per-agent MCP configuration format adapters (JSON/JSONC, Codex TOML, DeepSeek Harness Cordis YAML, OpenCode JSON)."""
+"""Per-agent MCP configuration format adapters:
+- Standard JSON/JSONC (`mcpServers`: Claude Code, Antigravity, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop, Pi, OMP, Roo Code, Kiro, Kimi)
+- Standard JSON/JSONC with `type: "stdio"` (`mcpServers`: GitHub Copilot CLI, Factory Droid)
+- Codex TOML (`[mcp_servers.moltskin]`)
+- DeepSeek Harness Cordis YAML (`@deepseek-ai/dsh-mcp-client`)
+- OpenCode JSON/JSONC (`mcp.servers.moltskin`)
+- Amp JSON/JSONC (`amp.mcpServers.moltskin`)
+- Kilo Code JSON/JSONC (`mcp.moltskin`)
+- Goose YAML (`extensions.moltskin`)
+"""
 
 from __future__ import annotations
 
@@ -12,6 +21,14 @@ _DSH_END_MARKER = "# END MOLTSKIN MCP"
 _DSH_BLOCK_RE = re.compile(
     r"(?ms)^# BEGIN MOLTSKIN MCP[^\n]*\n.*?^# END MOLTSKIN MCP[^\n]*\n?"
 )
+
+_GOOSE_BEGIN_MARKER = "  # BEGIN MOLTSKIN MCP (managed by Moltskin)"
+_GOOSE_END_MARKER = "  # END MOLTSKIN MCP"
+_GOOSE_BLOCK_RE = re.compile(
+    r"(?ms)^  # BEGIN MOLTSKIN MCP[^\n]*\n.*?^  # END MOLTSKIN MCP[^\n]*\n?"
+)
+
+_STDIO_TYPED_JSON_AGENTS = frozenset({"copilot", "droid"})
 
 
 def strip_jsonc_comments(raw: str) -> str:
@@ -141,6 +158,108 @@ def inspect_dsh_cordis_mcp(raw: str) -> dict[str, Any]:
     }
 
 
+def render_goose_extension_block(command: str, args: list[str], token: str = "") -> str:
+    """Render an indented Goose `extensions:` YAML entry for moltskin-mcp."""
+    args_yaml = ", ".join(json.dumps(a) for a in args)
+    lines = [
+        _GOOSE_BEGIN_MARKER,
+        "  moltskin:",
+        "    name: moltskin",
+        "    type: stdio",
+        f"    cmd: {json.dumps(command)}",
+        f"    args: [{args_yaml}]",
+        "    enabled: true",
+        "    timeout: 60",
+    ]
+    if token:
+        lines.append("    envs:")
+        lines.append(f"      MOLTSKIN_TOKEN: {json.dumps(token)}")
+    lines.append(_GOOSE_END_MARKER)
+    return "\n".join(lines) + "\n"
+
+
+def upsert_goose_yaml_mcp(existing: str, block: str) -> str:
+    """Insert or replace Moltskin under Goose's top-level `extensions:` mapping."""
+    if _GOOSE_BLOCK_RE.search(existing):
+        updated = _GOOSE_BLOCK_RE.sub(lambda _m: block, existing, count=1)
+        return updated if updated.endswith("\n") else updated + "\n"
+    m_empty = re.search(r"(?m)^extensions\s*:\s*\{\s*\}\s*(?:#.*)?$", existing)
+    if m_empty:
+        updated = existing[: m_empty.start()] + "extensions:\n" + block + existing[m_empty.end() :].lstrip("\n")
+        return updated if updated.endswith("\n") else updated + "\n"
+    m_ext = re.search(r"(?m)^extensions\s*:\s*(?:#.*)?\r?\n", existing)
+    if m_ext:
+        updated = existing[: m_ext.end()] + block + existing[m_ext.end() :]
+        return updated if updated.endswith("\n") else updated + "\n"
+    cleaned = existing.rstrip()
+    if not cleaned:
+        return "extensions:\n" + block
+    return cleaned + "\n\nextensions:\n" + block
+
+
+def remove_goose_yaml_mcp(raw: str) -> str:
+    if not _GOOSE_BLOCK_RE.search(raw):
+        return raw
+    updated = _GOOSE_BLOCK_RE.sub("", raw)
+    stripped = updated.strip()
+    return (stripped + "\n") if stripped else ""
+
+
+def inspect_goose_yaml_mcp(raw: str) -> dict[str, Any]:
+    empty = {"installed": False, "toolset": "", "scoped": False, "token_prefix": ""}
+    m_block = _GOOSE_BLOCK_RE.search(raw)
+    body = m_block.group(0) if m_block else ""
+    if not body:
+        m_ext = re.search(r"(?ms)^extensions\s*:\s*\n(.*?)(?=^\S|\Z)", raw)
+        if not m_ext:
+            return empty
+        m_entry = re.search(r"(?ms)^  moltskin\s*:\s*\n(.*?)(?=^  \S|\Z)", m_ext.group(1))
+        if not m_entry:
+            return empty
+        body = m_entry.group(0)
+    m_ts = re.search(r"""['"]?--toolset['"]?\s*(?:,|\n\s*-\s*)\s*['"]?(safe|core|full)['"]?""", body)
+    toolset = m_ts.group(1) if m_ts else "full"
+    m_tok = re.search(r"""^\s*MOLTSKIN_TOKEN\s*:\s*['"]?([^\s'"#]+)['"]?""", body, re.MULTILINE)
+    tok = m_tok.group(1).strip() if m_tok else ""
+    scoped = tok.startswith("msk_")
+    return {
+        "installed": True,
+        "toolset": toolset,
+        "scoped": scoped,
+        "token_prefix": tok[:12] if scoped else "",
+    }
+
+
+def _inspect_standard_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    args_list = entry.get("args") if isinstance(entry.get("args"), list) else []
+    toolset = extract_toolset_from_args(args_list)
+    env_dict = entry.get("env") if isinstance(entry.get("env"), dict) else {}
+    tok = str(env_dict.get("MOLTSKIN_TOKEN") or "").strip()
+    scoped = tok.startswith("msk_")
+    return {
+        "installed": True,
+        "toolset": toolset,
+        "scoped": scoped,
+        "token_prefix": tok[:12] if scoped else "",
+    }
+
+
+def _inspect_command_list_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    cmd_list = entry.get("command") if isinstance(entry.get("command"), list) else []
+    toolset = extract_toolset_from_args(cmd_list)
+    env_dict = entry.get("environment") if isinstance(entry.get("environment"), dict) else {}
+    if not env_dict and isinstance(entry.get("env"), dict):
+        env_dict = entry["env"]
+    tok = str(env_dict.get("MOLTSKIN_TOKEN") or "").strip()
+    scoped = tok.startswith("msk_")
+    return {
+        "installed": True,
+        "toolset": toolset,
+        "scoped": scoped,
+        "token_prefix": tok[:12] if scoped else "",
+    }
+
+
 def inspect_mcp_config(agent_id: str, cfg_path: Path) -> dict[str, Any]:
     empty = {"installed": False, "toolset": "", "scoped": False, "token_prefix": ""}
     if not cfg_path.is_file():
@@ -171,6 +290,8 @@ def inspect_mcp_config(agent_id: str, cfg_path: Path) -> dict[str, Any]:
         }
     if agent_id == "dsh":
         return inspect_dsh_cordis_mcp(raw)
+    if agent_id == "goose":
+        return inspect_goose_yaml_mcp(raw)
     try:
         data = loads_json_or_jsonc(raw)
     except ValueError:
@@ -187,34 +308,28 @@ def inspect_mcp_config(agent_id: str, cfg_path: Path) -> dict[str, Any]:
             entry = servers_map["moltskin"]
         elif isinstance(mcp_root.get("moltskin"), dict):
             entry = mcp_root["moltskin"]
-        if not isinstance(entry, dict):
-            return empty
-        cmd_list = entry.get("command") if isinstance(entry.get("command"), list) else []
-        toolset = extract_toolset_from_args(cmd_list)
-        env_dict = entry.get("environment") if isinstance(entry.get("environment"), dict) else {}
-        tok = str(env_dict.get("MOLTSKIN_TOKEN") or "").strip()
-        scoped = tok.startswith("msk_")
-        return {
-            "installed": True,
-            "toolset": toolset,
-            "scoped": scoped,
-            "token_prefix": tok[:12] if scoped else "",
-        }
+        return _inspect_command_list_entry(entry) if isinstance(entry, dict) else empty
+    if agent_id == "kilo":
+        mcp_root = data.get("mcp")
+        entry = mcp_root.get("moltskin") if isinstance(mcp_root, dict) else None
+        return _inspect_command_list_entry(entry) if isinstance(entry, dict) else empty
+    if agent_id == "amp":
+        servers = data.get("amp.mcpServers")
+        entry = servers.get("moltskin") if isinstance(servers, dict) else None
+        return _inspect_standard_entry(entry) if isinstance(entry, dict) else empty
     servers = data.get("mcpServers")
     entry = servers.get("moltskin") if isinstance(servers, dict) else None
-    if not isinstance(entry, dict):
-        return empty
-    args_list = entry.get("args") if isinstance(entry.get("args"), list) else []
-    toolset = extract_toolset_from_args(args_list)
-    env_dict = entry.get("env") if isinstance(entry.get("env"), dict) else {}
-    tok = str(env_dict.get("MOLTSKIN_TOKEN") or "").strip()
-    scoped = tok.startswith("msk_")
-    return {
-        "installed": True,
-        "toolset": toolset,
-        "scoped": scoped,
-        "token_prefix": tok[:12] if scoped else "",
-    }
+    return _inspect_standard_entry(entry) if isinstance(entry, dict) else empty
+
+
+def _load_json_dict(cfg_path: Path) -> dict[str, Any]:
+    if not cfg_path.is_file():
+        return {}
+    raw = cfg_path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return {}
+    parsed = loads_json_or_jsonc(raw)
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def write_mcp_config_entry(agent_id: str, cfg_path: Path, agent_entry: dict[str, Any], agent_tok: str) -> None:
@@ -251,14 +366,18 @@ def write_mcp_config_entry(agent_id: str, cfg_path: Path, agent_entry: dict[str,
         cfg_path.write_text(upsert_dsh_cordis_patch(existing, block), encoding="utf-8")
         return
 
+    if agent_id == "goose":
+        existing = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+        block = render_goose_extension_block(
+            str(agent_entry["command"]),
+            list(agent_entry["args"]),
+            token=agent_tok,
+        )
+        cfg_path.write_text(upsert_goose_yaml_mcp(existing, block), encoding="utf-8")
+        return
+
     if agent_id == "opencode":
-        data: dict[str, Any] = {}
-        if cfg_path.is_file():
-            raw = cfg_path.read_text(encoding="utf-8").strip()
-            if raw:
-                parsed = loads_json_or_jsonc(raw)
-                if isinstance(parsed, dict):
-                    data = parsed
+        data = _load_json_dict(cfg_path)
         if "$schema" not in data:
             data["$schema"] = "https://opencode.ai/config.json"
         mcp_root = data.get("mcp")
@@ -281,18 +400,44 @@ def write_mcp_config_entry(agent_id: str, cfg_path: Path, agent_entry: dict[str,
         cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return
 
-    data = {}
-    if cfg_path.is_file():
-        raw = cfg_path.read_text(encoding="utf-8").strip()
-        if raw:
-            parsed = loads_json_or_jsonc(raw)
-            if isinstance(parsed, dict):
-                data = parsed
+    if agent_id == "kilo":
+        data = _load_json_dict(cfg_path)
+        mcp_root = data.get("mcp")
+        if not isinstance(mcp_root, dict):
+            mcp_root = {}
+            data["mcp"] = mcp_root
+        kilo_entry: dict[str, Any] = {
+            "type": "local",
+            "command": [str(agent_entry["command"]), *[str(a) for a in agent_entry["args"]]],
+            "enabled": True,
+        }
+        if agent_tok:
+            kilo_entry["environment"] = {"MOLTSKIN_TOKEN": agent_tok}
+        mcp_root["moltskin"] = kilo_entry
+        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return
+
+    if agent_id == "amp":
+        data = _load_json_dict(cfg_path)
+        if "$schema" not in data:
+            data["$schema"] = "https://ampcode.com/cli-settings.schema.json"
+        servers = data.get("amp.mcpServers")
+        if not isinstance(servers, dict):
+            servers = {}
+            data["amp.mcpServers"] = servers
+        servers["moltskin"] = dict(agent_entry)
+        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return
+
+    data = _load_json_dict(cfg_path)
     servers = data.get("mcpServers")
     if not isinstance(servers, dict):
         servers = {}
         data["mcpServers"] = servers
-    servers["moltskin"] = dict(agent_entry)
+    entry_payload = dict(agent_entry)
+    if agent_id in _STDIO_TYPED_JSON_AGENTS:
+        entry_payload = {"type": "stdio", **entry_payload}
+    servers["moltskin"] = entry_payload
     cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -315,6 +460,13 @@ def remove_mcp_config_entry(agent_id: str, cfg_path: Path) -> bool:
             cfg_path.write_text(updated, encoding="utf-8")
             return True
         return False
+    if agent_id == "goose":
+        raw = cfg_path.read_text(encoding="utf-8")
+        updated = remove_goose_yaml_mcp(raw)
+        if updated != raw:
+            cfg_path.write_text(updated, encoding="utf-8")
+            return True
+        return False
     if agent_id == "opencode":
         data = loads_json_or_jsonc(cfg_path.read_text(encoding="utf-8"))
         changed = False
@@ -329,6 +481,20 @@ def remove_mcp_config_entry(agent_id: str, cfg_path: Path) -> bool:
         if changed:
             cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return changed
+    if agent_id == "kilo":
+        data = loads_json_or_jsonc(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("mcp"), dict) and "moltskin" in data["mcp"]:
+            del data["mcp"]["moltskin"]
+            cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            return True
+        return False
+    if agent_id == "amp":
+        data = loads_json_or_jsonc(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("amp.mcpServers"), dict) and "moltskin" in data["amp.mcpServers"]:
+            del data["amp.mcpServers"]["moltskin"]
+            cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            return True
+        return False
     data = loads_json_or_jsonc(cfg_path.read_text(encoding="utf-8"))
     if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and "moltskin" in data["mcpServers"]:
         del data["mcpServers"]["moltskin"]

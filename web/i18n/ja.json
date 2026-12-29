@@ -5933,7 +5933,8 @@
     "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：": "リクエストヘッダーやハードウェア読み取り値を確認できます。外部コーディングエージェント（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）は内蔵 MCP サーバーを通じてのステルス操作ツールを呼び出せます：",
     "安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。": "moltskin-browser Skill と制限付き MCP トークンを導入すると、Claude Code・Codex・Antigravity・DeepSeek Harness (dsh)・OpenCode・Gemini CLI・Cursor・Windsurf・Cline から複数環境のブラウザを直接操作できます。標準で個別に失効可能な msk_ トークンを発行し、パスワード保管庫や API Key の読取、Cookie 書き出しは禁止されます。",
     "Agent Skills 通用目录": "共通 Agent Skills ディレクトリ",
-    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "ツール横断標準（Codex / dsh / OpenCode / Amp などで共有）"
+    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "ツール横断標準（Codex / dsh / OpenCode / Amp などで共有）",
+    "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / Amp 等共享）": "ツール横断標準（Codex / dsh / Pi / omp / OpenCode / Amp などで共有）"
   },
   "tpl": [
     [

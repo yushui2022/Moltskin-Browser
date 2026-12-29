@@ -5936,7 +5936,8 @@
     "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：": "Verify request headers & hardware readings. External coding agents (Antigravity, Codex, Claude Code, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop) can call stealth automation tools via the built-in MCP Server:",
     "安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。": "After installing the moltskin-browser Skill and scoped MCP token, Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline can control isolated browser profiles directly. Independent revocable msk_ tokens are issued by default and cannot read your vault, API keys, or export cookies.",
     "Agent Skills 通用目录": "Universal Agent Skills",
-    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "Cross-agent standard (shared by Codex / dsh / OpenCode / Amp)"
+    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "Cross-agent standard (shared by Codex / dsh / OpenCode / Amp)",
+    "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / Amp 等共享）": "Cross-agent standard (shared by Codex / dsh / Pi / omp / OpenCode / Amp)"
   },
   "tpl": [
     [

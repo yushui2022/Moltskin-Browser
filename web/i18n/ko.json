@@ -5933,7 +5933,8 @@
     "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：": "요청 헤더와 하드웨어 수치를 확인할 수 있습니다. 외부 코딩 에이전트(Antigravity, Codex, Claude Code, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop)는 내장된 MCP Server를 통해 71개의 모든 스텔스 제어 도구를 호출할 수 있습니다:",
     "安装 moltskin-browser Skill 与受限 MCP 令牌后，Claude Code、Codex、Antigravity、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline 等外部 Agent 可直接操控多环境浏览器；默认按本机检测到的工具签发独立可撤销的 msk_ 令牌，无法读取密码库、API Key 或导出 Cookie。": "moltskin-browser Skill과 제한된 MCP 토큰을 설치하면 Claude Code, Codex, Antigravity, DeepSeek Harness (dsh), OpenCode, Gemini CLI, Cursor, Windsurf, Cline가 격리 브라우저를 직접 제어할 수 있습니다. 기본적으로 개별 폐기 가능한 msk_ 토큰이 발급되며 비밀번호 보관함, API 키 읽기 및 쿠키 내보내기가 차단됩니다.",
     "Agent Skills 通用目录": "공용 Agent Skills 디렉터리",
-    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "크로스 에이전트 표준 (Codex / dsh / OpenCode / Amp 공용)"
+    "跨工具通用标准（Codex / dsh / OpenCode / Amp 等共享）": "크로스 에이전트 표준 (Codex / dsh / OpenCode / Amp 공용)",
+    "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / Amp 等共享）": "크로스 에이전트 표준 (Codex / dsh / Pi / omp / OpenCode / Amp 공용)"
   },
   "tpl": [
     [

@@ -29,6 +29,7 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "cli_bins": ("claude",),
         "skill_supported": True,
         "mcp_format": "json",
+        "featured": True,
     },
     {
         "id": "codex",
@@ -37,6 +38,7 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "cli_bins": ("codex",),
         "skill_supported": True,
         "mcp_format": "toml",
+        "featured": True,
     },
     {
         "id": "antigravity",
@@ -45,6 +47,7 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "alt_home_dirs": (".gemini/config",),
         "skill_supported": True,
         "mcp_format": "json",
+        "featured": True,
     },
     {
         "id": "dsh",
@@ -53,6 +56,27 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "cli_bins": ("dsh",),
         "skill_supported": True,
         "mcp_format": "cordis_yaml",
+        "featured": True,
+    },
+    {
+        "id": "pi",
+        "name": "Pi (pi-coding-agent)",
+        "home_dir": ".pi/agent",
+        "alt_home_dirs": (".pi",),
+        "cli_bins": ("pi",),
+        "skill_supported": True,
+        "mcp_format": "json",
+        "featured": True,
+    },
+    {
+        "id": "omp",
+        "name": "Oh My Pi (omp)",
+        "home_dir": ".omp/agent",
+        "alt_home_dirs": (".omp",),
+        "cli_bins": ("omp",),
+        "skill_supported": True,
+        "mcp_format": "json",
+        "featured": True,
     },
     {
         "id": "opencode",
@@ -61,6 +85,7 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "cli_bins": ("opencode",),
         "skill_supported": True,
         "mcp_format": "opencode_json",
+        "featured": True,
     },
     {
         "id": "gemini",
@@ -70,6 +95,7 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "cli_bins": ("gemini",),
         "skill_supported": True,
         "mcp_format": "json",
+        "featured": True,
     },
     {
         "id": "cursor",
@@ -77,11 +103,28 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "home_dir": ".cursor",
         "skill_supported": True,
         "mcp_format": "json",
+        "featured": True,
     },
     {
         "id": "windsurf",
         "name": "Windsurf",
         "home_dir": ".codeium/windsurf",
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "amp",
+        "name": "Amp (Sourcegraph)",
+        "home_dir": ".config/amp",
+        "cli_bins": ("amp",),
+        "skill_supported": True,
+        "mcp_format": "amp_json",
+    },
+    {
+        "id": "copilot",
+        "name": "GitHub Copilot CLI",
+        "home_dir": ".copilot",
+        "cli_bins": ("copilot",),
         "skill_supported": True,
         "mcp_format": "json",
     },
@@ -92,6 +135,55 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "cli_bins": ("cline",),
         "skill_supported": True,
         "mcp_format": "json",
+    },
+    {
+        "id": "roo",
+        "name": "Roo Code",
+        "home_dir": ".roo",
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "kilo",
+        "name": "Kilo Code",
+        "home_dir": ".config/kilo",
+        "alt_home_dirs": (".kilocode",),
+        "cli_bins": ("kilo",),
+        "skill_supported": True,
+        "mcp_format": "kilo_json",
+    },
+    {
+        "id": "kiro",
+        "name": "Kiro",
+        "home_dir": ".kiro",
+        "cli_bins": ("kiro", "kiro-cli"),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "droid",
+        "name": "Factory Droid",
+        "home_dir": ".factory",
+        "cli_bins": ("droid",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "kimi",
+        "name": "Kimi Code CLI",
+        "home_dir": ".kimi",
+        "alt_home_dirs": (".kimi-code",),
+        "cli_bins": ("kimi",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "goose",
+        "name": "Goose",
+        "home_dir": ".config/goose",
+        "cli_bins": ("goose",),
+        "skill_supported": True,
+        "mcp_format": "goose_yaml",
     },
     {
         "id": "claude-desktop",
@@ -115,6 +207,7 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "skill_supported": True,
         "is_universal": True,
         "mcp_format": "",
+        "featured": True,
     },
 )
 
@@ -130,10 +223,39 @@ AGENT_TARGET_ALIASES: dict[str, str] = {
     "deepseek": "dsh",
     "deepseek-harness": "dsh",
     "deepseek_harness": "dsh",
+    "pi-agent": "pi",
+    "pi_agent": "pi",
+    "pi-coding-agent": "pi",
+    "pi_coding_agent": "pi",
+    "pi-mono": "pi",
+    "oh-my-pi": "omp",
+    "oh_my_pi": "omp",
+    "ohmypi": "omp",
     "open-code": "opencode",
     "open_code": "opencode",
     "gemini-cli": "gemini",
     "gemini_cli": "gemini",
+    "ampcode": "amp",
+    "sourcegraph-amp": "amp",
+    "github-copilot": "copilot",
+    "copilot-cli": "copilot",
+    "copilot_cli": "copilot",
+    "roo-code": "roo",
+    "roo_code": "roo",
+    "roo-cline": "roo",
+    "kilo-code": "kilo",
+    "kilo_code": "kilo",
+    "kilocode": "kilo",
+    "kiro-cli": "kiro",
+    "amazon-kiro": "kiro",
+    "factory": "droid",
+    "factory-droid": "droid",
+    "factory_droid": "droid",
+    "kimi-cli": "kimi",
+    "kimi-code": "kimi",
+    "kimi_code": "kimi",
+    "goose-cli": "goose",
+    "block-goose": "goose",
     "claude_desktop": "claude-desktop",
     "claudedesktop": "claude-desktop",
     "universal": "agents",
@@ -177,6 +299,33 @@ def _dsh_home_dir(home: Path | None = None) -> Path:
     return home / ".dsh"
 
 
+def _pi_agent_dir(home: Path | None = None) -> Path:
+    if home is None:
+        env_dir = os.environ.get("PI_CODING_AGENT_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser()
+        return Path.home() / ".pi" / "agent"
+    return home / ".pi" / "agent"
+
+
+def _omp_agent_dir(home: Path | None = None) -> Path:
+    if home is None:
+        env_dir = os.environ.get("OMP_AGENT_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser()
+        return Path.home() / ".omp" / "agent"
+    return home / ".omp" / "agent"
+
+
+def _vscode_global_storage_root(h: Path, *, use_env: bool = False) -> Path:
+    if sys.platform == "darwin":
+        return h / "Library" / "Application Support" / "Code" / "User" / "globalStorage"
+    if sys.platform == "win32":
+        appdata = Path(os.environ["APPDATA"]) if (use_env and os.environ.get("APPDATA")) else (h / "AppData" / "Roaming")
+        return appdata / "Code" / "User" / "globalStorage"
+    return h / ".config" / "Code" / "User" / "globalStorage"
+
+
 def _opencode_mcp_config_path(h: Path) -> Path:
     base = h / ".config" / "opencode"
     if (base / "opencode.json").is_file():
@@ -186,13 +335,24 @@ def _opencode_mcp_config_path(h: Path) -> Path:
     return base / "opencode.json"
 
 
+def _amp_mcp_config_path(h: Path) -> Path:
+    base = h / ".config" / "amp"
+    if (base / "settings.json").is_file():
+        return base / "settings.json"
+    if (base / "settings.jsonc").is_file():
+        return base / "settings.jsonc"
+    return base / "settings.json"
+
+
+def _kilo_mcp_config_path(h: Path) -> Path:
+    base = h / ".config" / "kilo"
+    if (base / "kilo.json").is_file():
+        return base / "kilo.json"
+    return base / "kilo.jsonc"
+
+
 def _cline_vscode_storage_dir(h: Path, *, use_env: bool = False) -> Path:
-    if sys.platform == "darwin":
-        return h / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"
-    if sys.platform == "win32":
-        appdata = Path(os.environ["APPDATA"]) if (use_env and os.environ.get("APPDATA")) else (h / "AppData" / "Roaming")
-        return appdata / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"
-    return h / ".config" / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"
+    return _vscode_global_storage_root(h, use_env=use_env) / "saoudrizwan.claude-dev"
 
 
 def _cline_mcp_config_path(h: Path, *, use_env: bool = False) -> Path:
@@ -203,6 +363,38 @@ def _cline_mcp_config_path(h: Path, *, use_env: bool = False) -> Path:
     if vs_dir.exists():
         return vs_dir / "settings" / "cline_mcp_settings.json"
     return cli_path
+
+
+def _roo_vscode_storage_dir(h: Path, *, use_env: bool = False) -> Path:
+    return _vscode_global_storage_root(h, use_env=use_env) / "rooveterinaryinc.roo-cline"
+
+
+def _roo_mcp_config_path(h: Path, *, use_env: bool = False) -> Path:
+    vs_dir = _roo_vscode_storage_dir(h, use_env=use_env)
+    if vs_dir.exists():
+        return vs_dir / "settings" / "mcp_settings.json"
+    roo_json = h / ".roo" / "mcp.json"
+    if roo_json.is_file():
+        return roo_json
+    return vs_dir / "settings" / "mcp_settings.json"
+
+
+def _kimi_home_dir(h: Path) -> Path:
+    if (h / ".kimi-code").exists() and not (h / ".kimi").exists():
+        return h / ".kimi-code"
+    return h / ".kimi"
+
+
+def _kimi_mcp_config_path(h: Path) -> Path:
+    kc = h / ".kimi-code" / "mcp.json"
+    km = h / ".kimi" / "mcp.json"
+    if kc.is_file():
+        return kc
+    if km.is_file():
+        return km
+    if (h / ".kimi-code").exists():
+        return kc
+    return km
 
 
 def _claude_desktop_dir(h: Path, *, use_env: bool = False) -> Path:
@@ -217,16 +409,28 @@ def _claude_desktop_dir(h: Path, *, use_env: bool = False) -> Path:
 def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
     h = home or Path.home()
     dsh_home = _dsh_home_dir(home)
+    pi_dir = _pi_agent_dir(home)
+    omp_dir = _omp_agent_dir(home)
     return {
         "claude": h / ".claude" / "skills" / "moltskin-browser",
         "codex": h / ".codex" / "skills" / "moltskin-browser",
         "antigravity": h / ".gemini" / "config" / "skills" / "moltskin-browser",
         "dsh": dsh_home / "skills" / "moltskin-browser",
+        "pi": pi_dir / "skills" / "moltskin-browser",
+        "omp": omp_dir / "skills" / "moltskin-browser",
         "opencode": h / ".config" / "opencode" / "skills" / "moltskin-browser",
         "gemini": h / ".gemini" / "skills" / "moltskin-browser",
         "cursor": h / ".cursor" / "skills" / "moltskin-browser",
         "windsurf": h / ".codeium" / "windsurf" / "skills" / "moltskin-browser",
+        "amp": h / ".config" / "agents" / "skills" / "moltskin-browser",
+        "copilot": h / ".copilot" / "skills" / "moltskin-browser",
         "cline": h / ".cline" / "skills" / "moltskin-browser",
+        "roo": h / ".roo" / "skills" / "moltskin-browser",
+        "kilo": h / ".config" / "kilo" / "skills" / "moltskin-browser",
+        "kiro": h / ".kiro" / "skills" / "moltskin-browser",
+        "droid": h / ".factory" / "skills" / "moltskin-browser",
+        "kimi": _kimi_home_dir(h) / "skills" / "moltskin-browser",
+        "goose": h / ".config" / "goose" / "skills" / "moltskin-browser",
         "openclaw": h / ".openclaw" / "skills" / "moltskin-browser",
         "agents": h / ".agents" / "skills" / "moltskin-browser",
     }
@@ -237,9 +441,8 @@ def _extra_skill_targets(home: Path | None = None) -> dict[str, list[Path]]:
     h = home or Path.home()
     shared = h / ".agents" / "skills" / "moltskin-browser"
     return {
-        "codex": [shared],
-        "dsh": [shared],
-        "opencode": [shared],
+        aid: [shared]
+        for aid in ("codex", "dsh", "pi", "omp", "opencode", "amp", "copilot", "kilo", "kimi", "goose")
     }
 
 
@@ -251,11 +454,21 @@ def default_mcp_config_paths(home: Path | None = None) -> dict[str, Path]:
         "codex": h / ".codex" / "config.toml",
         "antigravity": h / ".gemini" / "antigravity" / "mcp_config.json",
         "dsh": _dsh_home_dir(home) / "cordis.patch.yml",
+        "pi": _pi_agent_dir(home) / "mcp.json",
+        "omp": _omp_agent_dir(home) / "mcp.json",
         "opencode": _opencode_mcp_config_path(h),
         "gemini": h / ".gemini" / "settings.json",
         "cursor": h / ".cursor" / "mcp.json",
         "windsurf": h / ".codeium" / "windsurf" / "mcp_config.json",
+        "amp": _amp_mcp_config_path(h),
+        "copilot": h / ".copilot" / "mcp-config.json",
         "cline": _cline_mcp_config_path(h, use_env=use_env),
+        "roo": _roo_mcp_config_path(h, use_env=use_env),
+        "kilo": _kilo_mcp_config_path(h),
+        "kiro": h / ".kiro" / "settings" / "mcp.json",
+        "droid": h / ".factory" / "mcp.json",
+        "kimi": _kimi_mcp_config_path(h),
+        "goose": h / ".config" / "goose" / "config.yaml",
         "claude-desktop": _claude_desktop_dir(h, use_env=use_env) / "claude_desktop_config.json",
     }
 
@@ -263,13 +476,21 @@ def default_mcp_config_paths(home: Path | None = None) -> dict[str, Path]:
 def _is_agent_detected(meta: dict[str, Any], h: Path, *, home_is_default: bool) -> bool:
     aid = meta["id"]
     if aid == "dsh":
-        dsh_home = _dsh_home_dir(None if home_is_default else h)
-        if dsh_home.exists():
+        if _dsh_home_dir(None if home_is_default else h).exists():
+            return True
+    elif aid == "pi":
+        if _pi_agent_dir(None if home_is_default else h).exists() or (h / ".pi").exists():
+            return True
+    elif aid == "omp":
+        if _omp_agent_dir(None if home_is_default else h).exists() or (h / ".omp").exists():
             return True
     elif aid == "claude-desktop":
         return _claude_desktop_dir(h, use_env=home_is_default).exists()
     elif aid == "cline":
         if (h / ".cline").exists() or _cline_vscode_storage_dir(h, use_env=home_is_default).exists():
+            return True
+    elif aid == "roo":
+        if (h / ".roo").exists() or _roo_vscode_storage_dir(h, use_env=home_is_default).exists():
             return True
     else:
         home_dir = str(meta.get("home_dir") or "")
@@ -368,9 +589,19 @@ def _mcp_commands_by_agent(home: Path, *, toolset: str = "safe") -> dict[str, st
         "claude": _mcp_command_preview(home, toolset=eff_toolset),
         "codex": f"moltskin-browser install-skills --targets codex --with-mcp --toolset {eff_toolset}",
         "dsh": f"moltskin-browser install-skills --targets dsh --with-mcp --toolset {eff_toolset}",
+        "pi": f"moltskin-browser install-skills --targets pi --with-mcp --toolset {eff_toolset}",
+        "omp": f"moltskin-browser install-skills --targets omp --with-mcp --toolset {eff_toolset}",
         "opencode": f"moltskin-browser install-skills --targets opencode --with-mcp --toolset {eff_toolset}",
         "gemini": f"moltskin-browser install-skills --targets gemini --with-mcp --toolset {eff_toolset}",
+        "amp": f"moltskin-browser install-skills --targets amp --with-mcp --toolset {eff_toolset}",
+        "copilot": f"moltskin-browser install-skills --targets copilot --with-mcp --toolset {eff_toolset}",
         "cline": f"moltskin-browser install-skills --targets cline --with-mcp --toolset {eff_toolset}",
+        "roo": f"moltskin-browser install-skills --targets roo --with-mcp --toolset {eff_toolset}",
+        "kilo": f"moltskin-browser install-skills --targets kilo --with-mcp --toolset {eff_toolset}",
+        "kiro": f"moltskin-browser install-skills --targets kiro --with-mcp --toolset {eff_toolset}",
+        "droid": f"moltskin-browser install-skills --targets droid --with-mcp --toolset {eff_toolset}",
+        "kimi": f"moltskin-browser install-skills --targets kimi --with-mcp --toolset {eff_toolset}",
+        "goose": f"moltskin-browser install-skills --targets goose --with-mcp --toolset {eff_toolset}",
         "claude-desktop": f"moltskin-browser install-mcp --targets claude-desktop --toolset {eff_toolset}",
     }
 
@@ -415,6 +646,7 @@ def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
                 "id": aid,
                 "name": meta["name"],
                 "detected": detected,
+                "featured": bool(meta.get("featured", False)),
                 "skill_supported": skill_supported,
                 "is_universal": bool(meta.get("is_universal", False)),
                 "installed": installed,
@@ -742,7 +974,7 @@ def sync_installed_skills_on_startup(*, home: Path | None = None) -> dict[str, A
     seen_refreshed: set[str] = set()
     for name, dest in all_targets.items():
         # Only consider an agent opted-in when its own primary skill path exists (or is a broken symlink),
-        # so a shared mirror like ~/.agents/skills never auto-installs unopted agents (e.g. dsh/opencode).
+        # so a shared mirror like ~/.agents/skills never auto-installs unopted agents.
         primary_present = dest.is_symlink() or (dest / "SKILL.md").is_file()
         if not primary_present:
             continue
