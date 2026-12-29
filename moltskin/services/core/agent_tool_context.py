@@ -1,0 +1,117 @@
+"""Provider-specific state needed to continue a tool call in a live session."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+
+LIVE_FIELDS = frozenset({"_responses", "_chat_context", "_anthropic_context"})
+
+
+def source_key(target: dict[str, str]) -> tuple[str, str, str]:
+    return target["provider"], target["base_url"], target["model"]
+
+
+def chat_messages(messages: list[dict[str, Any]], target: dict[str, str]) -> list[dict[str, Any]]:
+    """Attach opaque state only to the original provider's own wire messages."""
+    source = source_key(target)
+    wire = []
+    for msg in messages:
+        clean = {k: v for k, v in msg.items() if k not in LIVE_FIELDS and k not in ("attachments", "reasoning_content")}
+        context = msg.get("_chat_context")
+        if context and context["source"] == source:
+            clean.update(context["fields"])
+            signatures = context["signatures"]
+            if signatures and clean.get("tool_calls"):
+                clean["tool_calls"] = [
+                    {**call, "extra_content": {"google": {"thought_signature": signatures[call["id"]]}}}
+                    if call["id"] in signatures
+                    else call
+                    for call in clean["tool_calls"]
+                ]
+        wire.append(clean)
+    return wire
+
+
+class ChatToolContext:
+    """Accumulate only the Chat Completions extensions required for replay."""
+
+    def __init__(self) -> None:
+        self._parts: dict[str, list[str]] = {}
+        self._details: list[dict[str, Any]] = []
+        self._signatures: dict[int, str] = {}
+
+    def add_delta(self, delta: dict[str, Any]) -> None:
+        for key in ("reasoning_content", "encrypted_content"):
+            if isinstance(delta.get(key), str):
+                self._parts.setdefault(key, []).append(delta[key])
+        # OpenRouter can fragment one indexed block across several SSE events.
+        for part in delta.get("reasoning_details") or []:
+            if not isinstance(part, dict):
+                continue
+            index = part.get("index")
+            previous = next((p for p in self._details if p.get("index") == index), None) if index is not None else None
+            if previous is None:
+                self._details.append(dict(part))
+                continue
+            for key, value in part.items():
+                if key in ("text", "summary", "data", "signature") and isinstance(value, str):
+                    previous[key] = (previous.get(key) or "") + value
+                elif value is not None:
+                    previous[key] = value
+
+    def add_tool_delta(self, index: int, call: dict[str, Any]) -> None:
+        extra = call.get("extra_content")
+        google = extra.get("google") if isinstance(extra, dict) else None
+        signature = google.get("thought_signature") if isinstance(google, dict) else None
+        if isinstance(signature, str) and signature:
+            self._signatures[index] = signature
+
+    def attach(
+        self,
+        message: dict[str, Any],
+        target: dict[str, str],
+        call_indices: list[int],
+        reasoning_parts: list[str],
+    ) -> None:
+        fields: dict[str, Any] = {key: "".join(parts) for key, parts in self._parts.items()}
+        if self._details:
+            fields["reasoning_details"] = self._details
+        if reasoning_parts and target["model"] == "deepseek-reasoner":
+            fields.setdefault("reasoning_content", "".join(reasoning_parts))
+        signatures = {
+            call["id"]: self._signatures[idx]
+            for idx, call in zip(call_indices, message.get("tool_calls", []))
+            if idx in self._signatures
+        }
+        if fields or signatures:
+            message["_chat_context"] = {"source": source_key(target), "fields": fields, "signatures": signatures}
+
+
+class AnthropicToolContext:
+    """Keep signed blocks alongside their original interleaved text and tool uses."""
+
+    def __init__(self) -> None:
+        self.blocks: dict[int, dict[str, Any]] = {}
+
+    def add_delta(self, index: int, delta: dict[str, Any]) -> None:
+        kind = delta.get("type")
+        if index not in self.blocks or kind not in ("thinking_delta", "signature_delta", "text_delta"):
+            return
+        field = kind.removesuffix("_delta")
+        value = delta.get(field)
+        if isinstance(value, str):
+            block = self.blocks[index]
+            block[field] = (block.get(field) or "") + value
+
+    def attach(self, message: dict[str, Any], source: tuple[str, str, str], calls: dict[int, dict[str, str]]) -> None:
+        if not any(block.get("type") in ("thinking", "redacted_thinking") for block in self.blocks.values()):
+            return
+        for index, call in calls.items():
+            try:
+                self.blocks[index]["input"] = json.loads(call["arguments"] or "{}")
+            except ValueError:
+                return
+            self.blocks[index]["id"] = call["id"]
+        message["_anthropic_context"] = {"source": source, "blocks": [self.blocks[i] for i in sorted(self.blocks)]}

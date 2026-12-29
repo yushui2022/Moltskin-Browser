@@ -23,6 +23,7 @@ from .agent_providers import (
     resolve_model_target,
 )
 from .agent_stream import stream_deepseek_completion
+from .agent_tool_context import LIVE_FIELDS
 from .agent_tools import (
     DEFAULT_SCRAPE_WINDOW_NAME,
     _apply_autofill_overrides,
@@ -204,8 +205,8 @@ class _AgentSessionMixin:
         trimmed_msgs = _trim_messages_preserving_turns(sess.messages, limit=60)
         if sess.pending is None:
             trimmed_msgs = _sanitize_tool_call_history(trimmed_msgs)
-        # Responses output (including encrypted reasoning) only belongs to the live tool turn.
-        trimmed_msgs = [{k: v for k, v in m.items() if k != "_responses"} for m in trimmed_msgs]
+        # Provider-specific reasoning and signatures stay in the live session.
+        trimmed_msgs = [{k: v for k, v in m.items() if k not in LIVE_FIELDS} for m in trimmed_msgs]
         try:
             with db.session() as conn:
                 conn.execute(
@@ -469,7 +470,8 @@ class _AgentSessionMixin:
 
             sess.messages = _sanitize_tool_call_history(sess.messages)
 
-            # Provider-specific reasoning state is scoped to a single user turn.
+            # DeepSeek thinking with tools can require reasoning from all preceding turns.
+            # Scoped Chat state is reattached only for the same endpoint and model.
             for msg in sess.messages:
                 if msg.get("role") == "assistant":
                     msg.pop("reasoning_content", None)

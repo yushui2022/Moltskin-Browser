@@ -627,6 +627,8 @@ The Side Agent sends function definitions with chat requests. Functions perform 
 
 When using GPT-6 tools on `api.openai.com`, the agent streams from `/v1/responses` with `store: false` and replays encrypted reasoning in memory across tool calls. Compatible gateways keep using Chat Completions unless they explicitly report a tool and reasoning conflict. In that case the agent tries Responses on the same gateway. A successful connectivity test alone does not establish support for tool calls.
 
+For multi-step calls, the agent returns provider-specific fields such as Gemini thought signatures, Claude signed content blocks and DeepSeek reasoning to the same provider, base URL and model. This replay state stays in memory. If a restarted session cannot continue a tool call, start a new conversation. Support depends on the selected model and on the gateway preserving these fields.
+
 | Method | Path | Description |
 |---|---|---|
 | GET / PUT | `/agent/config` | Read provider settings or update the model, encrypted API key and default mode (`confirm_account` \| `confirm_publish` \| `auto`) |

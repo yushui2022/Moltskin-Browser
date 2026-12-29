@@ -18,6 +18,7 @@ from .agent_providers import (
     _should_trust_env,
     resolve_model_target,
 )
+from .agent_tool_context import AnthropicToolContext, ChatToolContext, chat_messages
 from .agent_tools.common import _hook
 from .agent_tools_schema import get_active_agent_tools
 from .agent_usage import _estimate_tokens, record_token_usage
@@ -57,7 +58,9 @@ def _to_anthropic_user_blocks(raw_content: Any) -> list[dict[str, Any]]:
     return [{"type": "text", "text": str(raw_content or " ")}]
 
 
-def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str) -> dict[str, Any]:
+def _build_anthropic_request_payload(
+    messages: list[dict[str, Any]], model: str, *, source: tuple[str, str, str] | None = None
+) -> dict[str, Any]:
     sys_parts: list[str] = []
     conv: list[dict[str, Any]] = []
     for msg in messages:
@@ -74,6 +77,10 @@ def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str)
                 conv.append({"role": "user", "content": blocks})
             continue
         if role == "assistant":
+            replay = msg.get("_anthropic_context")
+            if replay and replay["source"] == source:
+                conv.append({"role": "assistant", "content": list(replay["blocks"])})
+                continue
             blocks: list[dict[str, Any]] = []
             if msg.get("content"):
                 blocks.append({"type": "text", "text": str(msg["content"])})
@@ -185,6 +192,8 @@ def _omits_sampling_temperature(model_name: str) -> bool:
         return True
     if leaf.startswith(("o1", "o3", "o4", "codex")):
         return True
+    if re.match(r"^kimi-k(?:2\.[5-9]|3)(?:[.-]|$)", leaf):
+        return True
     return bool(re.match(r"^gpt-[5-9](?:\b|[-.])", leaf))
 
 
@@ -233,8 +242,10 @@ def _stream_anthropic_messages(
     model: str,
     api_key: str,
     cancel_event: threading.Event,
+    provider_id: str = "anthropic",
 ) -> Iterator[dict[str, Any]]:
-    payload = _build_anthropic_request_payload(messages, model)
+    source = (provider_id, base_url, model)
+    payload = _build_anthropic_request_payload(messages, model, source=source)
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_map: dict[int, dict[str, str]] = {}
@@ -258,6 +269,7 @@ def _stream_anthropic_messages(
         for idx, cb in enumerate(body_obj.get("content") or []):
             if not isinstance(cb, dict):
                 continue
+            context.blocks[idx] = dict(cb)
             ctype_b = cb.get("type")
             if ctype_b == "thinking" and cb.get("thinking"):
                 t_val = str(cb["thinking"])
@@ -277,6 +289,7 @@ def _stream_anthropic_messages(
                 }
 
     for attempt in range(len(_hook("_TRANSIENT_RETRY_DELAYS", _TRANSIENT_RETRY_DELAYS)) + 1):
+        context = AnthropicToolContext()
         content_parts.clear()
         reasoning_parts.clear()
         tool_map.clear()
@@ -345,15 +358,17 @@ def _stream_anthropic_messages(
                             elif ev_type == "content_block_start":
                                 idx = int(chunk.get("index", 0))
                                 cb = chunk.get("content_block") or {}
+                                context.blocks[idx] = dict(cb)
                                 if cb.get("type") == "tool_use":
                                     tool_map[idx] = {
                                         "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
                                         "name": str(cb.get("name") or ""),
-                                        "arguments": "",
+                                        "arguments": json.dumps(cb["input"], ensure_ascii=False) if cb.get("input") else "",
                                     }
                             elif ev_type == "content_block_delta":
                                 idx = int(chunk.get("index", 0))
                                 delta = chunk.get("delta") or {}
+                                context.add_delta(idx, delta)
                                 dtype = delta.get("type")
                                 if dtype == "text_delta" and delta.get("text"):
                                     content_parts.append(delta["text"])
@@ -428,9 +443,11 @@ def _stream_anthropic_messages(
     record_token_usage(
         provider_name,
         model,
-        usage_in or _estimate_tokens(messages),
+        usage_in or _estimate_tokens(payload["messages"]),
         usage_out or _estimate_tokens(assistant_msg),
     )
+    if tool_calls_out:
+        context.attach(assistant_msg, source, tool_map)
     yield {"type": "_assistant_done", "message": assistant_msg}
 
 
@@ -451,6 +468,7 @@ def stream_deepseek_completion(
         yield from _stream_anthropic_messages(
             messages,
             base_url=target["base_url"],
+            provider_id=target["provider"],
             provider_name=prov_name,
             model=eff_model,
             api_key=eff_key,
@@ -459,9 +477,7 @@ def stream_deepseek_completion(
         return
 
     tools = get_active_agent_tools()
-    clean_messages = [
-        {k: v for k, v in m.items() if k not in ("attachments", "_responses")} for m in messages
-    ]
+    clean_messages = chat_messages(messages, target)
     chat_urls = _candidate_openai_chat_urls(target["base_url"])
     responses_url = agent_responses.preferred_url(target, messages, chat_urls) if tools else ""
     if responses_url:
@@ -503,6 +519,7 @@ def stream_deepseek_completion(
         delta = choices[0].get("delta") or choices[0].get("message") or {}
         if not isinstance(delta, dict):
             return
+        chat_context.add_delta(delta)
 
         r_delta = _coerce_text_content(
             delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking")
@@ -527,6 +544,7 @@ def stream_deepseek_completion(
                 idx = existing_idx if existing_idx is not None else len(tool_map)
             else:
                 idx = tc_pos
+            chat_context.add_tool_delta(idx, tc)
             entry = tool_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
             if tc.get("id"):
                 entry["id"] = str(tc["id"])
@@ -562,6 +580,7 @@ def stream_deepseek_completion(
             yield from _consume_openai_chunk(chunk)
 
     for attempt in range(len(_hook("_TRANSIENT_RETRY_DELAYS", _TRANSIENT_RETRY_DELAYS)) + 1):
+        chat_context = ChatToolContext()
         content_parts.clear()
         reasoning_parts.clear()
         tool_map.clear()
@@ -706,16 +725,15 @@ def stream_deepseek_completion(
         "role": "assistant",
         "content": "".join(content_parts) if content_parts else "",
     }
-    if reasoning_parts and eff_model == "deepseek-reasoner":
-        assistant_msg["reasoning_content"] = "".join(reasoning_parts)
     if tool_calls_out:
         assistant_msg["tool_calls"] = tool_calls_out
 
     record_token_usage(
         prov_name,
         eff_model,
-        usage_in or _estimate_tokens(messages),
+        usage_in or _estimate_tokens(clean_messages),
         usage_out or _estimate_tokens(assistant_msg),
     )
+    chat_context.attach(assistant_msg, target, sorted(tool_map), reasoning_parts)
     yield {"type": "_assistant_done", "message": assistant_msg}
 

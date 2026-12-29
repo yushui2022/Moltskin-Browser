@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .agent_providers import AgentError
+from .agent_tool_context import source_key
 from .agent_usage import _estimate_tokens, record_token_usage
 
 
@@ -19,10 +20,6 @@ def responses_url(base_url: str) -> str:
     url = urlsplit(base_url.strip())
     path = url.path.rstrip("/").removesuffix("/chat/completions").removesuffix("/responses")
     return url._replace(path=(path or "/v1") + "/responses").geturl()
-
-
-def _source(target: dict[str, str]) -> tuple[str, str, str]:
-    return target["provider"], target["base_url"], target["model"]
 
 
 def preferred_url(target: dict[str, str], messages: list[dict[str, Any]], chat_urls: list[str]) -> str:
@@ -37,7 +34,7 @@ def preferred_url(target: dict[str, str], messages: list[dict[str, Any]], chat_u
     # from the current configuration, never a URL supplied by the model.
     for msg in reversed(messages):
         replay = msg.get("_responses")
-        if replay and replay["source"] == _source(target):
+        if replay and replay["source"] == source_key(target):
             for candidate in map(responses_url, chat_urls):
                 if candidate == replay["url"]:
                     return candidate
@@ -74,7 +71,7 @@ def build_payload(
             items.append({"type": "function_call_output", "call_id": msg["tool_call_id"], "output": msg["content"]})
             continue
         replay = msg.get("_responses")
-        if replay and replay["source"] == _source(target):
+        if replay and replay["source"] == source_key(target):
             # Replay the original sequence, including encrypted reasoning and
             # assistant message phases, exactly once before the tool results.
             items.extend(replay["output"])
@@ -223,5 +220,5 @@ def stream_response(
         usage.get("output_tokens") or _estimate_tokens(message),
     )
     if calls:
-        message["_responses"] = {"source": _source(target), "url": str(resp.url), "output": output}
+        message["_responses"] = {"source": source_key(target), "url": str(resp.url), "output": output}
     yield {"type": "_assistant_done", "message": message}
