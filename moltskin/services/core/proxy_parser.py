@@ -324,8 +324,11 @@ def parse_proxy_text(text: str, *, default_protocol: str = "http") -> dict[str, 
                 if len(tokens) == 2:
                     parsed = _parse_endpoint_token(tokens[1], proto)
                 elif len(tokens) in (3, 5):
-                    h = normalize_host(tokens[1])
-                    p = int(tokens[2])
+                    try:
+                        h = normalize_host(tokens[1])
+                        p = int(tokens[2])
+                    except ValueError as exc:
+                        raise ProxyParseError("无法识别代理格式，请检查主机与端口") from exc
                     if not 1 <= p <= 65535:
                         raise ProxyParseError("代理端口必须在 1–65535 之间")
                     u = tokens[3] if len(tokens) == 5 else None
