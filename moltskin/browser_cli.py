@@ -3629,14 +3629,19 @@ def _scopes_for_mcp_toolset(toolset: str) -> list[str]:
     return ["browser-control"]
 
 
-def _best_effort_mint_cli_mcp_tokens(
+def _mint_cli_mcp_tokens(
     targets: list[str] | None,
     *,
     toolset: str,
     base_url: str | None = None,
     token: str | None = None,
 ) -> dict[str, str]:
-    """Best-effort minting of revocable least-privilege ``msk_`` tokens from local daemon during CLI install."""
+    """Mint revocable least-privilege ``msk_`` tokens from the local daemon during CLI install.
+
+    Raises ``BrowserCLIError`` when the daemon is offline or does not return a
+    scoped token: callers must never silently write an unscoped MCP config,
+    because the MCP server would then fall back to the master ``api.token``.
+    """
     agent_ids = resolve_mcp_target_agents(targets=targets)
     if not agent_ids:
         return {}
@@ -3651,25 +3656,37 @@ def _best_effort_mint_cli_mcp_tokens(
                     json={"name": f"MCP · {aid}", "scopes": scopes},
                 )
                 tok = str((res or {}).get("token") or "").strip()
-                if tok.startswith("msk_"):
-                    minted[aid] = tok
-    except Exception:  # noqa: BLE001 - daemon may be offline during pre-start install
-        return {}
+                if not tok.startswith("msk_"):
+                    raise BrowserCLIError(
+                        "MCP_TOKEN_MINT_FAILED",
+                        f"daemon did not return a scoped msk_ token for agent '{aid}'",
+                    )
+                minted[aid] = tok
+    except BrowserCLIError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - daemon offline or request rejected
+        raise BrowserCLIError(
+            "MCP_TOKEN_MINT_FAILED",
+            "Cannot mint a least-privilege MCP token because the Moltskin daemon is unreachable "
+            f"or rejected the request ({exc}). Start Moltskin / run `moltskin serve` and retry; "
+            "pass --no-scoped-token only if you explicitly accept an MCP config that falls back "
+            "to the master token."
+        ) from exc
     return minted
 
 
 def _cmd_install_skills(args: argparse.Namespace) -> int:
     targets = [t.strip().lower() for t in args.targets.split(",") if t.strip()] if args.targets else None
-    result = install_skills(targets=targets, install_bin=not args.no_bin)
-    if getattr(args, "with_mcp", False):
-        toolset = str(getattr(args, "toolset", "safe") or "safe")
-        tokens_map = (
-            {}
-            if getattr(args, "no_scoped_token", False)
-            else _best_effort_mint_cli_mcp_tokens(
-                targets, toolset=toolset, base_url=args.base_url, token=args.token
-            )
+    with_mcp = bool(getattr(args, "with_mcp", False))
+    toolset = str(getattr(args, "toolset", "safe") or "safe")
+    tokens_map: dict[str, str] = {}
+    if with_mcp and not getattr(args, "no_scoped_token", False):
+        # Mint before installing anything so an offline daemon aborts cleanly.
+        tokens_map = _mint_cli_mcp_tokens(
+            targets, toolset=toolset, base_url=args.base_url, token=args.token
         )
+    result = install_skills(targets=targets, install_bin=not args.no_bin)
+    if with_mcp:
         result["mcp"] = install_mcp_configs(
             targets=targets,
             toolset=toolset,
@@ -3685,7 +3702,7 @@ def _cmd_install_mcp(args: argparse.Namespace) -> int:
     tokens_map = (
         {}
         if getattr(args, "no_scoped_token", False)
-        else _best_effort_mint_cli_mcp_tokens(
+        else _mint_cli_mcp_tokens(
             targets, toolset=toolset, base_url=args.base_url, token=args.token
         )
     )
@@ -3945,14 +3962,14 @@ def main(argv: list[str] | None = None) -> int:
     p_inst.add_argument("--no-bin", action="store_true", help="Skip installing ~/.local/bin/moltskin-browser wrapper")
     p_inst.add_argument("--with-mcp", action="store_true", help="Also configure Moltskin MCP server for selected agents")
     p_inst.add_argument("--toolset", default="safe", choices=("safe", "core", "full"), help="MCP toolset when --with-mcp is set (default: safe)")
-    p_inst.add_argument("--no-scoped-token", action="store_true", help="Skip auto-minting a least-privilege msk_ token")
+    p_inst.add_argument("--no-scoped-token", action="store_true", help="Skip auto-minting a least-privilege msk_ token (MCP then falls back to the local master token)")
     p_inst.set_defaults(func=_cmd_install_skills)
 
     p_mcp_inst = sub.add_parser("install-mcp", help="Configure Moltskin MCP server for Antigravity, Codex, Claude Code, Cursor & Windsurf")
     p_mcp_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,cursor,windsurf")
     p_mcp_inst.add_argument("--toolset", default="safe", choices=("safe", "core", "full"), help="Expose 'safe' (least-privilege, default), 'core' (~32 tools), or 'full'")
     p_mcp_inst.add_argument("--no-auto-start", action="store_true", help="Do not pass --auto-start to MCP server")
-    p_mcp_inst.add_argument("--no-scoped-token", action="store_true", help="Skip auto-minting a least-privilege msk_ token")
+    p_mcp_inst.add_argument("--no-scoped-token", action="store_true", help="Skip auto-minting a least-privilege msk_ token (MCP then falls back to the local master token)")
     p_mcp_inst.set_defaults(func=_cmd_install_mcp)
 
     args = parser.parse_args(argv)
