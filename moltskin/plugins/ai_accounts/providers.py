@@ -88,7 +88,6 @@ BUILTIN_PROVIDERS: tuple[ProviderSpec, ...] = (
         auth_cookie_hints=(
             "__Secure-next-auth.session-token",
             "__Host-next-auth.csrf-token",
-            "oai-did",
             "_puid",
             "session-token",
         ),
@@ -105,7 +104,7 @@ BUILTIN_PROVIDERS: tuple[ProviderSpec, ...] = (
         homepage_url="https://claude.ai/",
         allowed_hosts=("claude.ai", "anthropic.com", "accounts.google.com"),
         cookie_hosts=("claude.ai", "anthropic.com"),
-        auth_cookie_hints=("sessionKey", "lastActiveOrg", "__cf_bm", "cf_clearance"),
+        auth_cookie_hints=("sessionKey", "lastActiveOrg"),
         supports_protocol_quota=True,
         color="#d97757",
         icon="b-claude",

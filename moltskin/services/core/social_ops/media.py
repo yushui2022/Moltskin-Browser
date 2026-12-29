@@ -10,11 +10,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import mimetypes
+import os
 from pathlib import Path
 import re
 import shutil
 import time
 from typing import Any
+import uuid
 
 from .. import cdp, config
 
@@ -77,7 +79,13 @@ def save_media_bytes(filename: str, content: bytes) -> dict[str, Any]:
     stored_name = f"med_{digest}_{safe_tail}"
     dest = media_dir() / stored_name
     if not dest.exists():
-        dest.write_bytes(content)
+        tmp = dest.parent / f".{stored_name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            tmp.write_bytes(content)
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     return _asset_info_from_stored(dest, display_name=Path(filename).name)
 
 
@@ -100,7 +108,13 @@ def ingest_local_media_file(file_path: str) -> dict[str, Any]:
     stored_name = f"med_{digest}_{safe_tail}"
     dest = media_dir() / stored_name
     if not dest.exists():
-        shutil.copy2(src, dest)
+        tmp = dest.parent / f".{stored_name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     return _asset_info_from_stored(dest, display_name=src.name)
 
 

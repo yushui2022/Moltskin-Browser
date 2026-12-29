@@ -1019,13 +1019,42 @@ def _probe_claude_http(client: httpx.Client, cookie_header: str, res: ProbeResul
     return True
 
 
+def build_cookie_header_for_host(
+    cookies: list[dict[str, Any]],
+    target_host: str,
+    *,
+    now_ts: float | None = None,
+) -> str:
+    """Build a Cookie header strictly containing live cookies matching ``target_host``."""
+    now = now_ts if now_ts is not None else time.time()
+    clean_host = (target_host or "").strip().lower().lstrip(".")
+    if not clean_host:
+        return ""
+    pairs: dict[str, str] = {}
+    for c in cookies:
+        dom = str(c.get("domain") or "").strip().lower().lstrip(".")
+        if not dom:
+            continue
+        if clean_host != dom and not clean_host.endswith("." + dom):
+            continue
+        name = str(c.get("name") or "").strip()
+        value = str(c.get("value") or "")
+        if not name:
+            continue
+        exp = float(c.get("expires") or -1)
+        if exp > 0 and exp <= now:
+            continue
+        pairs[name] = value
+    return "; ".join(f"{k}={v}" for k, v in pairs.items())
+
+
 _MUSE_DEFAULT_SUB_ACTION_ID = "40c985ea28ddf1a46e03882544f090568fddef8571"
 _MUSE_SUB_ACTION_CACHE: dict[str, str] = {"id": _MUSE_DEFAULT_SUB_ACTION_ID}
+_MUSE_DISCOVERY_LOCK = threading.Lock()
 
 
 def _muse_base_headers(cookie_header: str, *, referer: str = "https://muse.ai/") -> dict[str, str]:
-    return {
-        "Cookie": cookie_header,
+    hdrs = {
         "Origin": "https://muse.ai",
         "Referer": referer,
         "Accept": "application/json",
@@ -1033,10 +1062,14 @@ def _muse_base_headers(cookie_header: str, *, referer: str = "https://muse.ai/")
         "sec-fetch-mode": "cors",
         "sec-fetch-dest": "empty",
     }
+    if cookie_header:
+        hdrs["Cookie"] = cookie_header
+    return hdrs
 
 
 def _discover_muse_sub_action_id(client: httpx.Client, cookie_header: str) -> str | None:
     headers = _muse_base_headers(cookie_header, referer="https://muse.ai/subscriptions")
+    static_headers = _muse_base_headers("", referer="https://muse.ai/subscriptions")
     script_paths: list[str] = []
     seen_paths: set[str] = set()
     for page_path in ("/subscriptions", "/"):
@@ -1068,7 +1101,7 @@ def _discover_muse_sub_action_id(client: httpx.Client, cookie_header: str) -> st
         if stop.is_set() or time.monotonic() >= deadline:
             return None
         try:
-            sr = _safe_request(client, "GET", f"https://muse.ai{path}", headers=headers)
+            sr = _safe_request(client, "GET", f"https://muse.ai{path}", headers=static_headers)
             if sr.is_success:
                 aid = extract_muse_sub_action_id(sr.text)
                 if aid:
@@ -1133,8 +1166,10 @@ def _probe_muse_http(client: httpx.Client, cookie_header: str, res: ProbeResult)
     try:
         chk_json = chk.json()
     except ValueError:
-        chk_json = {}
-    if isinstance(chk_json, dict) and chk_json.get("ok") is False:
+        return False
+    if not isinstance(chk_json, dict):
+        return False
+    if chk_json.get("ok") is False:
         res.auth_state = "logged_out"
         res.probe_source = "protocol"
         return True
@@ -1142,13 +1177,19 @@ def _probe_muse_http(client: httpx.Client, cookie_header: str, res: ProbeResult)
     res.auth_state = "authenticated"
     res.probe_source = "protocol"
 
-    # Step 2: Fetch subscription & usage quota via Next.js Server Action (fast cached ID + self-healing discovery)
+    # Step 2: Fetch subscription & usage quota via Next.js Server Action (fast cached ID + single-flight discovery)
     action_id = _MUSE_SUB_ACTION_CACHE.get("id") or _MUSE_DEFAULT_SUB_ACTION_ID
     status_code, parsed = _post_muse_sub_action(client, cookie_header, action_id)
     if parsed is None and status_code not in (401, 403):
-        fresh_id = _discover_muse_sub_action_id(client, cookie_header)
+        with _MUSE_DISCOVERY_LOCK:
+            cached_now = _MUSE_SUB_ACTION_CACHE.get("id") or _MUSE_DEFAULT_SUB_ACTION_ID
+            if cached_now != action_id:
+                fresh_id = cached_now
+            else:
+                fresh_id = _discover_muse_sub_action_id(client, cookie_header)
+                if fresh_id:
+                    _MUSE_SUB_ACTION_CACHE["id"] = fresh_id
         if fresh_id and fresh_id != action_id:
-            _MUSE_SUB_ACTION_CACHE["id"] = fresh_id
             status_code, parsed = _post_muse_sub_action(client, cookie_header, fresh_id)
 
     if status_code == 401:
@@ -1429,31 +1470,34 @@ def probe_account(
     if not allow_network:
         return res
 
-    # Layer A: Protocol HTTP probe strictly via profile's proxy
+    # Layer A: Protocol HTTP probe strictly via profile's proxy with per-host Cookie scoping
     http_probes = {
-        "hark": _probe_hark_http,
-        "chatgpt": _probe_chatgpt_http,
-        "claude": _probe_claude_http,
-        "muse": _probe_muse_http,
-        "xiaodou": _probe_xiaodou_http,
-        "cue": _probe_cue_http,
+        "hark": (_probe_hark_http, "app.hark.com"),
+        "chatgpt": (_probe_chatgpt_http, "chatgpt.com"),
+        "claude": (_probe_claude_http, "claude.ai"),
+        "muse": (_probe_muse_http, "muse.ai"),
+        "xiaodou": (_probe_xiaodou_http, "xiaodoubao.ai"),
+        "cue": (_probe_cue_http, "api.manus.im"),
     }
-    probe_fn = http_probes.get(provider.id)
+    probe_spec = http_probes.get(provider.id)
     probed = False
 
-    if probe_fn is not None:
-        try:
-            proxy_url = _resolve_proxy_url(profile_row, proxy_row)
-            ua = str(profile_row.get("chromium_user_agent") or "")
-            route = proxy_checker.routed_proxy_url(proxy_url) if profile_row.get("proxy_id") else nullcontext(proxy_url)
-            with route as url, _make_client(url, user_agent=ua) as client:
-                probed = bool(probe_fn(client, cookie_header, res))
-        except ProbeProxyError as exc:
-            res.error = str(exc)
-            return res
-        except Exception as exc:  # noqa: BLE001
-            # Never leak credentials/cookies in error strings
-            res.error = f"协议检测失败：{type(exc).__name__}"
+    if probe_spec is not None:
+        probe_fn, probe_host = probe_spec
+        scoped_cookie_header = build_cookie_header_for_host(cinfo["cookies"], probe_host, now_ts=now)
+        if scoped_cookie_header:
+            try:
+                proxy_url = _resolve_proxy_url(profile_row, proxy_row)
+                ua = str(profile_row.get("chromium_user_agent") or "")
+                route = proxy_checker.routed_proxy_url(proxy_url) if profile_row.get("proxy_id") else nullcontext(proxy_url)
+                with route as url, _make_client(url, user_agent=ua) as client:
+                    probed = bool(probe_fn(client, scoped_cookie_header, res))
+            except ProbeProxyError as exc:
+                res.error = str(exc)
+                return res
+            except Exception as exc:  # noqa: BLE001
+                # Never leak credentials/cookies in error strings
+                res.error = f"协议检测失败：{type(exc).__name__}"
 
     # Layer B: Zero-Runtime.enable CDP fallback on running tab
     if not probed and str(profile_row.get("status") or "") == "running":

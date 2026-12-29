@@ -147,6 +147,7 @@ def _prepare_warm_pool_slot(
     account_id: str,
     *,
     allowed_profile_ids: frozenset[str] | None = None,
+    excluded_profile_ids: frozenset[str] | None = None,
 ) -> tuple[sqlite3.Row, bool, list[dict[str, str]], int]:
     """Validate account ACL, update AI Hub LRU, and evict oldest AI-Hub session if at cap."""
     settings = get_plugin_settings()
@@ -186,6 +187,7 @@ def _prepare_warm_pool_slot(
                 and aid in by_id
                 and str(by_id[aid]["profile_status"] or "") == "running"
                 and (allowed_profile_ids is None or str(by_id[aid]["profile_id"]) in allowed_profile_ids)
+                and (not excluded_profile_ids or str(by_id[aid]["profile_id"]) not in excluded_profile_ids)
             ]
             while len(active_others) >= pool_limit and active_others:
                 victim = active_others.pop(0)
@@ -227,6 +229,7 @@ def activate_embed_session(
     account_id: str,
     *,
     allowed_profile_ids: frozenset[str] | None = None,
+    excluded_profile_ids: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Ensure ``account_id`` is running in background while enforcing AI Hub's warm-pool cap.
 
@@ -236,6 +239,7 @@ def activate_embed_session(
     target_row, already_running, evicted, pool_limit = _prepare_warm_pool_slot(
         account_id,
         allowed_profile_ids=allowed_profile_ids,
+        excluded_profile_ids=excluded_profile_ids,
     )
     target_profile_id = str(target_row["profile_id"])
 
@@ -346,6 +350,7 @@ def dock_account_window(
     force_bounds: bool = False,
     defer_focus: bool = False,
     allowed_profile_ids: frozenset[str] | None = None,
+    excluded_profile_ids: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Launch (if needed), snap to the docked right-pane rectangle, and raise a true Chromium window.
 
@@ -363,6 +368,7 @@ def dock_account_window(
     target_row, already_running, evicted, pool_limit = _prepare_warm_pool_slot(
         account_id,
         allowed_profile_ids=allowed_profile_ids,
+        excluded_profile_ids=excluded_profile_ids,
     )
     target_profile_id = str(target_row["profile_id"])
     profile_dir = config.stored_profile_directory(target_profile_id, str(target_row["user_data_dir"]))
@@ -1670,6 +1676,11 @@ def smart_switch(
     launched = False
     if open_browser and switched:
         try:
+            _prepare_warm_pool_slot(
+                chosen["id"],
+                allowed_profile_ids=allowed_profile_ids,
+                excluded_profile_ids=excluded_profile_ids,
+            )
             launcher.launch(chosen["profile_id"], background=False)
             launched = True
         except launcher.LaunchError as exc:

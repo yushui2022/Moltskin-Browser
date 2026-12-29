@@ -232,7 +232,7 @@ def open_task_post_manager(task_id: str) -> dict[str, Any]:
     profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
     cdp.navigate(profile_dir, manage_url, wait_until="domcontentloaded", timeout=18.0)
     try:
-        window_manager.bring_profile_to_front(profile_id)
+        window_manager.bring_profile_to_front(profile_dir)
     except Exception:  # noqa: BLE001
         pass
     db.log("social.open_post_manager", profile_id, {"task_id": task_id, "platform": norm_plat, "url": manage_url})
@@ -267,18 +267,18 @@ def focus_task_window(task_id: str) -> dict[str, Any]:
     norm_plat = social_publishers.normalize_platform(task["platform"] or "TikTok")
     studio_url = (task["target_url"] or "").strip() or PLATFORM_STUDIO_URLS.get(norm_plat, "https://x.com/compose/post")
     was_running = active_sess is not None
+    profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
     if not was_running:
         memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
         launcher.launch(profile_id, actor="manual-verify", background=False)
         time.sleep(0.9)
-        profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
         try:
             cdp.navigate(profile_dir, studio_url, wait_until="domcontentloaded", timeout=18.0)
         except Exception:  # noqa: BLE001
             pass
 
     try:
-        window_manager.bring_profile_to_front(profile_id)
+        window_manager.bring_profile_to_front(profile_dir)
     except Exception:  # noqa: BLE001
         pass
     return {

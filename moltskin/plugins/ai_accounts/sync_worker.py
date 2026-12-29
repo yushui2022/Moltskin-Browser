@@ -56,4 +56,7 @@ def stop() -> None:
         if _STOP_EVENT is not None:
             _STOP_EVENT.set()
             _STOP_EVENT = None
+        worker = _WORKER_THREAD
         _WORKER_THREAD = None
+    if worker is not None and worker.is_alive():
+        worker.join(timeout=2.0)

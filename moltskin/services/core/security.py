@@ -516,11 +516,25 @@ def check_external_ai_guard(
         return True, "", ""
 
     if bool(db.get_setting("ai_block_external_secret_routes", True)) and is_external_secret_route(method, path):
-        return (
-            False,
-            "EXTERNAL_AI_SECRET_BLOCKED",
-            "安全策略已阻止外部 AI 读取明文密码、导出明文 Cookie、备份数据或管理令牌，请在 Moltskin 桌面面板操作",
+        # Programmatic scoped tokens explicitly granted `cookies` scope (without X-Moltskin-Agent)
+        # are allowed to read per-profile / per-account cookies within their profile ACL.
+        is_explicit_cookie_read = (
+            (method or "GET").upper() == "GET"
+            and not (agent_header or "").strip()
+            and auth_ctx is not None
+            and not auth_ctx.is_master
+            and "cookies" in auth_ctx.scopes
+            and (
+                (_path_matches_prefix(path, "/api/v1/profiles") and path.endswith("/cookies"))
+                or (_path_matches_prefix(path, "/api/v1/ext/ai-accounts/accounts") and path.endswith("/cookies"))
+            )
         )
+        if not is_explicit_cookie_read:
+            return (
+                False,
+                "EXTERNAL_AI_SECRET_BLOCKED",
+                "安全策略已阻止外部 AI 读取明文密码、导出明文 Cookie、备份数据或管理令牌，请在 Moltskin 桌面面板操作",
+            )
 
     blocked = blocked_ai_profile_ids()
     if blocked:

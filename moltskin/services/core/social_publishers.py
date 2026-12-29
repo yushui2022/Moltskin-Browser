@@ -104,7 +104,10 @@ _LOGIN_URL_HINTS = (
     "mode=login",
     "redirect_after_login=",
     "accounts.google.com/v3/signin",
+    "accounts.google.com/servicelogin",
+    "accounts.google.com/interactivelogin",
     "passport.bilibili.com",
+    "passport.douyin.com",
     "accounts/login",
     "/auth/login",
 )
@@ -430,8 +433,8 @@ def publish_to_platform(
     studio_url = (target_url or "").strip() or PLATFORM_STUDIO_URLS.get(plat, "https://x.com/compose/post")
     result = PublishResult(platform=plat, studio_url=studio_url, publish_mode=mode)
 
-    if missing_files and not files:
-        result.warning = f"本地素材文件不存在或已被移动（{Path(missing_files[0]).name}），已拦截空发帖"
+    if missing_files:
+        result.warning = f"本地素材文件不存在或已被移动（{Path(missing_files[0]).name}），已拦截不完整发帖"
         return result
     if not files and not (title or "").strip() and not (body or "").strip():
         result.warning = "正文与素材均为空，已自动拦截防误发空白内容"
@@ -566,7 +569,7 @@ def _publish_youtube(pdir: Path, res: PublishResult, *, title: str, body: str, f
                 time.sleep(0.7)
         _click_first(pdir, ("tp-yt-paper-radio-button[name='PUBLIC']",), ("public", "公开"), timeout=3.0)
         time.sleep(0.6)
-        res.published = _submit_once(pdir, ("#done-button",), ("publish", "发布", "保存"), timeout=35.0 if _has_video(files) else 10.0)
+        res.published = _submit_once(pdir, ("#done-button",), ("publish", "发布"), timeout=35.0 if _has_video(files) else 10.0)
 
 
 def _publish_instagram(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:

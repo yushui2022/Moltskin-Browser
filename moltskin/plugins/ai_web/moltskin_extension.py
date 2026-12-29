@@ -27,7 +27,7 @@ _AGENT_TOOLS: tuple[dict[str, Any], ...] = (
                     },
                     "grade": {
                         "type": "string",
-                        "description": "按稳态等级筛选（all / healthy / warn / at_risk），默认 all",
+                        "description": "按稳态等级筛选（all / hardened / needs_proxy / at_risk），默认 all",
                     },
                 },
             },

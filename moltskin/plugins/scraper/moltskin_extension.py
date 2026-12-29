@@ -56,8 +56,12 @@ def _tool_scraper_dashboard(args: dict[str, Any]) -> dict[str, Any]:
 
 def _tool_scraper_site_cli_directory(args: dict[str, Any]) -> dict[str, Any]:
     directory = scraper_ops.get_site_cli_directory()
-    platforms = directory.get("platforms") or []
-    total_actions = sum(len(p.get("actions") or []) for p in platforms if isinstance(p, dict))
+    platforms = directory.get("sites") or directory.get("platforms") or []
+    total_actions = sum(
+        len(p.get("actions") or p.get("actions_meta") or [])
+        for p in platforms
+        if isinstance(p, dict)
+    )
     return {
         "summary": f"采集接口市场已收录 {len(platforms)} 个平台、{total_actions} 个接口",
         "data": directory,

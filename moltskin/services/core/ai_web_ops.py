@@ -547,9 +547,9 @@ def list_dashboard(platform: str = "all", grade_filter: str = "all") -> dict[str
 
         if platform and platform != "all" and plat_key != platform and platform not in ai_plats:
             continue
-        if grade_filter == "hardened" and audit["stability_grade"] != "hardened":
+        if grade_filter in ("hardened", "healthy") and audit["stability_grade"] != "hardened":
             continue
-        if grade_filter == "needs_proxy" and audit["stability_grade"] != "needs_proxy":
+        if grade_filter in ("needs_proxy", "warn") and audit["stability_grade"] != "needs_proxy":
             continue
         if grade_filter == "at_risk" and audit["stability_grade"] != "at_risk":
             continue
@@ -925,6 +925,12 @@ def check_pre_launch_ai_guard(
 
     cur_ip = str(proxy_row.get("exit_ip") or "").strip()
     locked_ip = str(guard["locked_exit_ip"] or "").strip()
+    if locked_ip and not cur_ip:
+        raise launcher.LaunchError(
+            "AI_GUARD_IP_UNCHECKED",
+            f"AI 防封保护拦截：该窗口已锁定固定 IP ({locked_ip})，但当前代理尚未完成出口 IP 检测，请先测速确认出口 IP 一致后再启动",
+            409,
+        )
     if locked_ip and cur_ip and cur_ip != locked_ip:
         raise launcher.LaunchError(
             "AI_GUARD_IP_DRIFT",

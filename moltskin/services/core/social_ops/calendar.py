@@ -137,12 +137,13 @@ def create_calendar_task(payload: dict[str, Any]) -> dict[str, Any]:
         if status not in ("draft", "pending_approval", "scheduled"):
             status = "scheduled"
 
+        norm_platform = social_publishers.normalize_platform(platform) if platform else "TikTok"
         target_url = str(payload.get("target_url") or "").strip()
-        if not target_url and platform:
+        if not target_url and norm_platform:
             target_url = (
-                PLATFORM_STUDIO_URLS.get(platform, "")
+                PLATFORM_STUDIO_URLS.get(norm_platform, "")
                 if task_type == "post"
-                else PLATFORM_HOME_URLS.get(platform, "")
+                else PLATFORM_HOME_URLS.get(norm_platform, "")
             )
 
         media_urls = _normalize_media_urls_input(payload)
@@ -150,7 +151,6 @@ def create_calendar_task(payload: dict[str, Any]) -> dict[str, Any]:
         slice_min = max(1, min(int(payload.get("slice_duration_min", 8)), 120))
         swap_after = 1 if payload.get("swap_out_after", True) else 0
         publish_mode = "draft" if str(payload.get("publish_mode") or "auto").strip().lower() == "draft" else "auto"
-        norm_platform = social_publishers.normalize_platform(platform) if platform else "TikTok"
 
         conn.execute(
             """
@@ -304,7 +304,7 @@ def fanout_calendar_tasks(payload: dict[str, Any]) -> dict[str, Any]:
             "profile_id": pid,
             "platform": plat,
             "scheduled_at": slot_dt.strftime("%Y-%m-%dT%H:%M"),
-            "target_url": "" if (idx > 0 and auto_match and plat != fallback_platform) else str(payload.get("target_url") or ""),
+            "target_url": "" if (auto_match and plat != fallback_platform) else str(payload.get("target_url") or ""),
         }
         try:
             created.append(create_calendar_task(item_payload))
@@ -620,7 +620,7 @@ def execute_calendar_task(
                         summary += f" · 已自动熔断同账号 {tripped} 条待发排期"
                     try:
                         from .. import window_manager
-                        window_manager.bring_profile_to_front(profile_id)
+                        window_manager.bring_profile_to_front(profile_dir)
                     except Exception:  # noqa: BLE001
                         pass
                 elif pub_mode == "draft" or not pub.published:
@@ -629,7 +629,7 @@ def execute_calendar_task(
                     should_hibernate = False
                     try:
                         from .. import window_manager
-                        window_manager.bring_profile_to_front(profile_id)
+                        window_manager.bring_profile_to_front(profile_dir)
                     except Exception:  # noqa: BLE001
                         pass
                 else:

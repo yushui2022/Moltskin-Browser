@@ -980,8 +980,10 @@ def pool_status() -> dict[str, Any]:
 def dispatch_once() -> int:
     """Trigger due time-slice tasks independently of slow window health probes."""
     try:
-        from . import social_ops
+        from . import extensions_loader, social_ops
 
+        if not extensions_loader.is_extension_enabled("social"):
+            return 0
         dispatched = int(social_ops.tick_due_timeslice_tasks() or 0)
         if dispatched:
             with _lock:

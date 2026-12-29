@@ -431,7 +431,7 @@ def execute_site_cli_action(payload: dict[str, Any]) -> dict[str, Any]:
     platform = site_cli.resolve_platform(str(payload.get("platform") or ""))
     action = str(payload.get("action") or "").strip().lower()
     query = str(payload.get("query") or "").strip()
-    profile = str(payload.get("profile") or "").strip()
+    profile = str(payload.get("profile") or payload.get("profile_id") or "").strip()
     limit = max(1, min(30, int(payload.get("limit") or 8)))
     wait_seconds = max(3.0, min(30.0, float(payload.get("wait_seconds") or 12.0)))
     swap_out_after = bool(payload.get("swap_out_after", False))

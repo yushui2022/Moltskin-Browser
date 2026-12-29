@@ -662,8 +662,11 @@ def mount_extension_routers(app: FastAPI, ext: MoltskinExtension) -> bool:
     if ext.id in mounted:
         return False
     gate = Depends(_make_enabled_gate(ext.id))
+    before_len = len(app.router.routes)
     for ext_router in ext.routers:
         app.include_router(ext_router, dependencies=[gate])
+    for r in app.router.routes[before_len:]:
+        setattr(r, "_moltskin_extension_id", ext.id)
     mounted.add(ext.id)
     return True
 
@@ -933,6 +936,12 @@ def unload_user_extension_dir(app: FastAPI, ext_id: str) -> dict[str, Any]:
         states = _saved_plugin_states()
         states.pop(ext_id, None)
         _write_db_setting_safe(_PLUGIN_STATES_SETTING, states)
+        app.router.routes[:] = [
+            r for r in app.router.routes if getattr(r, "_moltskin_extension_id", None) != ext_id
+        ]
+        mounted: set[str] | None = getattr(app.state, "_moltskin_mounted_extensions", None)
+        if mounted is not None:
+            mounted.discard(ext_id)
         discover_all_records(force_reload=True)
     return {"id": ext_id, "removed": True}
 

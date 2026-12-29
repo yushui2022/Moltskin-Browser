@@ -426,12 +426,35 @@ def api_site_cli_directory(request: Request):
 
 @router.post("/api/v1/scraper-ops/site-cli/run")
 def api_site_cli_run(request: Request, payload: dict[str, Any]):
-    body = payload or {}
+    body = dict(payload or {})
+    raw_pid = str(body.get("profile_id") or "").strip()
+    raw_prof = str(body.get("profile") or "").strip()
+    resolved_pid = raw_pid
+    if raw_prof:
+        with db.session() as conn:
+            row = conn.execute(
+                "SELECT id FROM profiles WHERE id=? OR name=? LIMIT 1",
+                (raw_prof, raw_prof),
+            ).fetchone()
+        if row is not None:
+            prof_id_from_name = str(row["id"])
+            if resolved_pid and resolved_pid != prof_id_from_name:
+                raise HTTPException(
+                    422,
+                    detail={"code": "INVALID_INPUT", "message": "profile_id 与 profile 指向不同窗口，已拒绝执行"},
+                )
+            resolved_pid = prof_id_from_name
+        elif not resolved_pid:
+            resolved_pid = raw_prof
     security.enforce_plugin_profile_acl(
         request,
-        profile_ids=(body.get("profile_id"),),
+        profile_ids=(resolved_pid,) if resolved_pid else (),
         require_nonempty_profiles=True,
     )
+    if resolved_pid:
+        body["profile_id"] = resolved_pid
+        if not raw_prof:
+            body["profile"] = resolved_pid
     try:
         return {"data": scraper_ops.execute_site_cli_action(body)}
     except ValueError as exc:

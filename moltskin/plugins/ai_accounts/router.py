@@ -229,9 +229,15 @@ def api_cooldown_account(account_id: str, request: Request, payload: dict[str, A
 
 @router.post("/accounts/{account_id}/activate")
 def api_activate_embed_session(account_id: str, request: Request):
-    allowed, _ = _enforce_auth(request, account_id=account_id)
+    allowed, excluded = _enforce_auth(request, account_id=account_id)
     try:
-        return {"data": store.activate_embed_session(account_id, allowed_profile_ids=allowed)}
+        return {
+            "data": store.activate_embed_session(
+                account_id,
+                allowed_profile_ids=allowed,
+                excluded_profile_ids=excluded,
+            )
+        }
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     except PermissionError as exc:
@@ -242,7 +248,7 @@ def api_activate_embed_session(account_id: str, request: Request):
 
 @router.post("/accounts/{account_id}/dock")
 async def api_dock_account_window(account_id: str, request: Request, payload: dict[str, Any] | None = None):
-    allowed, _ = _enforce_auth(request, account_id=account_id)
+    allowed, excluded = _enforce_auth(request, account_id=account_id)
     body = payload or {}
     bounds = body.get("bounds")
     force_bounds = bool(body.get("force_bounds", False))
@@ -264,6 +270,7 @@ async def api_dock_account_window(account_id: str, request: Request, payload: di
             force_bounds=force_bounds,
             defer_focus=True,
             allowed_profile_ids=allowed,
+            excluded_profile_ids=excluded,
         )
         pdir = store.get_account_profile_dir(account_id)
         if pdir is not None and not res.get("focused"):
