@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import db
 from ..agent_memory import _profile_brief, _strip_dir
-from .common import _capture_preview_jpeg, _hook
+from .common import _capture_preview_jpeg, _hook, _is_cloud_llm_active, redact_pii_for_cloud_llm
 
 if TYPE_CHECKING:
     from ..agent import AgentSession
@@ -294,8 +294,17 @@ def _tool_run_scrape(args: dict[str, Any]) -> dict[str, Any]:
             "然后明确询问用户下一步选哪一项：① 切换其他已有窗口重试；② 由 AI 调用 create_profile 新建一个独立指纹的干净窗口再试；③ 用户自己打开该窗口查看/处理后再继续。"
         )
     prof_brief = _strip_dir(_hook("_profile_brief", _profile_brief)(res_pid)) if res_pid else None
+    try:
+        pii_redaction_enabled = bool(db.get_setting("agent_cloud_pii_redaction", True))
+    except Exception:  # noqa: BLE001
+        pii_redaction_enabled = True
+    redact_cloud = _is_cloud_llm_active() and pii_redaction_enabled
+    llm_compact = redact_pii_for_cloud_llm(compact) if redact_cloud else dict(compact)
+    if isinstance(llm_compact, dict):
+        llm_compact["_untrusted_web_content"] = True
+        llm_compact["_pii_redacted"] = redact_cloud
     return {
-        "result": compact,
+        "result": llm_compact,
         "summary": ("触发登录墙/限流，已停止" if blocked else f"采集完成：{res.get('count', len(items))} 条 · {res.get('mode', '')} · {res.get('elapsed_ms', 0)}ms"),
         "profile": prof_brief,
         "preview_image": preview_img,

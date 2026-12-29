@@ -64,7 +64,13 @@ def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         handler = extensions_loader.resolve_agent_tool_handler(tool_name)
     if handler is None:
         raise AgentError(f"未知的工具调用：{tool_name}")
-    return handler(args)
+    out = handler(args)
+    if isinstance(out, dict):
+        if "result" not in out:
+            out = {**out, "result": out.get("data")}
+        if "summary" not in out:
+            out = {**out, "summary": str(out.get("message") or tool_name)}
+    return out
 
 
 __all__ = [

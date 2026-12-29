@@ -174,7 +174,7 @@ def infer_platforms_from_signals(
         for plat, meta in social_accounts.SOCIAL_PLATFORMS.items():
             for key in ("home_url", "url"):
                 meta_host = (urlparse(str(meta.get(key) or "")).hostname or "").lower()
-                if meta_host and (host == meta_host or host.endswith("." + meta_host.lstrip("www."))):
+                if meta_host and (host == meta_host or host.endswith("." + meta_host.removeprefix("www."))):
                     _add(plat)
 
     joined = " ".join(str(t or "") for t in texts).lower()

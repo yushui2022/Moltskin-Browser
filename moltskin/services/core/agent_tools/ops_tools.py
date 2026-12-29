@@ -6,6 +6,7 @@ from typing import Any
 
 from .. import db, proxy_checker
 from ..agent_providers import AgentError
+from .common import _is_cloud_llm_active
 
 def _tool_list_calendar_posts(args: dict[str, Any]) -> dict[str, Any]:
     from .. import social_ops
@@ -157,6 +158,28 @@ def _tool_manage_calendar_post(args: dict[str, Any]) -> dict[str, Any]:
 
 
 
+def _sanitize_otp_result_for_llm(res: dict[str, Any], channel_label: str) -> tuple[dict[str, Any], str]:
+    if not _is_cloud_llm_active():
+        code = res.get("code") or ""
+        msg = f"已从绑定{channel_label}读取验证码：{code}" if code else str(res.get("message") or f"未在绑定{channel_label}中找到最新验证码")
+        return res, msg
+    filled = bool(res.get("filled"))
+    has_code = bool(res.get("code"))
+    safe_res = {
+        "found": has_code,
+        "filled": filled,
+        "channel": channel_label,
+        "otp_redacted_for_cloud_llm": True,
+    }
+    if filled:
+        msg = f"已从绑定{channel_label}获取验证码并直接填入页面（已脱敏，未向云端模型回传明文）"
+    elif has_code:
+        msg = f"已从绑定{channel_label}检测到验证码，但未自动填入页面（云端模型模式下已拦截明文回传）"
+    else:
+        msg = str(res.get("message") or f"未在绑定{channel_label}中找到最新验证码")
+    return safe_res, msg
+
+
 def _tool_read_verification_code(args: dict[str, Any]) -> dict[str, Any]:
     from .. import email_oauth, email_otp, sms_otp
 
@@ -165,6 +188,10 @@ def _tool_read_verification_code(args: dict[str, Any]) -> dict[str, Any]:
         raise AgentError("请提供目标窗口 profile_id")
     channel = str(args.get("channel") or "auto").strip().lower()
     auto_fill = bool(args.get("auto_fill", True))
+    if not auto_fill and _is_cloud_llm_active():
+        raise AgentError(
+            "安全拦截：当前连接的是云端 LLM 接口，已禁止在不自动填表时向模型返回明文验证码。请使用 auto_fill=True 在本地直接填入页面。"
+        )
     with db.session() as conn:
         prof_row = conn.execute(
             "SELECT id, name, email_profile_id, email_oauth_enc, sms_phone FROM profiles WHERE id=?",
@@ -184,15 +211,13 @@ def _tool_read_verification_code(args: dict[str, Any]) -> dict[str, Any]:
                 raise AgentError(str(exc)) from exc
         else:
             if res.get("code") or channel == "email":
-                code = res.get("code") or ""
-                msg = f"已从绑定邮箱读取验证码：{code}" if code else str(res.get("message") or "未在绑定邮箱中找到最新验证码")
-                return {"result": res, "summary": msg, "preview_image": None, "card": None}
+                safe_res, msg = _sanitize_otp_result_for_llm(res, "邮箱")
+                return {"result": safe_res, "summary": msg, "preview_image": None, "card": None}
     if channel == "sms" or (channel == "auto" and prof_row["sms_phone"]):
         tried.append("sms")
         res = sms_otp.autofill_sms_otp_for_profile(pid, wait_sec=8.0, fill_target=auto_fill)
-        code = res.get("code") or ""
-        msg = f"已从绑定手机号读取短信验证码：{code}" if code else str(res.get("message") or "未在绑定手机号中找到最新短信验证码")
-        return {"result": res, "summary": msg, "preview_image": None, "card": None}
+        safe_res, msg = _sanitize_otp_result_for_llm(res, "手机号")
+        return {"result": safe_res, "summary": msg, "preview_image": None, "card": None}
     raise AgentError(f"窗口「{prof_row['name']}」尚未绑定接码邮箱窗口或自有短信手机号（已检查：{', '.join(tried) or '无'}）")
 
 
@@ -251,7 +276,8 @@ def _tool_ai_window_manage(args: dict[str, Any]) -> dict[str, Any]:
             return {"result": rep, "summary": f"体检完成：综合 {rep.get('total_score', 0)}分（IP {rep.get('ip_score', 0)} / 指纹 {rep.get('fp_score', 0)}）", "preview_image": None, "card": None}
         if act == "audit_all":
             rep = ai_web_ops.check_all_ai_windows(platform=plat or "all")
-            return {"result": rep, "summary": f"已完成 {rep.get('checked', 0)} 个 AI 窗口体检", "preview_image": None, "card": None}
+            cnt = rep.get("checked_count", rep.get("checked", 0))
+            return {"result": rep, "summary": f"已完成 {cnt} 个 AI 窗口体检", "preview_image": None, "card": None}
         raise AgentError(f"不支持的 AI 窗口操作：{act}")
     except (KeyError, ValueError) as exc:
         raise AgentError(str(exc)) from exc

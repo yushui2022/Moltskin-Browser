@@ -8,7 +8,7 @@ import re
 import threading
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlparse, urlsplit
 import uuid
 
 import httpx
@@ -498,8 +498,8 @@ def _derive_badge(name: str, protocol: str = "openai") -> str:
 
 
 def _is_local_url(url: str) -> bool:
-    low = (url or "").lower()
-    return any(h in low for h in ("//127.0.0.1", "//localhost", "//[::1]"))
+    host = (urlparse((url or "").strip()).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
 
 
 def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
@@ -808,7 +808,7 @@ def resolve_model_target(
     final_base = (base_url_override or "").strip() or p_info["base_url"]
     final_key = (fallback_api_key or "").strip() if prov_id == cfg["provider"] and fallback_api_key else ""
     if not final_key:
-        final_key = keys[prov_id] or (fallback_api_key or "").strip()
+        final_key = keys[prov_id]
 
     return {
         "provider": prov_id,
@@ -1107,8 +1107,7 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _should_trust_env(base_url: str) -> bool:
-    low = (base_url or "").lower()
-    return not any(h in low for h in ("//127.0.0.1", "//localhost", "//[::1]"))
+    return not _is_local_url(base_url)
 
 
 def _openai_chat_url(base_url: str) -> str:
@@ -1262,7 +1261,7 @@ def fetch_provider_models(
     matched_url = ""
 
     try:
-        with httpx.Client(timeout=15.0, follow_redirects=True, trust_env=_should_trust_env(base_url)) as client:
+        with httpx.Client(timeout=15.0, follow_redirects=False, trust_env=_should_trust_env(base_url)) as client:
             for url in candidates:
                 resp = client.get(url, headers=headers)
                 if resp.status_code in (401, 403):
@@ -1342,6 +1341,8 @@ def _persist_fetched_models(
     proto = proto_override
     vault = _load_provider_vault()
     all_metas = _all_provider_metas(vault)
+    if prov_id not in all_metas:
+        return
     entry = dict(vault.get(prov_id) or {})
     if _is_custom_provider_id(prov_id) and proto in VALID_PROTOCOLS:
         entry["protocol"] = proto
@@ -1393,6 +1394,7 @@ def transcribe_audio_base64(
         raise AgentError("录音时间太短，请按住或点击麦克风说话后再停止")
 
     cfg = get_agent_config()
+    local_only = bool(db.get_setting("agent_local_only", False))
     candidates: list[dict[str, Any]] = []
     # Prefer openai / custom / openrouter / active provider if key exists
     order = ["openai", "custom", cfg["provider"]]
@@ -1402,11 +1404,17 @@ def transcribe_audio_base64(
             continue
         seen_p.add(pid)
         p_info = next((p for p in cfg["providers"] if p["id"] == pid), None)
-        if not p_info or not p_info.get("has_api_key") or p_info.get("protocol") == "anthropic":
+        if not p_info or p_info.get("protocol") == "anthropic":
+            continue
+        if local_only and not _is_local_url(str(p_info.get("base_url") or "")):
+            continue
+        if not local_only and not p_info.get("has_api_key"):
             continue
         key = _load_provider_api_key(pid)
-        if key:
-            candidates.append({"id": pid, "name": p_info["name"], "base_url": p_info["base_url"], "key": key})
+        if key or (local_only and _is_local_url(str(p_info.get("base_url") or ""))):
+            candidates.append({"id": pid, "name": p_info["name"], "base_url": p_info["base_url"], "key": key or "local"})
+    if local_only and not candidates:
+        raise AgentError("已开启「仅本地模型（禁止上云）」模式，当前未配置本地 Whisper 语音转写服务")
 
     ext = "mp4" if "mp4" in mime_type else ("ogg" if "ogg" in mime_type else ("wav" if "wav" in mime_type else "webm"))
     short_lang = (lang or "zh").split("-")[0].lower()

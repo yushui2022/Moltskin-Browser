@@ -458,7 +458,12 @@ def _trim_messages_preserving_turns(messages: list[dict[str, Any]], limit: int =
     sliced = list(messages[-limit:])
     while sliced and sliced[0].get("role") != "user":
         sliced.pop(0)
-    return sliced or list(messages[-limit:])
+    if sliced:
+        return sliced
+    # Single mega-turn exceeded `limit`: keep the opening user prompt + most recent messages
+    first_user = next((m for m in reversed(messages[:-limit]) if m.get("role") == "user"), None)
+    tail = list(messages[-(limit - 1) :])
+    return ([first_user, *tail] if first_user is not None else list(messages[-limit:]))
 
 
 
@@ -807,7 +812,13 @@ def _stream_anthropic_messages(
                                 break
             break
         except httpx.HTTPError as exc:
-            can_retry = attempt < len(_TRANSIENT_RETRY_DELAYS) and not content_parts and not tool_map and not cancel_event.is_set()
+            can_retry = (
+                attempt < len(_TRANSIENT_RETRY_DELAYS)
+                and not content_parts
+                and not reasoning_parts
+                and not tool_map
+                and not cancel_event.is_set()
+            )
             if can_retry:
                 if cancel_event.wait(_TRANSIENT_RETRY_DELAYS[attempt]):
                     raise AgentError("已手动停止当前 Agent 任务") from exc
@@ -817,6 +828,7 @@ def _stream_anthropic_messages(
             can_retry = (
                 attempt < len(_TRANSIENT_RETRY_DELAYS)
                 and not content_parts
+                and not reasoning_parts
                 and not tool_map
                 and not cancel_event.is_set()
                 and _is_transient_upstream_error(str(exc), last_status)
@@ -955,8 +967,9 @@ def stream_deepseek_completion(
             raw_idx = tc.get("index")
             if raw_idx is not None:
                 idx = int(raw_idx)
-            elif tc.get("id") and any(v.get("id") != tc.get("id") for v in tool_map.values()):
-                idx = len(tool_map)
+            elif tc.get("id"):
+                existing_idx = next((k for k, v in tool_map.items() if v.get("id") == str(tc["id"])), None)
+                idx = existing_idx if existing_idx is not None else len(tool_map)
             else:
                 idx = tc_pos
             entry = tool_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
@@ -1061,7 +1074,13 @@ def stream_deepseek_completion(
                         )
             break
         except httpx.HTTPError as exc:
-            can_retry = attempt < len(_TRANSIENT_RETRY_DELAYS) and not content_parts and not tool_map and not cancel_event.is_set()
+            can_retry = (
+                attempt < len(_TRANSIENT_RETRY_DELAYS)
+                and not content_parts
+                and not reasoning_parts
+                and not tool_map
+                and not cancel_event.is_set()
+            )
             if can_retry:
                 if cancel_event.wait(_TRANSIENT_RETRY_DELAYS[attempt]):
                     raise AgentError("已手动停止当前 Agent 任务") from exc
@@ -1071,6 +1090,7 @@ def stream_deepseek_completion(
             can_retry = (
                 attempt < len(_TRANSIENT_RETRY_DELAYS)
                 and not content_parts
+                and not reasoning_parts
                 and not tool_map
                 and not cancel_event.is_set()
                 and _is_transient_upstream_error(str(exc), last_status)
@@ -1637,7 +1657,7 @@ class AgentOrchestrator:
             sess.cancel_event.set()
             acquired = sess.turn_lock.acquire(timeout=0.5)
             try:
-                if sess.pending is not None:
+                if acquired and sess.pending is not None:
                     for tc in sess.pending.remaining_calls:
                         sess.messages.append(
                             {
@@ -1647,8 +1667,7 @@ class AgentOrchestrator:
                             }
                         )
                     sess.pending = None
-                    if acquired:
-                        self._persist_session(sess)
+                    self._persist_session(sess)
             finally:
                 if acquired:
                     sess.turn_lock.release()
@@ -1662,7 +1681,9 @@ class AgentOrchestrator:
         sess.pause_reason = ""
         sess.cancel_event.set()
         idx = max(0, int(turn_index))
-        acquired = sess.turn_lock.acquire(timeout=1.0)
+        acquired = sess.turn_lock.acquire(timeout=1.5)
+        if not acquired:
+            raise AgentError("当前任务仍在收尾退出，请稍后再回退对话")
         try:
             sess.pending = None
             ui_user_pos = [
@@ -1697,11 +1718,10 @@ class AgentOrchestrator:
                         conn.execute("DELETE FROM agent_threads WHERE id=?", (sess.session_id,))
                 except Exception:  # noqa: BLE001
                     pass
-            elif acquired:
+            else:
                 self._persist_session(sess)
         finally:
-            if acquired:
-                sess.turn_lock.release()
+            sess.turn_lock.release()
         return {
             "session_id": sess.session_id,
             "turn_index": idx,
@@ -2212,10 +2232,9 @@ class AgentOrchestrator:
             }
             if selected_profile_ids is not None and len(pending.profiles) > 1:
                 chosen_set = {str(x).strip() for x in selected_profile_ids if str(x).strip()}
-                if chosen_set:
-                    calls_to_run, skipped_msgs = _filter_calls_by_selected_profiles(calls_to_run, chosen_set)
-                    sess.messages.extend(skipped_msgs)
-                    active_pids = chosen_set
+                calls_to_run, skipped_msgs = _filter_calls_by_selected_profiles(calls_to_run, chosen_set)
+                sess.messages.extend(skipped_msgs)
+                active_pids = chosen_set
 
             for pid in active_pids:
                 sess.approved_profiles_in_turn.add(pid)

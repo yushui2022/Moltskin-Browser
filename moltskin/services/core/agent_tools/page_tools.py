@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any
@@ -452,12 +454,30 @@ def _tool_handle_dialog(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _allowed_agent_upload_roots() -> list[Path]:
+    roots = [
+        (config.DATA_DIR / "social_assets").resolve(),
+        (config.DATA_DIR / "downloads").resolve(),
+        (Path.home() / "Downloads").resolve(),
+    ]
+    extra_raw = os.environ.get("MOLTSKIN_UPLOAD_ALLOW_DIRS", "")
+    for item in extra_raw.split(os.pathsep):
+        cleaned = item.strip()
+        if cleaned:
+            try:
+                roots.append(Path(cleaned).expanduser().resolve())
+            except OSError:
+                continue
+    return roots
+
+
 def _tool_upload_file(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     raw_files = args.get("file_paths") or args.get("files") or []
     if isinstance(raw_files, str):
         raw_files = [raw_files]
+    allowed_roots = _allowed_agent_upload_roots()
     resolved_files: list[str] = []
     for item in raw_files:
         s = str(item or "").strip()
@@ -466,7 +486,18 @@ def _tool_upload_file(args: dict[str, Any]) -> dict[str, Any]:
         if s.startswith("/api/v1/social-ops/media/"):
             resolved_files.extend(social_ops.resolve_media_local_paths([s]))
         else:
-            resolved_files.append(s)
+            cand = Path(s).expanduser()
+            try:
+                resolved = cand.resolve(strict=True)
+            except OSError as exc:
+                raise AgentError(f"上传文件不存在或不可读：{s}") from exc
+            if cand.is_symlink() or not resolved.is_file():
+                raise AgentError(f"禁止上传符号链接或非普通文件：{s}")
+            if not any(resolved.is_relative_to(root) for root in allowed_roots):
+                raise AgentError(
+                    "安全拦截：Side Agent 仅允许上传素材库 (/api/v1/social-ops/media/) 或下载目录中的文件，禁止读取任意本机文件"
+                )
+            resolved_files.append(str(resolved))
     if not resolved_files:
         raise AgentError("upload_file 至少需要 1 个有效文件路径或媒体库 URL")
     res = cdp.set_file_input(

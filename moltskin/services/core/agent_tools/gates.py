@@ -48,13 +48,33 @@ def _lookup_agent_at_ref_hint(profile_id: str, ref_str: str) -> str:
     return ""
 
 
+def _is_enter_submit_key(raw_key: Any) -> bool:
+    key = str(raw_key or "").strip().lower()
+    if not key:
+        return False
+    parts = [p.strip() for p in key.split("+") if p.strip()]
+    return "enter" in parts or key == "return"
+
+
 def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
-    if tool_name in ("assign_profile_proxy", "stop_profile"):
+    if tool_name in (
+        "assign_profile_proxy",
+        "stop_profile",
+        "upload_file",
+        "schedule_calendar_post",
+        "create_recurring_schedule",
+    ):
+        return True
+    if tool_name == "manage_calendar_post" and str(args.get("action") or "").strip().lower() in (
+        "run_now",
+        "delete",
+        "retry",
+    ):
         return True
     if tool_name == "autofill_login" and bool(args.get("submit")):
         return True
     if tool_name == "press_key" and (
-        bool(args.get("is_submit")) or str(args.get("key") or "").lower() == "enter"
+        bool(args.get("is_submit")) or _is_enter_submit_key(args.get("key"))
     ):
         return True
     if tool_name == "click_element":
@@ -78,7 +98,7 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
                 return True
             if act == "fill" and bool(st.get("submit")):
                 return True
-            if act == "press" and str(st.get("key") or "").lower() == "enter":
+            if act == "press" and _is_enter_submit_key(st.get("key")):
                 return True
             if act == "click":
                 tgt = str(st.get("target") or st.get("selector") or "")
@@ -96,6 +116,8 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
             if not isinstance(t, dict):
                 continue
             if str(t.get("purpose") or "") == "publish_or_submit":
+                return True
+            if bool(t.get("autofill")) or _is_enter_submit_key(t.get("key")):
                 return True
             csel = str(t.get("click_selector") or "")
             hint = lookup_snapshot_ref_hint(csel)
@@ -314,22 +336,22 @@ def _needs_confirmation(
         return "picker"
     if tool_name == "request_human_takeover":
         return "takeover"
-    # Credential & 2FA tools ALWAYS require explicit human approval for the target profile
-    # unless the user explicitly selected full `auto` mode or already approved this profile in-turn.
-    if tool_name in _CREDENTIAL_TOOLS and mode != "auto":
-        pids = _extract_target_profile_ids(tool_name, args)
-        if pids and all(pid in approved_profiles_in_turn for pid in pids):
-            return None
-        return "account"
     if tool_name == "manage_tab" and str(args.get("action") or "list").lower() == "list":
         return None
     if tool_name in READ_ONLY_TOOLS or mode == "auto":
         return None
     high_impact = _is_high_impact_or_publish(tool_name, args)
-    if mode == "confirm_publish":
-        return "publish" if high_impact else None
     if high_impact:
         return "publish"
+    # Credential & 2FA tools require explicit human approval for the target profile
+    # unless the user explicitly selected full `auto` mode or already approved this profile in-turn.
+    if tool_name in _CREDENTIAL_TOOLS:
+        pids = _extract_target_profile_ids(tool_name, args)
+        if pids and all(pid in approved_profiles_in_turn for pid in pids):
+            return None
+        return "account"
+    if mode == "confirm_publish":
+        return None
     pids = _extract_target_profile_ids(tool_name, args)
     if pids and all(pid in approved_profiles_in_turn for pid in pids):
         return None

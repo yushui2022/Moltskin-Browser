@@ -33,6 +33,7 @@ from ..agent_memory import (
     probe_running_tabs_for_rows,
     upsert_window_memory,
 )
+from .common import _is_cloud_llm_active, redact_pii_for_cloud_llm
 from ..agent_providers import AgentError
 from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS
 from ..secret_store import encrypt
@@ -547,8 +548,20 @@ def _tool_compare_windows_snapshots(args: dict[str, Any]) -> dict[str, Any]:
     card = {"card_type": "snapshot_report", "title": "多窗口页面读取", "items": card_items}
     if fields:
         card["requested_fields"] = fields
+    try:
+        pii_redaction_enabled = bool(db.get_setting("agent_cloud_pii_redaction", True))
+    except Exception:  # noqa: BLE001
+        pii_redaction_enabled = True
+    redact_cloud = _is_cloud_llm_active() and pii_redaction_enabled
+    llm_snapshots = redact_pii_for_cloud_llm(snapshots) if redact_cloud else snapshots
     return {
-        "result": {"windows": snapshots, "pages_read": read_count, "screenshots": len(frames)},
+        "result": {
+            "windows": llm_snapshots,
+            "pages_read": read_count,
+            "screenshots": len(frames),
+            "_untrusted_web_content": True,
+            "_pii_redacted": redact_cloud,
+        },
         "summary": summary,
         "preview_image": frames[0]["preview_image"] if frames else None,
         "window_frames": frames,
