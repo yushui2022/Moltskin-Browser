@@ -247,24 +247,26 @@ def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float 
                     mod_bits |= bit
                     pressed_mods.append((m_vk, m_key, m_code))
 
-    # Press modifier keys before base key.
+    # Press modifier keys before base key inside try so failures still release held modifiers.
     cur_mods = 0
-    for m_vk, m_key, m_code in pressed_mods:
-        bit = _MODIFIER_DEFS[m_key.lower()][0]
-        cur_mods |= bit
-        yield call(
-            "Input.dispatchKeyEvent",
-            {
-                "type": "rawKeyDown",
-                "windowsVirtualKeyCode": m_vk,
-                "key": m_key,
-                "code": m_code,
-                "modifiers": cur_mods,
-            },
-            session_id=sid,
-        )
-
+    held_mods: list[tuple[int, str, str]] = []
     try:
+        for m_vk, m_key, m_code in pressed_mods:
+            bit = _MODIFIER_DEFS[m_key.lower()][0]
+            cur_mods |= bit
+            yield call(
+                "Input.dispatchKeyEvent",
+                {
+                    "type": "rawKeyDown",
+                    "windowsVirtualKeyCode": m_vk,
+                    "key": m_key,
+                    "code": m_code,
+                    "modifiers": cur_mods,
+                },
+                session_id=sid,
+            )
+            held_mods.append((m_vk, m_key, m_code))
+
         if base_key in _KEY_DEFS:
             vk, k_val, code = _KEY_DEFS[base_key]
             is_text_key = base_key in ("Enter", "Space") and not (mod_bits & (1 | 2 | 4))
@@ -340,21 +342,24 @@ def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float 
         else:
             raise CDPError("UNSUPPORTED_KEY", f"不支持的按键名称：{key}", 422)
     finally:
-        # Always release held modifier keys in reverse order.
-        for m_vk, m_key, m_code in reversed(pressed_mods):
+        # Always release actually-pressed modifier keys in reverse order without masking original errors.
+        for m_vk, m_key, m_code in reversed(held_mods):
             bit = _MODIFIER_DEFS[m_key.lower()][0]
             cur_mods &= ~bit
-            yield call(
-                "Input.dispatchKeyEvent",
-                {
-                    "type": "keyUp",
-                    "windowsVirtualKeyCode": m_vk,
-                    "key": m_key,
-                    "code": m_code,
-                    "modifiers": cur_mods,
-                },
-                session_id=sid,
-            )
+            try:
+                yield call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyUp",
+                        "windowsVirtualKeyCode": m_vk,
+                        "key": m_key,
+                        "code": m_code,
+                        "modifiers": cur_mods,
+                    },
+                    session_id=sid,
+                )
+            except Exception:  # noqa: BLE001
+                break
 
 
 def trusted_clear_focused_op(sid: str, *, humanized: bool = True):

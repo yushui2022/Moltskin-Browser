@@ -141,10 +141,18 @@ def capture_network_json_op(
         call_id = yield send_async(method, params, session_id=sid)
         call_deadline = (time.monotonic() + op_timeout) if op_timeout is not None else None
         while True:
-            rem = max(0.05, call_deadline - time.monotonic()) if call_deadline is not None else None
+            if call_deadline is not None:
+                remaining = call_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CDPError("CDP_TIMEOUT", f"{method} 调用超时", 504)
+                rem = max(0.01, min(remaining, 0.25))
+            else:
+                rem = None
             incoming = yield recv_event(rem)
             if incoming is None:
-                raise CDPError("CDP_TIMEOUT", f"{method} 调用超时", 504)
+                if call_deadline is None or time.monotonic() >= call_deadline:
+                    raise CDPError("CDP_TIMEOUT", f"{method} 调用超时", 504)
+                continue
             if incoming.get("id") == call_id:
                 if "error" in incoming:
                     err = incoming["error"] or {}

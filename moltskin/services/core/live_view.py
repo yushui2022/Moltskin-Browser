@@ -85,8 +85,10 @@ class _ServerWebSocketConn:
         return out
 
     def recv_text(self) -> str | None:
+        frag_buf: bytearray | None = None
         while not self._closed:
             b0, b1 = self._read_exact(2)
+            fin = bool(b0 & 0x80)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
             length = b1 & 0x7F
@@ -106,8 +108,21 @@ class _ServerWebSocketConn:
             if opcode == 0x9:  # ping
                 self._send_raw(0xA, bytes(payload))
                 continue
+            if opcode == 0xA:  # pong
+                continue
             if opcode == 0x1:  # text
-                return payload.decode("utf-8", errors="replace")
+                if fin:
+                    return payload.decode("utf-8", errors="replace")
+                frag_buf = payload
+                continue
+            if opcode == 0x0 and frag_buf is not None:  # continuation
+                if len(frag_buf) + len(payload) > 4 * 1024 * 1024:
+                    raise ValueError("WebSocket fragmented message too large")
+                frag_buf.extend(payload)
+                if fin:
+                    text = frag_buf.decode("utf-8", errors="replace")
+                    frag_buf = None
+                    return text
         return None
 
     def _send_raw(self, opcode: int, payload: bytes) -> None:
@@ -126,7 +141,15 @@ class _ServerWebSocketConn:
         with self._send_lock:
             if self._closed:
                 return
-            self._sock.sendall(bytes(header) + payload)
+            prev_timeout = self._sock.gettimeout()
+            try:
+                self._sock.settimeout(1.5)
+                self._sock.sendall(bytes(header) + payload)
+            finally:
+                try:
+                    self._sock.settimeout(prev_timeout)
+                except OSError:
+                    pass
 
     def send_json(self, data: dict[str, Any]) -> None:
         self._send_raw(0x1, json.dumps(data, ensure_ascii=False).encode("utf-8"))
@@ -186,8 +209,10 @@ class LiveViewportRelay:
         self._wake_event = threading.Event()
 
         self._next_id = 0
+        self._awaiting_ids: set[int] = set()
         self._pending_replies: dict[int, dict[str, Any]] = {}
         self._closed = False
+        self._cleanup_done = False
         self._last_error = ""
 
         self._frame_seq = 0
@@ -441,6 +466,7 @@ class LiveViewportRelay:
         params: dict[str, Any] | None = None,
         *,
         session_id: str | None = None,
+        await_reply: bool = False,
     ) -> int:
         if method in ("Runtime.enable", "Debugger.enable", "Console.enable"):
             raise cdp.CDPError("CDP_FORBIDDEN_METHOD", f"反检测安全策略禁止调用 {method}", 422)
@@ -449,12 +475,21 @@ class LiveViewportRelay:
                 raise cdp.CDPError("CDP_CLOSED", "实时投屏连接已关闭", 409)
             self._next_id += 1
             call_id = self._next_id
+            if await_reply:
+                with self._reply_cond:
+                    self._awaiting_ids.add(call_id)
             msg: dict[str, Any] = {"id": call_id, "method": method}
             if params:
                 msg["params"] = params
             if session_id:
                 msg["sessionId"] = session_id
-            self._ws.send_json(msg)
+            try:
+                self._ws.send_json(msg)
+            except BaseException:
+                if await_reply:
+                    with self._reply_cond:
+                        self._awaiting_ids.discard(call_id)
+                raise
             return call_id
 
     def _call(
@@ -465,17 +500,22 @@ class LiveViewportRelay:
         session_id: str | None = None,
         timeout: float = 5.0,
     ) -> dict[str, Any]:
-        call_id = self._send_async(method, params, session_id=session_id)
+        call_id = self._send_async(method, params, session_id=session_id, await_reply=True)
         deadline = time.monotonic() + timeout
-        with self._reply_cond:
-            while call_id not in self._pending_replies:
-                if self._closed:
-                    raise cdp.CDPError("CDP_CLOSED", self._last_error or "实时投屏连接已关闭", 409)
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise cdp.CDPError("CDP_TIMEOUT", f"{method} 响应超时", 504)
-                self._reply_cond.wait(timeout=min(remaining, 0.4))
-            incoming = self._pending_replies.pop(call_id)
+        try:
+            with self._reply_cond:
+                while call_id not in self._pending_replies:
+                    if self._closed:
+                        raise cdp.CDPError("CDP_CLOSED", self._last_error or "实时投屏连接已关闭", 409)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise cdp.CDPError("CDP_TIMEOUT", f"{method} 响应超时", 504)
+                    self._reply_cond.wait(timeout=min(remaining, 0.4))
+                incoming = self._pending_replies.pop(call_id)
+        finally:
+            with self._reply_cond:
+                self._awaiting_ids.discard(call_id)
+                self._pending_replies.pop(call_id, None)
         if "error" in incoming:
             err = incoming["error"] or {}
             raise cdp.CDPError(
@@ -528,9 +568,11 @@ class LiveViewportRelay:
                         continue
                     raise
                 if "id" in msg:
+                    msg_id = int(msg["id"])
                     with self._reply_cond:
-                        self._pending_replies[int(msg["id"])] = msg
-                        self._reply_cond.notify_all()
+                        if msg_id in self._awaiting_ids:
+                            self._pending_replies[msg_id] = msg
+                            self._reply_cond.notify_all()
                     continue
 
                 method = msg.get("method")
@@ -589,11 +631,13 @@ class LiveViewportRelay:
             self._last_error = str(exc)
         finally:
             self._closed = True
-            self._signal_housekeep()
-            with self._reply_cond:
-                self._reply_cond.notify_all()
-            with self._frame_cond:
-                self._frame_cond.notify_all()
+            self._cleanup_sockets(send_cdp_stop=False)
+            cb = self._on_idle_close
+            if callable(cb):
+                try:
+                    cb(self.profile_id, self)
+                except Exception:
+                    pass
 
     def _housekeep_loop(self) -> None:
         """Handles async popup switches, idle screencast pause/reap, and periodic tab-bar sync."""
@@ -1067,9 +1111,10 @@ class LiveViewportRelay:
         self._broadcast_meta()
         return state
 
-    def close(self) -> None:
-        if self._closed:
+    def _cleanup_sockets(self, *, send_cdp_stop: bool) -> None:
+        if self._cleanup_done:
             return
+        self._cleanup_done = True
         self._closed = True
         self._screencast_running = False
         self._signal_housekeep()
@@ -1078,36 +1123,42 @@ class LiveViewportRelay:
             self._ws_clients.clear()
         for c in clients:
             c.close()
-        try:
-            if self._cdp_session_id:
-                with self._send_lock:
-                    self._next_id += 1
-                    self._ws.send_json(
-                        {
-                            "id": self._next_id,
-                            "method": "Emulation.setFocusEmulationEnabled",
-                            "params": {"enabled": False},
-                            "sessionId": self._cdp_session_id,
-                        }
-                    )
-                    self._next_id += 1
-                    self._ws.send_json(
-                        {
-                            "id": self._next_id,
-                            "method": "Page.stopScreencast",
-                            "sessionId": self._cdp_session_id,
-                        }
-                    )
-        except Exception:
-            pass
+        if send_cdp_stop:
+            try:
+                if self._cdp_session_id:
+                    with self._send_lock:
+                        self._next_id += 1
+                        self._ws.send_json(
+                            {
+                                "id": self._next_id,
+                                "method": "Emulation.setFocusEmulationEnabled",
+                                "params": {"enabled": False},
+                                "sessionId": self._cdp_session_id,
+                            }
+                        )
+                        self._next_id += 1
+                        self._ws.send_json(
+                            {
+                                "id": self._next_id,
+                                "method": "Page.stopScreencast",
+                                "sessionId": self._cdp_session_id,
+                            }
+                        )
+            except Exception:
+                pass
         try:
             self._ws.close()
         except Exception:
             pass
         with self._reply_cond:
+            self._awaiting_ids.clear()
+            self._pending_replies.clear()
             self._reply_cond.notify_all()
         with self._frame_cond:
             self._frame_cond.notify_all()
+
+    def close(self) -> None:
+        self._cleanup_sockets(send_cdp_stop=not self._closed)
 
 
 class _LoopbackWsServer:
@@ -1272,6 +1323,7 @@ class LiveViewportManager:
         quality: int = 78,
         passive: bool = False,
     ) -> LiveViewportRelay:
+        stale: LiveViewportRelay | None = None
         with self._lock:
             existing = self._relays.get(profile_id)
             if existing is not None:
@@ -1284,21 +1336,34 @@ class LiveViewportManager:
                         existing.max_height = max(existing.max_height, 1080)
                         existing.quality = max(existing.quality, quality)
                     return existing
-                existing.close()
+                stale = existing
                 self._relays.pop(profile_id, None)
-            relay = LiveViewportRelay(
-                profile_id,
-                profile_dir,
-                target_id=target_id,
-                quality=quality,
-                stage_width=stage_width,
-                stage_height=stage_height,
-                dpr=dpr,
-                passive=passive,
-                on_idle_close=self._drop_relay_if_same,
-            )
-            self._relays[profile_id] = relay
-            return relay
+        if stale is not None:
+            stale.close()
+
+        # Construct relay OUTSIDE self._lock so slow CDP handshakes never freeze other profiles.
+        relay = LiveViewportRelay(
+            profile_id,
+            profile_dir,
+            target_id=target_id,
+            quality=quality,
+            stage_width=stage_width,
+            stage_height=stage_height,
+            dpr=dpr,
+            passive=passive,
+            on_idle_close=self._drop_relay_if_same,
+        )
+        duplicate: LiveViewportRelay | None = None
+        with self._lock:
+            raced = self._relays.get(profile_id)
+            if raced is not None and raced.is_alive:
+                duplicate = relay
+                relay = raced
+            else:
+                self._relays[profile_id] = relay
+        if duplicate is not None:
+            duplicate.close()
+        return relay
 
     def create_ws_session(
         self,

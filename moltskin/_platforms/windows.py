@@ -521,21 +521,27 @@ class WindowsPlatform(PlatformAdapter):
     def send_kill(self, pid: int) -> None:
         if sys.platform != "win32" or not isinstance(pid, int) or pid <= 0:
             return
-        kernel32 = _kernel32_lib()
-        handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
-        killed = False
-        if handle:
-            try:
-                killed = bool(kernel32.TerminateProcess(handle, 1))
-            finally:
-                kernel32.CloseHandle(handle)
-        if not killed:
-            subprocess.run(
+        # Always attempt process-tree termination first so Chromium GPU/NetworkService/Renderer
+        # child processes do not survive and keep Cookies/LocalStorage handles locked.
+        try:
+            res = subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                timeout=8,
                 check=False,
             )
+            if res.returncode == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+        kernel32 = _kernel32_lib()
+        handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+        if handle:
+            try:
+                kernel32.TerminateProcess(handle, 1)
+            finally:
+                kernel32.CloseHandle(handle)
 
     def launch_environment(self, timezone: str) -> dict[str, str] | None:
         if not timezone:

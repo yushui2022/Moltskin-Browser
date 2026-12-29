@@ -328,16 +328,28 @@ class StandaloneBrowser:
         try:
             if self.process.poll() is None:
                 try:
-                    if sys.platform == "win32":
-                        self.process.terminate()
-                    else:
-                        self.process.send_signal(signal.SIGTERM)
+                    cdp.close_browser(self.profile_dir, timeout=min(2.0, timeout))
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    if self.process.poll() is None:
+                        if sys.platform == "win32":
+                            host_platform.send_stop(self.process.pid, "chromium")
+                        else:
+                            self.process.send_signal(signal.SIGTERM)
                     self.process.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    self.process.kill()
-                    self.process.wait(timeout=3.0)
+                    if sys.platform == "win32":
+                        host_platform.send_kill(self.process.pid)
+                    else:
+                        self.process.kill()
+                    try:
+                        self.process.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        pass
                 except OSError:
                     pass
+                host_platform.cleanup_stale_chromium_lock(self.profile_dir)
         finally:
             if self._bridge is not None:
                 try:
@@ -735,14 +747,18 @@ def launch_browser(
             fingerprint=fp,
             bridge=bridge,
         )
-    except Exception:
+    except BaseException:
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
                 proc.wait(timeout=3.0)
             except Exception:  # noqa: BLE001
                 try:
-                    proc.kill()
+                    if sys.platform == "win32":
+                        host_platform.send_kill(proc.pid)
+                    else:
+                        proc.kill()
+                    proc.wait(timeout=3.0)
                 except Exception:  # noqa: BLE001
                     pass
         if bridge is not None:

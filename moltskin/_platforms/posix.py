@@ -116,9 +116,15 @@ class PosixPlatformAdapter(PlatformAdapter):
 
     def owns_lock(self, profile_dir: Path, pid: int) -> bool:
         try:
-            return os.readlink(profile_dir / "SingletonLock") == f"{socket.gethostname()}-{pid}"
-        except (FileNotFoundError, NotADirectoryError):
+            owner = os.readlink(profile_dir / "SingletonLock")
+        except OSError:
             return False
+        if owner == f"{socket.gethostname()}-{pid}":
+            return True
+        host, sep, pid_str = owner.rpartition("-")
+        if sep == "-" and pid_str == str(pid) and self._host_matches_local(host):
+            return bool(self._pid_owns_user_data(pid, profile_dir))
+        return False
 
     def matches_process(self, profile_dir: Path, pid: int) -> bool:
         command = self.process_command(pid)

@@ -694,32 +694,41 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
 
 @dataclass
 class _PendingLaunch:
-    """Own the lease until a running monitor can observe the child's exit."""
+    """Own the lease and pre-spawn proxy bridge until a running monitor can observe the child's exit."""
 
     token: str | None = None
     child: tuple[str, subprocess.Popen] | None = None
+    bridge_sid: str | None = None
 
     def abort(self, profile_id: str) -> None:
         from . import team_sync
 
-        if self.child is not None:
-            sid, proc = self.child
-            if proc.poll() is None:
-                # An exception between Popen and monitor.start() must not
-                # leave an unmonitored browser using a released profile.
+        try:
+            if self.child is not None:
+                sid, proc = self.child
+                if proc.poll() is None:
+                    # An exception between Popen and monitor.start() must not
+                    # leave an unmonitored browser using a released profile.
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        if proc.poll() is None:
+                            try:
+                                proc.kill()
+                                proc.wait(timeout=3)
+                            except (OSError, subprocess.TimeoutExpired):
+                                pass
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=5)
-                except (OSError, subprocess.TimeoutExpired):
-                    if proc.poll() is None:
-                        Thread(target=_monitor, args=(sid, profile_id, proc), daemon=True).start()
-                        return
-            try:
-                _finish_session(sid, profile_id, "failed", "LAUNCH_FAILED", "浏览器启动未完成")
-            finally:
-                team_sync.on_launch_aborted(profile_id, self.token)
-            return
-        team_sync.on_launch_aborted(profile_id, self.token)
+                    _finish_session(sid, profile_id, "failed", "LAUNCH_FAILED", "浏览器启动未完成")
+                finally:
+                    team_sync.on_launch_aborted(profile_id, self.token)
+                return
+            team_sync.on_launch_aborted(profile_id, self.token)
+        finally:
+            if self.bridge_sid is not None:
+                _close_bridge(self.bridge_sid)
+                self.bridge_sid = None
 
 
 def launch(profile_id: str, actor: str = "local", *, background: bool = False, temporary_headless: bool = False) -> dict:
@@ -848,6 +857,7 @@ def _launch_impl(
         if proxy and (needs_auth_bridge or needs_relay_bridge or preproxy_port is not None):
             bridge = ProxyBridge(proxy, relay_mode=relay_mode).start()
             _active_bridges[session_id] = bridge
+            pending.bridge_sid = session_id
             proxy_server = bridge.url
         else:
             proxy_server = chromium_proxy_server(proxy) if proxy else None
@@ -1327,8 +1337,12 @@ def _launch_impl(
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.wait()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         pending.child = None
+        host_platform.cleanup_stale_chromium_lock(profile_dir)
         _finish_session(session_id, profile_id, "failed", "LAUNCH_TIMEOUT", "启动超时")
         raise LaunchError("LAUNCH_TIMEOUT", f"启动超时（{timeout} 秒）", 504)
 
@@ -1917,6 +1931,7 @@ def _resume_session(row) -> None:
             conn.execute("UPDATE session_runtime SET owner_pid=? WHERE session_id=?", (os.getpid(), sid))
         db.log("session.resumed", profile_id, {"session_id": sid, "bridge": bool(port), "lease": bool(row["lease_hash"])})
     except Exception:  # One unavailable endpoint must not prevent panel startup.
+        _close_bridge(sid)
         with db.session() as conn:
             conn.execute(
                 "UPDATE sessions SET error_code='RECOVERY_UNCONFIRMED', error_message=? "
