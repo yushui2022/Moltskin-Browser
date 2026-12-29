@@ -42,6 +42,27 @@ def _openai_chat_url(base_url: str) -> str:
     return f"{b}/chat/completions"
 
 
+def _post_limited_openai_chat(
+    client: httpx.Client,
+    url: str,
+    *,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    token_limit: int,
+) -> httpx.Response:
+    # Some compatible endpoints only accept max_tokens. Switch once when a relay
+    # explicitly requests the new parameter, even if it uses a model alias.
+    if urlsplit(url).hostname != "api.openai.com":
+        resp = client.post(url, headers=headers, json={**payload, "max_tokens": token_limit})
+        if not (
+            resp.status_code == 400
+            and "max_tokens" in resp.text
+            and re.search(r"\buse\W+max_completion_tokens\b", resp.text, re.I)
+        ):
+            return resp
+    return client.post(url, headers=headers, json={**payload, "max_completion_tokens": token_limit})
+
+
 def _candidate_openai_chat_urls(base_url: str) -> list[str]:
     b = (base_url or DEEPSEEK_BASE_URL).strip().rstrip("/")
     primary = _openai_chat_url(b)
@@ -473,13 +494,14 @@ def test_deepseek_connection(
                     hdrs["X-Title"] = "Moltskin Studio"
                 chat_urls = _candidate_openai_chat_urls(target["base_url"])
                 for idx, chat_url in enumerate(chat_urls):
-                    resp = client.post(
+                    resp = _post_limited_openai_chat(
+                        client,
                         chat_url,
                         headers=hdrs,
-                        json={
+                        token_limit=8,
+                        payload={
                             "model": model,
                             "messages": [{"role": "user", "content": "ping"}],
-                            "max_tokens": 8,
                             "stream": False,
                         },
                     )

@@ -13,6 +13,7 @@ from .agent_memory import _advance_window_sop, get_window_memory
 from .agent_providers import (
     _anthropic_messages_url,
     _candidate_openai_chat_urls,
+    _post_limited_openai_chat,
     _should_trust_env,
     resolve_model_target,
 )
@@ -200,7 +201,6 @@ def distill_window_sop_via_llm(
         else:
             payload: dict[str, Any] = {
                 "model": eff_model,
-                "max_tokens": 420,
                 "stream": False,
                 "messages": [
                     {"role": "system", "content": SOP_DISTILL_SYSTEM_PROMPT},
@@ -211,10 +211,12 @@ def distill_window_sop_via_llm(
                 payload["temperature"] = 0.2
             resp = None
             for cand_url in _candidate_openai_chat_urls(target["base_url"]):
-                resp = client.post(
+                resp = _post_limited_openai_chat(
+                    client,
                     cand_url,
                     headers={"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"},
-                    json=payload,
+                    payload=payload,
+                    token_limit=420,
                 )
                 if resp.status_code not in (404, 405):
                     break

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from functools import partial
+import json
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -152,8 +155,82 @@ def test_ccswitch_presets_standby_save_instant_switch_duplicate_clear_and_speedt
     assert ds_after["has_api_key"] is False
 
 
+def test_relay_retries_only_with_requested_completion_token_limit(api, monkeypatch):
+    bodies = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://relay.example/v1/chat/completions"
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            message = (
+                "Unsupported parameter: 'max_tokens' is not supported with this model. "
+                "Use 'max_completion_tokens' instead."
+            )
+            return httpx.Response(400, json={"error": {"message": message, "param": "max_tokens"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "pong"}}]})
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(handle)))
+    response = api.post(
+        "/api/v1/agent/test",
+        json={"provider": "custom", "base_url": "https://relay.example/v1", "model": "deployment-a", "api_key": "test"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["ok"] is True
+    first, retry = bodies
+    assert first.pop("max_tokens") == retry.pop("max_completion_tokens") == 8
+    assert first == retry
+
+
+@pytest.mark.parametrize(
+    "status,message",
+    [
+        (400, "Unsupported parameter: 'temperature' is not supported with this model."),
+        (401, "Unauthorized"),
+    ],
+)
+def test_connection_does_not_retry_unrelated_errors(api, monkeypatch, status, message):
+    requests = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(status, json={"error": {"message": message}})
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(handle)))
+    response = api.post("/api/v1/agent/test", json={"provider": "deepseek", "api_key": "test"})
+    assert response.status_code == 422
+    assert message in response.json()["error"]["message"]
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "provider,model,limit_key",
+    [
+        ("openai", "o4-mini", "max_completion_tokens"),
+        ("custom", "gpt-5-mini", "max_completion_tokens"),  # Custom also defaults to api.openai.com.
+        ("deepseek", "deepseek-reasoner", "max_tokens"),
+        ("anthropic", "claude-sonnet-4-20250514", "max_tokens"),
+    ],
+)
+def test_provider_token_limits_for_probe_and_sop(api, monkeypatch, provider, model, limit_key):
+    bodies = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if request.url.path.endswith("/messages"):
+            return httpx.Response(200, json={"content": [{"type": "text", "text": "ok"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(handle)))
+    api.put("/api/v1/agent/config", json={"provider": provider, "model": model, "api_key": "test"}).raise_for_status()
+    assert api.post("/api/v1/agent/test", json={}).raise_for_status().json()["data"]["ok"] is True
+    assert side_agent.distill_window_sop_via_llm(
+        profile={}, user_goal="test", step_lines=["open"], existing_sop="", api_key="test",
+    ) == "ok"
+    limits = [{k: v for k, v in body.items() if k in ("max_tokens", "max_completion_tokens")} for body in bodies]
+    assert limits == [{limit_key: 8}, {limit_key: 420}]
+
+
 def test_gpt6_vision_no_temperature_and_transient_relay_overload_retry(api, monkeypatch):
-    import json
     import threading
     from moltskin.services.core import agent_vision
 
