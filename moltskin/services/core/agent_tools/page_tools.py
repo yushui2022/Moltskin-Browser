@@ -25,12 +25,13 @@ from .common import (
     coerce_float,
     coerce_int,
     forget_active_target_id,
+    get_active_call_id,
     get_active_session_id,
     get_active_target_id,
     redact_pii_for_cloud_llm,
     remember_active_target_id,
 )
-from .gates import _EPHEMERAL_AUTOFILL, _EPHEMERAL_AUTOFILL_LOCK, _is_high_impact_or_publish
+from .gates import _is_high_impact_or_publish, pop_ephemeral_autofill
 
 
 def _effective_target_id(pid: str, args: dict[str, Any]) -> str:
@@ -253,8 +254,7 @@ def _tool_autofill_login(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     target_id = _effective_target_id(pid, args)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
-    with _EPHEMERAL_AUTOFILL_LOCK:
-        eph = _EPHEMERAL_AUTOFILL.pop(pid, None)
+    eph = pop_ephemeral_autofill(pid, session_id=get_active_session_id(), call_id=get_active_call_id())
     try:
         af_kw: dict[str, Any] = {"override": eph, "submit": coerce_bool(args.get("submit"), False)}
         if target_id:

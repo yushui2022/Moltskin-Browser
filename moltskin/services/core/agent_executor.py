@@ -271,6 +271,7 @@ class _AgentExecutorMixin:
         completion_fn: Callable[..., Iterator[dict[str, Any]]],
         cancel_ev: threading.Event | None = None,
         max_rounds: int | None = None,
+        start_round: int = 0,
     ) -> Iterator[str]:
         ev_flag = cancel_ev or sess.cancel_event
         raw_rounds = (
@@ -283,6 +284,7 @@ class _AgentExecutorMixin:
             )
         )
         max_rounds = normalize_max_tool_rounds(raw_rounds, default=DEFAULT_MAX_TOOL_ROUNDS)
+        eff_start_round = max(0, int(start_round or 0))
         target_info = resolve_model_target(model, fallback_api_key=api_key)
         vision_support = agent_vision.model_vision_support(target_info["provider"], target_info["model"])
         vision_model_label = f"{target_info['provider_name']} / {target_info['model']}"
@@ -299,10 +301,12 @@ class _AgentExecutorMixin:
         started_msg_count = len(sess.messages)
         appended_assistant_in_turn = False
         try:
-            for round_idx in range(max_rounds):
+            for round_idx in range(eff_start_round, max_rounds):
                 if sess.pause_event.is_set():
                     sess.pause_event.clear()
-                    tk_ev = self._build_takeover_confirm_event(sess, mode=mode, model=model)
+                    tk_ev = self._build_takeover_confirm_event(
+                        sess, mode=mode, model=model, round_num=round_idx, max_rounds=max_rounds
+                    )
                     self._persist_session(sess)
                     yield _sse(tk_ev)
                     yield _sse({"type": "done", "awaiting_confirm": True})
@@ -430,7 +434,9 @@ class _AgentExecutorMixin:
                     else:
                         if sess.pause_event.is_set():
                             sess.pause_event.clear()
-                            tk_ev = self._build_takeover_confirm_event(sess, mode=mode, model=model)
+                            tk_ev = self._build_takeover_confirm_event(
+                                sess, mode=mode, model=model, round_num=round_idx, max_rounds=max_rounds
+                            )
                             self._persist_session(sess)
                             yield _sse(tk_ev)
                             yield _sse({"type": "done", "awaiting_confirm": True})
@@ -439,7 +445,9 @@ class _AgentExecutorMixin:
 
                 if sess.pause_event.is_set():
                     sess.pause_event.clear()
-                    tk_ev = self._build_takeover_confirm_event(sess, mode=mode, model=model)
+                    tk_ev = self._build_takeover_confirm_event(
+                        sess, mode=mode, model=model, round_num=round_idx, max_rounds=max_rounds
+                    )
                     self._persist_session(sess)
                     yield _sse(tk_ev)
                     yield _sse({"type": "done", "awaiting_confirm": True})
@@ -685,6 +693,66 @@ class _AgentExecutorMixin:
         approved_set = approved_call_ids or set()
         answered_ids: set[str] = set()
         paused_for_confirm = False
+        completed_outcomes: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+
+        def _record_member_outcome(m: dict[str, Any], out_i: dict[str, Any]) -> None:
+            cid = m["call_id"]
+            if cid in answered_ids:
+                return
+            if (
+                (m["tool"] == "screenshot_page" and out_i["ok"] and out_i.get("preview_image"))
+                or (
+                    m["tool"] == "run_scrape"
+                    and isinstance(out_i.get("card"), dict)
+                    and out_i["card"].get("screenshot")
+                    and isinstance(out_i.get("result"), dict)
+                    and out_i["result"].get("diagnosis_required")
+                )
+            ):
+                raw_img = str(
+                    out_i.get("preview_image")
+                    or (out_i["card"].get("screenshot") if isinstance(out_i.get("card"), dict) else "")
+                    or ""
+                )
+                prof_meta = out_i.get("profile") or m["public_prof"] or {}
+                prof_label = str(
+                    (prof_meta.get("name") if isinstance(prof_meta, dict) else "")
+                    or m["args"].get("profile_id")
+                    or ""
+                ).strip()
+                prepared = agent_vision.prepare_data_url_for_vision(
+                    raw_img,
+                    label=prof_label or "screenshot",
+                    asset_id=cid,
+                )
+                if prepared is not None:
+                    sess.tool_vision_images[cid] = prepared
+                    while len(sess.tool_vision_images) > 6:
+                        oldest_key = next(iter(sess.tool_vision_images))
+                        sess.tool_vision_images.pop(oldest_key, None)
+            result = out_i["result"]
+            if m["tool"] == "load_skill" and isinstance(result, dict) and result.get("source") == "local":
+                sess.skill_documents[cid] = json.dumps(result, ensure_ascii=False)
+                result = {"name": result["name"], "source": "local", "reload_required": True}
+            sess.messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": cid,
+                    "content": json.dumps(result, ensure_ascii=False),
+                }
+            )
+            answered_ids.add(cid)
+            sess.ui_events.append(
+                {
+                    "type": "step",
+                    "tool": m["tool"],
+                    "ok": out_i["ok"],
+                    "title": m["title"],
+                    "summary": out_i["summary"],
+                    "card": out_i["card"],
+                }
+            )
+            db.log("agent.tool", m["prof"]["id"] if m["prof"] else None, {"tool": m["tool"], "ok": out_i["ok"]})
 
         # Pre-parse tool call specs once
         _forced_input_tools = {
@@ -767,7 +835,11 @@ class _AgentExecutorMixin:
                             )
                             answered_ids.add(cid)
                     paused_for_confirm = True
-                    yield _sse(self._build_takeover_confirm_event(sess, mode=mode, model=model))
+                    yield _sse(
+                        self._build_takeover_confirm_event(
+                            sess, mode=mode, model=model, round_num=round_num, max_rounds=max_rounds
+                        )
+                    )
                     return True
                 if ev_flag.is_set():
                     raise AgentError("已手动停止当前任务")
@@ -796,6 +868,8 @@ class _AgentExecutorMixin:
                         question=question,
                         allow_multiple=False,
                         default_id=default_id,
+                        round_num=round_num,
+                        max_rounds=max_rounds,
                     )
                     paused_for_confirm = True
                     yield _sse(
@@ -843,6 +917,8 @@ class _AgentExecutorMixin:
                                 reason=tk_reason,
                                 instructions=tk_instr,
                                 remaining_calls=remaining,
+                                round_num=round_num,
+                                max_rounds=max_rounds,
                             )
                         )
                         return True
@@ -865,6 +941,8 @@ class _AgentExecutorMixin:
                             actions=[],
                             question=question,
                             allow_multiple=allow_multi,
+                            round_num=round_num,
+                            max_rounds=max_rounds,
                         )
                         paused_for_confirm = True
                         yield _sse(
@@ -922,6 +1000,22 @@ class _AgentExecutorMixin:
                             input_mode=sess.input_mode,
                             active_targets=sess.active_target_by_profile,
                         )
+                        if sess.pause_event.is_set():
+                            sess.pause_event.clear()
+                            paused_for_confirm = True
+                            yield _sse(
+                                self._build_takeover_confirm_event(
+                                    sess,
+                                    mode=mode,
+                                    model=model,
+                                    remaining_calls=remaining,
+                                    round_num=round_num,
+                                    max_rounds=max_rounds,
+                                )
+                            )
+                            return True
+                        if ev_flag.is_set():
+                            raise AgentError("已手动停止当前任务")
 
                     sess.pending = PendingConfirmation(
                         confirm_id=confirm_id,
@@ -933,6 +1027,8 @@ class _AgentExecutorMixin:
                         profiles=collected_profs,
                         actions=actions_preview,
                         editable_drafts=editable_drafts,
+                        round_num=round_num,
+                        max_rounds=max_rounds,
                     )
                     paused_for_confirm = True
                     yield _sse(
@@ -1037,6 +1133,7 @@ class _AgentExecutorMixin:
                             run_args = {**run_args, "_requested_skill": (sess.requested_skill or {}).get("name", "")}
                         with bind_active_tool_context(
                             session_id=sess.session_id,
+                            call_id=m["call_id"],
                             active_target_by_profile=sess.active_target_by_profile,
                             is_cloud_llm=is_cloud_llm,
                         ):
@@ -1070,6 +1167,10 @@ class _AgentExecutorMixin:
                     single_out = _exec_member(0, wave_meta[0])
                     ordered_outcomes[0] = single_out
                     m0 = wave_meta[0]
+                    completed_outcomes[m0["call_id"]] = (m0, single_out)
+                    # Record outcome BEFORE yielding step_done so a client disconnect (GeneratorExit)
+                    # never rewrites an already-completed action as cancelled.
+                    _record_member_outcome(m0, single_out)
                     yield _sse(
                         {
                             "type": "step_done",
@@ -1107,6 +1208,7 @@ class _AgentExecutorMixin:
                             w_i = item_out["w_idx"]
                             ordered_outcomes[w_i] = item_out
                             mw = wave_meta[w_i]
+                            completed_outcomes[mw["call_id"]] = (mw, item_out)
                             yield _sse(
                                 {
                                     "type": "step_done",
@@ -1131,66 +1233,12 @@ class _AgentExecutorMixin:
                                 }
                             )
 
-                # 3) Record tool results in strict `tool_calls` order so DeepSeek history invariant holds 100%
+                # 3) Record remaining multi-wave tool results in strict `tool_calls` order
                 for w_idx, m in enumerate(wave_meta):
                     out_i = ordered_outcomes[w_idx]
                     if out_i is None:
                         continue
-                    cid = m["call_id"]
-                    if (
-                        (m["tool"] == "screenshot_page" and out_i["ok"] and out_i.get("preview_image"))
-                        or (
-                            m["tool"] == "run_scrape"
-                            and isinstance(out_i.get("card"), dict)
-                            and out_i["card"].get("screenshot")
-                            and isinstance(out_i.get("result"), dict)
-                            and out_i["result"].get("diagnosis_required")
-                        )
-                    ):
-                        raw_img = str(
-                            out_i.get("preview_image")
-                            or (out_i["card"].get("screenshot") if isinstance(out_i.get("card"), dict) else "")
-                            or ""
-                        )
-                        prof_meta = out_i.get("profile") or m["public_prof"] or {}
-                        prof_label = str(
-                            (prof_meta.get("name") if isinstance(prof_meta, dict) else "")
-                            or m["args"].get("profile_id")
-                            or ""
-                        ).strip()
-                        prepared = agent_vision.prepare_data_url_for_vision(
-                            raw_img,
-                            label=prof_label or "screenshot",
-                            asset_id=cid,
-                        )
-                        if prepared is not None:
-                            sess.tool_vision_images[cid] = prepared
-                            while len(sess.tool_vision_images) > 6:
-                                oldest_key = next(iter(sess.tool_vision_images))
-                                sess.tool_vision_images.pop(oldest_key, None)
-                    result = out_i["result"]
-                    if m["tool"] == "load_skill" and isinstance(result, dict) and result.get("source") == "local":
-                        sess.skill_documents[cid] = json.dumps(result, ensure_ascii=False)
-                        result = {"name": result["name"], "source": "local", "reload_required": True}
-                    sess.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": cid,
-                            "content": json.dumps(result, ensure_ascii=False),
-                        }
-                    )
-                    answered_ids.add(cid)
-                    sess.ui_events.append(
-                        {
-                            "type": "step",
-                            "tool": m["tool"],
-                            "ok": out_i["ok"],
-                            "title": m["title"],
-                            "summary": out_i["summary"],
-                            "card": out_i["card"],
-                        }
-                    )
-                    db.log("agent.tool", m["prof"]["id"] if m["prof"] else None, {"tool": m["tool"], "ok": out_i["ok"]})
+                    _record_member_outcome(m, out_i)
 
                 pos += len(wave_meta)
 
@@ -1214,7 +1262,11 @@ class _AgentExecutorMixin:
                             )
                             answered_ids.add(cid)
                     paused_for_confirm = True
-                    yield _sse(self._build_takeover_confirm_event(sess, mode=mode, model=model))
+                    yield _sse(
+                        self._build_takeover_confirm_event(
+                            sess, mode=mode, model=model, round_num=round_num, max_rounds=max_rounds
+                        )
+                    )
                     return True
 
             return False
@@ -1223,14 +1275,18 @@ class _AgentExecutorMixin:
                 for spec in parsed_specs:
                     cid = spec["call_id"]
                     if cid not in answered_ids:
-                        sess.messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": cid,
-                                "content": json.dumps(
-                                    {"cancelled": True, "reason": "当前工具批次已中断"},
-                                    ensure_ascii=False,
-                                ),
-                            }
-                        )
+                        if cid in completed_outcomes:
+                            m_done, out_done = completed_outcomes[cid]
+                            _record_member_outcome(m_done, out_done)
+                        else:
+                            sess.messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": cid,
+                                    "content": json.dumps(
+                                        {"cancelled": True, "reason": "当前工具批次已中断"},
+                                        ensure_ascii=False,
+                                    ),
+                                }
+                            )
 

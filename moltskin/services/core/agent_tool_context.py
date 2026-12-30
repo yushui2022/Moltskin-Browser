@@ -45,7 +45,11 @@ def chat_messages(messages: list[dict[str, Any]], target: dict[str, str]) -> lis
     needs_gemini_sig_reload = _is_gemini_thought_sig_target(target)
     wire = []
     for msg in messages:
-        clean = {k: v for k, v in msg.items() if k not in LIVE_FIELDS and k not in ("attachments", "reasoning_content")}
+        clean = {
+            k: v
+            for k, v in msg.items()
+            if k not in LIVE_FIELDS and k not in ("attachments", "reasoning_content", "_synthetic_resume")
+        }
         has_live_ctx = "_chat_context" in msg
         context = msg.get("_chat_context")
         if context and context["source"] == source:

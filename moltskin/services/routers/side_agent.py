@@ -199,7 +199,10 @@ def rewind_side_agent_session(payload: dict[str, Any]):
         raise HTTPException(422, detail={"code": "INVALID_TURN_INDEX", "message": "无效的对话轮次索引"}) from exc
     if not sid:
         return {"data": {"session_id": "", "turn_index": max(0, turn_idx), "dropped_turns": 0, "remaining_turns": 0}}
-    return {"data": side_agent.orchestrator.rewind_session(sid, max(0, turn_idx))}
+    try:
+        return {"data": side_agent.orchestrator.rewind_session(sid, max(0, turn_idx))}
+    except side_agent.AgentError as exc:
+        raise HTTPException(409, detail={"code": "SESSION_BUSY", "message": str(exc)}) from exc
 
 
 @router.post("/api/v1/agent/takeover")

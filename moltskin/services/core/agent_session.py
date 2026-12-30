@@ -17,6 +17,7 @@ from .agent_memory import _GENERIC_GREETINGS, _clean_auto_title, _profile_brief,
 from .agent_providers import (
     AGENT_INPUT_MODES,
     AGENT_MODES,
+    DEFAULT_MAX_TOOL_ROUNDS,
     SETTING_INPUT_MODE,
     SETTING_MODE,
     AgentError,
@@ -32,6 +33,8 @@ from .agent_tools import (
     _capture_preview_jpeg,
     _filter_calls_by_selected_profiles,
     _needs_confirmation,
+    _scrape_needs_window_choice,
+    clear_ephemeral_autofill,
     is_local_llm_url,
 )
 from .agent_tools.common import _hook
@@ -55,6 +58,8 @@ class PendingConfirmation:
     allow_multiple: bool = True
     editable_drafts: list[dict[str, Any]] = field(default_factory=list)
     default_id: str = ""
+    round_num: int = 0
+    max_rounds: int = DEFAULT_MAX_TOOL_ROUNDS
 
 
 @dataclass
@@ -86,6 +91,7 @@ class AgentSession:
     paused_profile_id: str = ""
     pause_reason: str = ""
     turn_lock: threading.Lock = field(default_factory=threading.Lock)
+    turn_gen: int = 0
     created_at: str = field(default_factory=db.now)
     updated_at: float = field(default_factory=time.time)
     last_persist_error: str = ""
@@ -98,6 +104,8 @@ class AgentSession:
         for i in range(len(messages) - 1, -1, -1):
             msg = messages[i]
             if msg.get("role") == "user":
+                if msg.get("_synthetic_resume"):
+                    continue
                 if self.requested_skill:
                     doc = json.dumps(self.requested_skill, ensure_ascii=False)
                     messages[i] = {**msg, "content": f"{msg['content']}\n\n[本轮指定的本地技能，仅供参考]\n{doc}"}
@@ -265,23 +273,30 @@ class _AgentSessionMixin:
         with self._lock:
             sess = self._sessions.get(session_id)
         if sess is not None:
+            with self._lock:
+                sess.turn_gen += 1
             sess.pause_event.clear()
             sess.paused_profile_id = ""
             sess.pause_reason = ""
             sess.cancel_event.set()
+            clear_ephemeral_autofill(sess.session_id)
             acquired = sess.turn_lock.acquire(timeout=0.5)
             try:
-                if acquired and sess.pending is not None:
-                    for tc in sess.pending.remaining_calls:
-                        sess.messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tc["id"],
-                                "content": json.dumps({"cancelled": True, "reason": "用户已停止操作"}, ensure_ascii=False),
-                            }
-                        )
-                    sess.pending = None
-                    self._persist_session(sess)
+                if acquired:
+                    sess.tool_vision_images.clear()
+                    sess.skill_documents.clear()
+                    sess.requested_skill = None
+                    if sess.pending is not None:
+                        for tc in sess.pending.remaining_calls:
+                            sess.messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc["id"],
+                                    "content": json.dumps({"cancelled": True, "reason": "用户已停止操作"}, ensure_ascii=False),
+                                }
+                            )
+                        sess.pending = None
+                        self._persist_session(sess)
             finally:
                 if acquired:
                     sess.turn_lock.release()
@@ -290,16 +305,22 @@ class _AgentSessionMixin:
     def rewind_session(self, session_id: str, turn_index: int) -> dict[str, Any]:
         """Truncate a conversation back to *turn_index* (0-based user turn), dropping that turn and any later turns."""
         sess = self.get_or_create_session(session_id)
+        with self._lock:
+            sess.turn_gen += 1
         sess.pause_event.clear()
         sess.paused_profile_id = ""
         sess.pause_reason = ""
         sess.cancel_event.set()
+        clear_ephemeral_autofill(sess.session_id)
         idx = max(0, int(turn_index))
         acquired = sess.turn_lock.acquire(timeout=1.5)
         if not acquired:
             raise AgentError("当前任务仍在收尾退出，请稍后再回退对话")
         try:
             sess.pending = None
+            sess.tool_vision_images.clear()
+            sess.skill_documents.clear()
+            sess.requested_skill = None
             ui_user_pos = [
                 i for i, ev in enumerate(sess.ui_events)
                 if isinstance(ev, dict) and ev.get("type") == "user"
@@ -310,7 +331,7 @@ class _AgentSessionMixin:
                 sess.ui_events = sess.ui_events[: ui_user_pos[idx]]
                 msg_user_pos = [
                     i for i, m in enumerate(sess.messages)
-                    if isinstance(m, dict) and m.get("role") == "user"
+                    if isinstance(m, dict) and m.get("role") == "user" and not m.get("_synthetic_resume")
                 ]
                 if turns_to_drop >= len(msg_user_pos):
                     sess.messages = []
@@ -348,13 +369,12 @@ class _AgentSessionMixin:
         with self._lock:
             sess = self._sessions.get(session_id) if session_id else None
             if sess is None and profile_id:
-                # Locate the most recent active session touching this profile (e.g. takeover clicked from Live Viewport)
+                # Locate the most recent active session actually touching or pinning this profile
                 candidates = [
                     s for s in self._sessions.values()
                     if not s.deleted and (
                         profile_id in s.touched_profile_ids
                         or profile_id in s.pinned_profile_ids
-                        or s.turn_lock.locked()
                     )
                 ]
                 candidates.sort(key=lambda s: (s.turn_lock.locked(), s.updated_at), reverse=True)
@@ -385,6 +405,8 @@ class _AgentSessionMixin:
         reason: str = "",
         instructions: str = "",
         remaining_calls: list[dict[str, Any]] | None = None,
+        round_num: int = 0,
+        max_rounds: int = DEFAULT_MAX_TOOL_ROUNDS,
     ) -> dict[str, Any]:
         confirm_id = f"cfm_{uuid.uuid4().hex[:10]}"
         pid = (profile_id or sess.paused_profile_id or (sess.pinned_profile_ids[0] if sess.pinned_profile_ids else "")).strip()
@@ -408,6 +430,8 @@ class _AgentSessionMixin:
             actions=[],
             question=question,
             allow_multiple=False,
+            round_num=round_num,
+            max_rounds=max_rounds,
         )
         return {
             "type": "confirm_required",
@@ -441,8 +465,18 @@ class _AgentSessionMixin:
         fn_impl = completion_fn or _hook("stream_deepseek_completion", stream_deepseek_completion)
         sess = self.get_or_create_session(session_id)
         # Signal any in-flight turn on this session to abort before acquiring the turn lock
+        with self._lock:
+            sess.turn_gen += 1
+            my_gen = sess.turn_gen
         sess.cancel_event.set()
-        with sess.turn_lock:
+        if not sess.turn_lock.acquire(timeout=4.0):
+            yield _sse({"type": "error", "code": "SESSION_BUSY", "message": "上一轮任务正在安全退出，请稍后重试"})
+            yield _sse({"type": "done", "awaiting_confirm": False})
+            return
+        try:
+            if sess.turn_gen != my_gen:
+                yield _sse({"type": "done", "awaiting_confirm": False})
+                return
             turn_cancel = threading.Event()
             sess.cancel_event = turn_cancel
             sess.pause_event.clear()
@@ -616,6 +650,8 @@ class _AgentSessionMixin:
                 completion_fn=fn_impl,
                 cancel_ev=turn_cancel,
             )
+        finally:
+            sess.turn_lock.release()
 
     def stream_confirmation(
         self,
@@ -634,8 +670,18 @@ class _AgentSessionMixin:
     ) -> Iterator[str]:
         fn_impl = completion_fn or _hook("stream_deepseek_completion", stream_deepseek_completion)
         sess = self.get_or_create_session(session_id)
+        with self._lock:
+            sess.turn_gen += 1
+            my_gen = sess.turn_gen
         sess.cancel_event.set()
-        with sess.turn_lock:
+        if not sess.turn_lock.acquire(timeout=4.0):
+            yield _sse({"type": "error", "code": "SESSION_BUSY", "message": "上一轮任务正在安全退出，请稍后重试"})
+            yield _sse({"type": "done", "awaiting_confirm": False})
+            return
+        try:
+            if sess.turn_gen != my_gen:
+                yield _sse({"type": "done", "awaiting_confirm": False})
+                return
             turn_cancel = threading.Event()
             sess.cancel_event = turn_cancel
             sess.pause_event.clear()
@@ -647,15 +693,12 @@ class _AgentSessionMixin:
                 yield _sse({"type": "done"})
                 return
 
-            sess.pending = None
             eff_mode = mode_override if mode_override in AGENT_MODES else pending.mode
-            raw_in_ov = (input_mode_override or "").strip().lower()
-            if raw_in_ov in AGENT_INPUT_MODES:
-                sess.input_mode = raw_in_ov
             eff_model = pending.model
             resolved_cfm = resolve_model_target(eff_model)
             local_only = bool(db.get_setting("agent_local_only", False)) or os.environ.get("MOLTSKIN_AGENT_LOCAL_ONLY", "").strip() == "1"
             if local_only and not is_local_llm_url(str(resolved_cfm.get("base_url") or "")):
+                # Keep `sess.pending` intact so the user can retry after switching to a local model.
                 yield _sse(
                     {
                         "type": "error",
@@ -663,229 +706,282 @@ class _AgentSessionMixin:
                         "message": "已开启「禁止上云」本地安全模式，当前模型接口为远程云端地址，已阻止继续发送数据。",
                     }
                 )
-                yield _sse({"type": "done", "awaiting_confirm": False})
+                yield _sse({"type": "done", "awaiting_confirm": True})
                 return
+
+            sess.pending = None
+            raw_in_ov = (input_mode_override or "").strip().lower()
+            if raw_in_ov in AGENT_INPUT_MODES:
+                sess.input_mode = raw_in_ov
             api_key = resolved_cfm["api_key"]
+            if not api_key and not _should_trust_env(str(resolved_cfm.get("base_url") or "")):
+                api_key = "local"
+            is_cloud_cfm = not is_local_llm_url(str(resolved_cfm.get("base_url") or ""))
+            resume_round = max(0, int(pending.round_num or 0))
+            resume_max_rounds = int(pending.max_rounds or DEFAULT_MAX_TOOL_ROUNDS)
 
             yield _sse({"type": "session", "session_id": sess.session_id, "title": sess.title, "mode": eff_mode, "model": eff_model})
 
-            # Pre-scrape window picker: rewrite the pending run_scrape call with the user's choice, then run it
-            if pending.confirm_kind == "scrape_window":
-                lead_tc = pending.remaining_calls[0]
-                lead_cid = str(lead_tc.get("id") or "call_0")
-                chosen = [str(x).strip() for x in (selected_profile_ids or []) if str(x).strip()]
-                if not approved or not chosen:
-                    sess.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": lead_tc["id"],
-                            "content": json.dumps(
-                                {"cancelled": True, "message": "用户取消了采集窗口选择，未执行采集。请询问用户是否换窗口或不再采集。"},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    )
-                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False})
-                    rest, approved_rest = pending.remaining_calls[1:], set()
-                else:
-                    pick = chosen[0]
-                    fn = lead_tc.setdefault("function", {})
-                    try:
-                        raw = fn.get("arguments") or "{}"
-                        call_args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-                    except Exception:  # noqa: BLE001
-                        call_args = {}
-                    if pick == "__new__":
-                        call_args["new_window"] = True
-                        win_name, is_ops = DEFAULT_SCRAPE_WINDOW_NAME, False
-                    else:
-                        brief = _hook("_profile_brief", _profile_brief)(pick)
-                        win_name = str(brief["name"]) if brief else pick
-                        is_ops = bool(brief and (brief["social_platform"] or brief["account_username"]))
-                        call_args["profile"] = win_name
-                        if is_ops:
-                            call_args["allow_account_window"] = True  # the user picked this window explicitly
-                    fn["arguments"] = json.dumps(call_args, ensure_ascii=False)
-                    sess.scrape_window, sess.scrape_allow_ops = win_name, is_ops
-                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "selected_profile_ids": [pick]})
-                    rest, approved_rest = pending.remaining_calls, {lead_cid}
-                if rest:
-                    paused = yield from self._execute_tool_batch(
-                        sess, rest, mode=eff_mode, model=eff_model, approved_call_ids=approved_rest, cancel_ev=turn_cancel
-                    )
-                    if paused:
-                        self._persist_session(sess)
-                        yield _sse({"type": "done", "awaiting_confirm": True})
-                        return
-                yield from self._drive_loop(
-                    sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
-                )
-                return
-
-            # Special handling for Human Takeover Card (AI-requested or user-initiated pause)
-            if pending.confirm_kind == "takeover":
-                clean_note = (reject_note or "").strip()[:320]
-                if not approved:
-                    for tc in pending.remaining_calls:
+            try:
+                # Pre-scrape window picker: rewrite the pending run_scrape call with the user's choice, then run it
+                if pending.confirm_kind == "scrape_window":
+                    lead_tc = pending.remaining_calls[0]
+                    lead_cid = str(lead_tc.get("id") or "call_0")
+                    chosen = [str(x).strip() for x in (selected_profile_ids or []) if str(x).strip()]
+                    if not approved or not chosen:
                         sess.messages.append(
                             {
                                 "role": "tool",
-                                "tool_call_id": tc["id"],
+                                "tool_call_id": lead_tc["id"],
                                 "content": json.dumps(
-                                    {"cancelled": True, "human_completed": False, "message": clean_note or "用户中止了接管后的任务"},
+                                    {"cancelled": True, "message": "用户取消了采集窗口选择，未执行采集。请询问用户是否换窗口或不再采集。"},
                                     ensure_ascii=False,
                                 ),
                             }
                         )
-                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False, "reject_note": clean_note})
-                    self._persist_session(sess)
-                    yield _sse({"type": "done", "awaiting_confirm": False})
-                    return
-
-                if pending.remaining_calls and str((pending.remaining_calls[0].get("function") or {}).get("name") or "") == "request_human_takeover":
-                    lead_tc = pending.remaining_calls[0]
-                    sess.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": lead_tc["id"],
-                            "content": json.dumps(
-                                {
-                                    "approved": True,
-                                    "human_completed": True,
-                                    "note": clean_note or "用户已完成人工操作并交还控制权，请先调用 snapshot_page 确认最新页面状态后继续。",
-                                },
-                                ensure_ascii=False,
-                            ),
-                        }
-                    )
-                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "reject_note": clean_note})
-                    rest_calls = pending.remaining_calls[1:]
-                    if rest_calls:
+                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False})
+                        rest, approved_rest = pending.remaining_calls[1:], set()
+                    else:
+                        pick = chosen[0]
+                        fn = lead_tc.setdefault("function", {})
+                        try:
+                            raw = fn.get("arguments") or "{}"
+                            call_args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+                        except Exception:  # noqa: BLE001
+                            call_args = {}
+                        if pick == "__new__":
+                            call_args["new_window"] = True
+                            win_name, is_ops = DEFAULT_SCRAPE_WINDOW_NAME, False
+                        else:
+                            brief = _hook("_profile_brief", _profile_brief)(pick)
+                            win_name = str(brief["name"]) if brief else pick
+                            is_ops = bool(brief and (brief["social_platform"] or brief["account_username"]))
+                            call_args["profile"] = win_name
+                            if is_ops:
+                                call_args["allow_account_window"] = True  # the user picked this window explicitly
+                        fn["arguments"] = json.dumps(call_args, ensure_ascii=False)
+                        sess.scrape_window, sess.scrape_allow_ops = win_name, is_ops
+                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "selected_profile_ids": [pick]})
+                        rest, approved_rest = pending.remaining_calls, {lead_cid}
+                    if rest:
                         paused = yield from self._execute_tool_batch(
-                            sess, rest_calls, mode=eff_mode, model=eff_model, approved_call_ids=set(), cancel_ev=turn_cancel
+                            sess,
+                            rest,
+                            mode=eff_mode,
+                            model=eff_model,
+                            approved_call_ids=approved_rest,
+                            cancel_ev=turn_cancel,
+                            round_num=resume_round,
+                            max_rounds=resume_max_rounds,
+                            is_cloud_llm=is_cloud_cfm,
                         )
                         if paused:
                             self._persist_session(sess)
                             yield _sse({"type": "done", "awaiting_confirm": True})
                             return
-                else:
-                    resume_txt = (
-                        f"我已完成手动接管操作（补充说明：{clean_note}），现在交还控制权给你。请先调用 snapshot_page 确认页面最新状态，再继续完成之前的任务。"
-                        if clean_note
-                        else "我已完成手动接管操作，现在交还控制权给你。请先调用 snapshot_page 确认页面最新状态，再继续完成之前的任务。"
-                    )
-                    sess.messages.append({"role": "user", "content": resume_txt})
-                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "reject_note": clean_note})
-                yield from self._drive_loop(
-                    sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
-                )
-                return
-
-            # Special handling for Interactive Account Picker Card (`ask_account_choice`)
-            if pending.confirm_kind == "picker":
-                lead_tc = pending.remaining_calls[0]
-                chosen = [str(x).strip() for x in (selected_profile_ids or []) if str(x).strip()]
-                if not approved or not chosen:
-                    sess.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": lead_tc["id"],
-                            "content": json.dumps({"cancelled": True, "selected_profiles": []}, ensure_ascii=False),
-                        }
-                    )
-                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False})
-                else:
-                    sess.touched_profile_ids.update(chosen)
-                    chosen_briefs = [_strip_dir(_hook("_profile_brief", _profile_brief)(pid)) for pid in chosen]
-                    sess.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": lead_tc["id"],
-                            "content": json.dumps(
-                                {"approved": True, "selected_profile_ids": chosen, "selected_profiles": chosen_briefs},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    )
-                    yield _sse(
-                        {
-                            "type": "confirm_resolved",
-                            "confirm_id": confirm_id,
-                            "approved": True,
-                            "selected_profile_ids": chosen,
-                        }
-                    )
-                if len(pending.remaining_calls) > 1:
-                    paused = yield from self._execute_tool_batch(
+                    yield from self._drive_loop(
                         sess,
-                        pending.remaining_calls[1:],
                         mode=eff_mode,
                         model=eff_model,
-                        approved_call_ids=set(),
+                        api_key=api_key,
+                        completion_fn=fn_impl,
                         cancel_ev=turn_cancel,
+                        max_rounds=resume_max_rounds,
+                        start_round=resume_round,
                     )
-                    if paused:
+                    return
+
+                # Special handling for Human Takeover Card (AI-requested or user-initiated pause)
+                if pending.confirm_kind == "takeover":
+                    clean_note = (reject_note or "").strip()[:320]
+                    if not approved:
+                        for tc in pending.remaining_calls:
+                            sess.messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc["id"],
+                                    "content": json.dumps(
+                                        {"cancelled": True, "human_completed": False, "message": clean_note or "用户中止了接管后的任务"},
+                                        ensure_ascii=False,
+                                    ),
+                                }
+                            )
+                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False, "reject_note": clean_note})
                         self._persist_session(sess)
-                        yield _sse({"type": "done", "awaiting_confirm": True})
+                        yield _sse({"type": "done", "awaiting_confirm": False})
                         return
-                yield from self._drive_loop(
-                    sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
-                )
-                return
 
-            if not approved:
-                clean_note = (reject_note or "").strip()[:320]
-                cancel_msg = (
-                    f"用户取消了此次操作并补充说明：{clean_note}"
-                    if clean_note
-                    else "用户取消了此次操作，请询问用户是否需要更换账号或修改内容"
-                )
-                for tc in pending.remaining_calls:
-                    payload_obj: dict[str, Any] = {"approved": False, "message": cancel_msg}
-                    if clean_note:
-                        payload_obj["user_feedback"] = clean_note
-                    sess.messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc["id"],
-                            "content": json.dumps(payload_obj, ensure_ascii=False),
-                        }
+                    if pending.remaining_calls and str((pending.remaining_calls[0].get("function") or {}).get("name") or "") == "request_human_takeover":
+                        lead_tc = pending.remaining_calls[0]
+                        sess.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": lead_tc["id"],
+                                "content": json.dumps(
+                                    {
+                                        "approved": True,
+                                        "human_completed": True,
+                                        "note": clean_note or "用户已完成人工操作并交还控制权，请先调用 snapshot_page 确认最新页面状态后继续。",
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        )
+                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "reject_note": clean_note})
+                        rest_calls = pending.remaining_calls[1:]
+                        if rest_calls:
+                            paused = yield from self._execute_tool_batch(
+                                sess,
+                                rest_calls,
+                                mode=eff_mode,
+                                model=eff_model,
+                                approved_call_ids=set(),
+                                cancel_ev=turn_cancel,
+                                round_num=resume_round,
+                                max_rounds=resume_max_rounds,
+                                is_cloud_llm=is_cloud_cfm,
+                            )
+                            if paused:
+                                self._persist_session(sess)
+                                yield _sse({"type": "done", "awaiting_confirm": True})
+                                return
+                    else:
+                        resume_txt = (
+                            f"我已完成手动接管操作（补充说明：{clean_note}），现在交还控制权给你。请先调用 snapshot_page 确认页面最新状态，再继续完成之前的任务。"
+                            if clean_note
+                            else "我已完成手动接管操作，现在交还控制权给你。请先调用 snapshot_page 确认页面最新状态，再继续完成之前的任务。"
+                        )
+                        sess.messages.append({"role": "user", "content": resume_txt, "_synthetic_resume": True})
+                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "reject_note": clean_note})
+                    yield from self._drive_loop(
+                        sess,
+                        mode=eff_mode,
+                        model=eff_model,
+                        api_key=api_key,
+                        completion_fn=fn_impl,
+                        cancel_ev=turn_cancel,
+                        max_rounds=resume_max_rounds,
+                        start_round=resume_round,
                     )
-                yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False, "reject_note": clean_note})
-                yield from self._drive_loop(
-                    sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
-                )
-                return
+                    return
 
-            if draft_overrides:
-                _apply_draft_overrides(pending.remaining_calls, draft_overrides)
-            if autofill_overrides:
-                _apply_autofill_overrides(pending.remaining_calls, autofill_overrides)
+                # Special handling for Interactive Account Picker Card (`ask_account_choice`)
+                if pending.confirm_kind == "picker":
+                    lead_tc = pending.remaining_calls[0]
+                    chosen = [str(x).strip() for x in (selected_profile_ids or []) if str(x).strip()]
+                    if not approved or not chosen:
+                        sess.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": lead_tc["id"],
+                                "content": json.dumps({"cancelled": True, "selected_profiles": []}, ensure_ascii=False),
+                            }
+                        )
+                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False})
+                    else:
+                        sess.touched_profile_ids.update(chosen)
+                        chosen_briefs = [_strip_dir(_hook("_profile_brief", _profile_brief)(pid)) for pid in chosen]
+                        sess.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": lead_tc["id"],
+                                "content": json.dumps(
+                                    {"approved": True, "selected_profile_ids": chosen, "selected_profiles": chosen_briefs},
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        )
+                        yield _sse(
+                            {
+                                "type": "confirm_resolved",
+                                "confirm_id": confirm_id,
+                                "approved": True,
+                                "selected_profile_ids": chosen,
+                            }
+                        )
+                    if len(pending.remaining_calls) > 1:
+                        paused = yield from self._execute_tool_batch(
+                            sess,
+                            pending.remaining_calls[1:],
+                            mode=eff_mode,
+                            model=eff_model,
+                            approved_call_ids=set(),
+                            cancel_ev=turn_cancel,
+                            round_num=resume_round,
+                            max_rounds=resume_max_rounds,
+                            is_cloud_llm=is_cloud_cfm,
+                        )
+                        if paused:
+                            self._persist_session(sess)
+                            yield _sse({"type": "done", "awaiting_confirm": True})
+                            return
+                    yield from self._drive_loop(
+                        sess,
+                        mode=eff_mode,
+                        model=eff_model,
+                        api_key=api_key,
+                        completion_fn=fn_impl,
+                        cancel_ev=turn_cancel,
+                        max_rounds=resume_max_rounds,
+                        start_round=resume_round,
+                    )
+                    return
 
-            calls_to_run = list(pending.remaining_calls)
-            active_pids: set[str] = {
-                str(p_obj["id"]) for p_obj in pending.profiles if p_obj and p_obj.get("id")
-            }
-            if selected_profile_ids is not None and len(pending.profiles) > 1:
-                chosen_set = {str(x).strip() for x in selected_profile_ids if str(x).strip()}
-                calls_to_run, skipped_msgs = _filter_calls_by_selected_profiles(calls_to_run, chosen_set)
-                sess.messages.extend(skipped_msgs)
-                active_pids = chosen_set
+                if not approved:
+                    clean_note = (reject_note or "").strip()[:320]
+                    cancel_msg = (
+                        f"用户取消了此次操作并补充说明：{clean_note}"
+                        if clean_note
+                        else "用户取消了此次操作，请询问用户是否需要更换账号或修改内容"
+                    )
+                    for tc in pending.remaining_calls:
+                        payload_obj: dict[str, Any] = {"approved": False, "message": cancel_msg}
+                        if clean_note:
+                            payload_obj["user_feedback"] = clean_note
+                        sess.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "content": json.dumps(payload_obj, ensure_ascii=False),
+                            }
+                        )
+                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False, "reject_note": clean_note})
+                    yield from self._drive_loop(
+                        sess,
+                        mode=eff_mode,
+                        model=eff_model,
+                        api_key=api_key,
+                        completion_fn=fn_impl,
+                        cancel_ev=turn_cancel,
+                        max_rounds=resume_max_rounds,
+                        start_round=resume_round,
+                    )
+                    return
 
-            for pid in active_pids:
-                sess.approved_profiles_in_turn.add(pid)
-                sess.touched_profile_ids.add(pid)
-                if trust_session:
-                    sess.approved_profiles_in_session.add(pid)
+                if draft_overrides:
+                    _apply_draft_overrides(pending.remaining_calls, draft_overrides)
+                if autofill_overrides:
+                    _apply_autofill_overrides(pending.remaining_calls, autofill_overrides, session_id=sess.session_id)
 
-            if pending.confirm_kind == "publish":
-                approved_cids = {
-                    str(tc.get("id") or f"call_{i}")
-                    for i, tc in enumerate(calls_to_run)
+                calls_to_run = list(pending.remaining_calls)
+                active_pids: set[str] = {
+                    str(p_obj["id"]) for p_obj in pending.profiles if p_obj and p_obj.get("id")
                 }
-            else:
-                approved_cids = set()
+                if selected_profile_ids is not None and len(pending.profiles) > 1:
+                    chosen_set = {str(x).strip() for x in selected_profile_ids if str(x).strip()}
+                    calls_to_run, skipped_msgs = _filter_calls_by_selected_profiles(calls_to_run, chosen_set)
+                    sess.messages.extend(skipped_msgs)
+                    active_pids = chosen_set
+
+                for pid in active_pids:
+                    sess.approved_profiles_in_turn.add(pid)
+                    sess.touched_profile_ids.add(pid)
+                    if trust_session:
+                        sess.approved_profiles_in_session.add(pid)
+
+                approved_cids: set[str] = set()
                 trusted_after = sess.approved_profiles_in_turn | sess.approved_profiles_in_session
+                allowed_gates = (None, "account", "publish") if pending.confirm_kind == "publish" else (None, "account")
                 for i, tc in enumerate(calls_to_run):
                     cid = str(tc.get("id") or f"call_{i}")
                     fn = tc.get("function") or {}
@@ -897,33 +993,72 @@ class _AgentSessionMixin:
                             t_args = {}
                     except Exception:  # noqa: BLE001
                         t_args = {}
+                    # Never auto-approve interactive picker / takeover / unchosen scrape gates!
+                    if t_name in ("ask_account_choice", "request_human_takeover"):
+                        break
+                    if t_name == "run_scrape" and _scrape_needs_window_choice(t_args, sess):
+                        break
                     gate = _needs_confirmation(eff_mode, t_name, t_args, trusted_after)
-                    if i == 0 or gate in (None, "account"):
+                    if i == 0 or gate in allowed_gates:
                         approved_cids.add(cid)
                     else:
                         break
 
-            yield _sse({
-                "type": "confirm_resolved",
-                "confirm_id": confirm_id,
-                "approved": True,
-                "trust_session": bool(trust_session),
-            })
+                yield _sse({
+                    "type": "confirm_resolved",
+                    "confirm_id": confirm_id,
+                    "approved": True,
+                    "trust_session": bool(trust_session),
+                })
 
-            if calls_to_run:
-                paused = yield from self._execute_tool_batch(
+                if calls_to_run:
+                    paused = yield from self._execute_tool_batch(
+                        sess,
+                        calls_to_run,
+                        mode=eff_mode,
+                        model=eff_model,
+                        approved_call_ids=approved_cids,
+                        cancel_ev=turn_cancel,
+                        round_num=resume_round,
+                        max_rounds=resume_max_rounds,
+                        is_cloud_llm=is_cloud_cfm,
+                    )
+                    if paused:
+                        self._persist_session(sess)
+                        yield _sse({"type": "done", "awaiting_confirm": True})
+                        return
+
+                yield from self._drive_loop(
                     sess,
-                    calls_to_run,
                     mode=eff_mode,
                     model=eff_model,
-                    approved_call_ids=approved_cids,
+                    api_key=api_key,
+                    completion_fn=fn_impl,
                     cancel_ev=turn_cancel,
+                    max_rounds=resume_max_rounds,
+                    start_round=resume_round,
                 )
-                if paused:
-                    self._persist_session(sess)
-                    yield _sse({"type": "done", "awaiting_confirm": True})
-                    return
-
-            yield from self._drive_loop(
-                sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
-            )
+            except GeneratorExit:
+                if sess.pending is None:
+                    sess.messages = _sanitize_tool_call_history(sess.messages)
+                self._persist_session(sess)
+                raise
+            except AgentError as exc:
+                if sess.pending is None:
+                    sess.messages = _sanitize_tool_call_history(sess.messages)
+                self._persist_session(sess)
+                yield _sse({"type": "error", "code": "AGENT_ERROR", "message": str(exc)})
+                yield _sse({"type": "done", "awaiting_confirm": False})
+            except Exception as exc:  # noqa: BLE001
+                if sess.pending is None:
+                    sess.messages = _sanitize_tool_call_history(sess.messages)
+                self._persist_session(sess)
+                yield _sse({"type": "error", "code": "INTERNAL_ERROR", "message": f"执行异常：{exc}"})
+                yield _sse({"type": "done", "awaiting_confirm": False})
+            finally:
+                clear_ephemeral_autofill(sess.session_id)
+                if sess.pending is None:
+                    sess.skill_documents.clear()
+                    sess.requested_skill = None
+        finally:
+            sess.turn_lock.release()

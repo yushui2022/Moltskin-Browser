@@ -132,6 +132,7 @@ def resolve_profile_ref(raw: Any, *, pinned_profile_ids: list[str] | None = None
 def bind_active_tool_context(
     *,
     session_id: str = "",
+    call_id: str = "",
     active_target_by_profile: dict[str, str] | None = None,
     is_cloud_llm: bool | None = None,
 ) -> Iterator[None]:
@@ -140,6 +141,8 @@ def bind_active_tool_context(
     merged = dict(prev) if isinstance(prev, dict) else {}
     if session_id:
         merged["session_id"] = session_id
+    if call_id:
+        merged["call_id"] = call_id
     if active_target_by_profile is not None:
         merged["active_target_by_profile"] = active_target_by_profile
     if is_cloud_llm is not None:
@@ -154,6 +157,11 @@ def bind_active_tool_context(
 def get_active_session_id() -> str:
     ctx = _ACTIVE_TOOL_CTX.get()
     return str(ctx.get("session_id") or "").strip() if isinstance(ctx, dict) else ""
+
+
+def get_active_call_id() -> str:
+    ctx = _ACTIVE_TOOL_CTX.get()
+    return str(ctx.get("call_id") or "").strip() if isinstance(ctx, dict) else ""
 
 
 def get_active_target_id(profile_id: str) -> str:

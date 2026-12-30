@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from typing import Any
 
 from .. import config, db
@@ -461,16 +462,63 @@ def _apply_draft_overrides(remaining_calls: list[dict[str, Any]], overrides: dic
 
 
 _EPHEMERAL_AUTOFILL_LOCK = threading.Lock()
-_EPHEMERAL_AUTOFILL: dict[str, dict[str, str]] = {}
+_EPHEMERAL_AUTOFILL_TTL_SECONDS = 300.0
+# Keyed by (session_id, call_id) or (session_id, profile_id) -> (expires_at, creds)
+_EPHEMERAL_AUTOFILL: dict[Any, Any] = {}
+
+
+def _prune_ephemeral_autofill_locked(now_ts: float | None = None) -> None:
+    now_v = time.monotonic() if now_ts is None else now_ts
+    stale = [
+        k for k, v in _EPHEMERAL_AUTOFILL.items()
+        if isinstance(v, tuple) and len(v) == 2 and float(v[0]) <= now_v
+    ]
+    for k in stale:
+        _EPHEMERAL_AUTOFILL.pop(k, None)
+
+
+def pop_ephemeral_autofill(profile_id: str, *, session_id: str = "", call_id: str = "") -> dict[str, str] | None:
+    """Pop session/call-scoped ephemeral autofill credentials (falls back to legacy profile_id key)."""
+    now_v = time.monotonic()
+    with _EPHEMERAL_AUTOFILL_LOCK:
+        _prune_ephemeral_autofill_locked(now_v)
+        keys_to_try: list[Any] = []
+        if session_id and call_id:
+            keys_to_try.append((session_id, f"call:{call_id}"))
+        if session_id and profile_id:
+            keys_to_try.append((session_id, f"profile:{profile_id}"))
+        if profile_id:
+            keys_to_try.append(profile_id)
+        for k in keys_to_try:
+            if k in _EPHEMERAL_AUTOFILL:
+                val = _EPHEMERAL_AUTOFILL.pop(k)
+                if isinstance(val, tuple) and len(val) == 2:
+                    return val[1] if float(val[0]) > now_v else None
+                return val if isinstance(val, dict) else None
+    return None
+
+
+def clear_ephemeral_autofill(session_id: str) -> None:
+    """Drop all ephemeral autofill credentials owned by *session_id*."""
+    sid = str(session_id or "").strip()
+    if not sid:
+        return
+    with _EPHEMERAL_AUTOFILL_LOCK:
+        _prune_ephemeral_autofill_locked()
+        for k in [key for key in _EPHEMERAL_AUTOFILL if isinstance(key, tuple) and len(key) == 2 and key[0] == sid]:
+            _EPHEMERAL_AUTOFILL.pop(k, None)
 
 
 def _apply_autofill_overrides(
     remaining_calls: list[dict[str, Any]],
     autofill_overrides: dict[str, dict[str, Any]],
+    *,
+    session_id: str = "",
 ) -> None:
     """Apply human-supplied local credentials & submit flags from the approval card (never exposed to LLM)."""
     if not autofill_overrides:
         return
+    ephemeral_by_pid: dict[str, dict[str, str]] = {}
     for raw_pid, ov in autofill_overrides.items():
         pid = str(raw_pid or "").strip()
         if not pid or not isinstance(ov, dict):
@@ -478,7 +526,7 @@ def _apply_autofill_overrides(
         has_user_key = "username" in ov
         username = str(ov.get("username") or "").strip()
         password = str(ov.get("password") or "")
-        save_to_profile = bool(ov.get("save", True))
+        save_to_profile = coerce_bool(ov.get("save"), True)
         if save_to_profile and (has_user_key or password):
             with db.session() as conn:
                 row = conn.execute("SELECT id FROM profiles WHERE id=?", (pid,)).fetchone()
@@ -494,12 +542,14 @@ def _apply_autofill_overrides(
                             (encrypt(password), db.now(), pid),
                         )
         elif not save_to_profile and (username or password):
-            with _EPHEMERAL_AUTOFILL_LOCK:
-                _EPHEMERAL_AUTOFILL[pid] = {"username": username, "password": password}
+            ephemeral_by_pid[pid] = {"username": username, "password": password}
 
+    expires_at = time.monotonic() + _EPHEMERAL_AUTOFILL_TTL_SECONDS
+    matched_pids: set[str] = set()
     for tc in remaining_calls:
         fn = tc.get("function") or {}
         t_name = str(fn.get("name") or "")
+        cid = str(tc.get("id") or "").strip()
         try:
             args = json.loads(fn.get("arguments") or "{}")
         except Exception:  # noqa: BLE001
@@ -509,12 +559,28 @@ def _apply_autofill_overrides(
         changed = False
         if t_name == "autofill_login":
             pid = str(args.get("profile_id") or "").strip()
+            if pid in ephemeral_by_pid:
+                matched_pids.add(pid)
+                with _EPHEMERAL_AUTOFILL_LOCK:
+                    _prune_ephemeral_autofill_locked()
+                    key = (session_id, f"call:{cid}") if (session_id and cid) else (
+                        (session_id, f"profile:{pid}") if session_id else pid
+                    )
+                    _EPHEMERAL_AUTOFILL[key] = (expires_at, dict(ephemeral_by_pid[pid]))
             ov = autofill_overrides.get(pid)
             if isinstance(ov, dict) and "submit" in ov:
-                args["submit"] = bool(ov["submit"])
+                args["submit"] = coerce_bool(ov["submit"], False)
                 changed = True
         if changed:
             fn["arguments"] = json.dumps(args, ensure_ascii=False)
+
+    # Store any unmatched ephemeral overrides by (session_id, profile_id) or legacy pid
+    for pid, creds in ephemeral_by_pid.items():
+        if pid not in matched_pids:
+            with _EPHEMERAL_AUTOFILL_LOCK:
+                _prune_ephemeral_autofill_locked()
+                key = (session_id, f"profile:{pid}") if session_id else pid
+                _EPHEMERAL_AUTOFILL[key] = (expires_at, dict(creds))
 
 
 def _filter_calls_by_selected_profiles(
