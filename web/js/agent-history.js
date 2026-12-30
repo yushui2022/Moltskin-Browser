@@ -721,21 +721,21 @@ if ($("agentInputModeSelect")) {
   ];
 
   const REASONING_STOPS = [
-    { value: "off", label: "关闭", key: "off", bars: 0, desc: "直出不思考 · 延迟最低" },
-    { value: "low", label: "低", key: "low", bars: 1, desc: "轻量审题 · 快速响应" },
-    { value: "medium", label: "中", key: "medium", bars: 2, desc: "均衡深度 · 日常多步" },
-    { value: "high", label: "高", key: "high", bars: 3, desc: "深度推演 · 复杂排错" },
-    { value: "xhigh", label: "极高", key: "xhigh", bars: 4, desc: "满血预算 · 极限长链" },
+    { value: "off", label: "关闭", title: "关闭思考", desc: "直出不推理 · 延迟最低", barH: 3 },
+    { value: "low", label: "低", title: "轻量思考", desc: "简短审题 · 快速响应", barH: 9 },
+    { value: "medium", label: "中", title: "均衡思考", desc: "常规多步 · 速度兼顾", barH: 15 },
+    { value: "high", label: "高", title: "深度推演", desc: "复杂页面与异常排错", barH: 22 },
+    { value: "xhigh", label: "极高", title: "极限推理", desc: "满血预算 · 长链攻坚", barH: 29 },
   ];
 
   function reasoningStopIndex(effort) {
     const idx = REASONING_STOPS.findIndex((s) => s.value === effort);
-    return idx >= 0 ? idx : 2; // neutral visual center when `auto`
+    return idx >= 0 ? idx : 2; // neutral center index when `auto`
   }
 
   let _rsSpringRaf = 0;
-  let _rsAnimFrac = 0.5;
-  let _rsTargetFrac = 0.5;
+  let _rsAnimPos = 2; // continuous 0..4 stage index for the gliding selector plate
+  let _rsTargetPos = 2;
   let _rsVel = 0;
   let _rsDragging = false;
   let _rsDragVal = "";
@@ -748,16 +748,20 @@ if ($("agentInputModeSelect")) {
     _rsVel = 0;
   }
 
-  function _applyRsTrackDom(frac) {
-    _rsAnimFrac = frac;
+  function _applyRsDeckDom(pos) {
+    _rsAnimPos = pos;
     const trackWrap = $("agentRsTrack");
     const card = $("agentReasoningCard");
     if (!trackWrap || !card) return;
+    trackWrap.style.setProperty("--rs-pos", pos.toFixed(4));
     const isAuto = card.classList.contains("is-auto");
-    trackWrap.style.setProperty("--rs-frac", frac.toFixed(4));
-    card.querySelectorAll(".ag-rs-dot").forEach((dot, i) => {
-      const pos = i / (REASONING_STOPS.length - 1);
-      dot.classList.toggle("is-passed", !isAuto && pos <= frac + 0.005);
+    const nearest = Math.max(0, Math.min(REASONING_STOPS.length - 1, Math.round(pos)));
+    card.querySelectorAll(".ag-rs-stage").forEach((btn, i) => {
+      const lit = !isAuto && i > 0 && i <= nearest;
+      const current = !isAuto && i === nearest;
+      btn.classList.toggle("is-lit", lit);
+      btn.classList.toggle("is-active", current);
+      btn.setAttribute("aria-pressed", String(current));
     });
   }
 
@@ -768,7 +772,7 @@ if ($("agentInputModeSelect")) {
         _rsSpringRaf = 0;
       }
       _rsVel = 0;
-      _applyRsTrackDom(_rsTargetFrac);
+      _applyRsDeckDom(_rsTargetPos);
       return;
     }
     if (_rsSpringRaf) return;
@@ -781,25 +785,22 @@ if ($("agentInputModeSelect")) {
       }
       const dt = Math.min(0.032, Math.max(0.004, (now - last) / 1000));
       last = now;
-      const stiffness = _rsDragging ? 860 : 420;
-      const damping = _rsDragging ? 52 : 34;
-      const force = (_rsTargetFrac - _rsAnimFrac) * stiffness - _rsVel * damping;
+      const stiffness = _rsDragging ? 640 : 380;
+      const damping = _rsDragging ? 46 : 30;
+      const force = (_rsTargetPos - _rsAnimPos) * stiffness - _rsVel * damping;
       _rsVel += force * dt;
-      const nextFrac = Math.max(0, Math.min(1, _rsAnimFrac + _rsVel * dt));
-      if (!_rsDragging && Math.abs(_rsTargetFrac - nextFrac) < 0.0008 && Math.abs(_rsVel) < 0.008) {
+      const maxI = REASONING_STOPS.length - 1;
+      const next = Math.max(0, Math.min(maxI, _rsAnimPos + _rsVel * dt));
+      if (!_rsDragging && Math.abs(_rsTargetPos - next) < 0.003 && Math.abs(_rsVel) < 0.02) {
         _rsVel = 0;
-        _applyRsTrackDom(_rsTargetFrac);
+        _applyRsDeckDom(_rsTargetPos);
         _rsSpringRaf = 0;
         return;
       }
-      _applyRsTrackDom(nextFrac);
+      _applyRsDeckDom(next);
       _rsSpringRaf = requestAnimationFrame(step);
     };
     _rsSpringRaf = requestAnimationFrame(step);
-  }
-
-  function _rsBarsHtml(litCount) {
-    return `<span class="ag-rs-bars" aria-hidden="true">${[1, 2, 3, 4].map((n) => `<i${n <= litCount ? ' class="is-on"' : ""}></i>`).join("")}</span>`;
   }
 
   function buildReasoningSliderHtml() {
@@ -807,120 +808,95 @@ if ($("agentInputModeSelect")) {
     const isAuto = cur === "auto";
     const idx = reasoningStopIndex(cur);
     const stop = REASONING_STOPS[idx];
-    const activeLabel = isAuto ? "自动" : stop.label;
-    const frac = idx / (REASONING_STOPS.length - 1);
+    const title = isAuto ? "自动适配" : stop.title;
+    const desc = isAuto ? "跟随所选模型原生默认" : stop.desc;
 
-    _rsAnimFrac = frac;
-    _rsTargetFrac = frac;
+    _rsAnimPos = idx;
+    _rsTargetPos = idx;
     _rsVel = 0;
 
-    const dotsHtml = REASONING_STOPS.map((_, i) => {
-      const f = i / (REASONING_STOPS.length - 1);
-      const passed = !isAuto && f <= frac + 0.005;
-      return `<i class="ag-rs-dot${passed ? " is-passed" : ""}" style="--dot-f:${f}"></i>`;
-    }).join("");
-
-    const checkSvg = `<svg class="ag-rs-chk" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="2.2 6.3 4.8 8.9 9.8 3.3"/></svg>`;
-
-    const rowsHtml = REASONING_STOPS.map((s, i) => {
-      const on = !isAuto && i === idx;
+    const stagesHtml = REASONING_STOPS.map((s, i) => {
+      const active = !isAuto && i === idx;
+      const lit = !isAuto && i > 0 && i <= idx;
       return `
-        <button type="button" class="ag-rs-row${on ? " is-active" : ""}" role="option" aria-selected="${on}" data-rs-stop="${esc(s.value)}">
-          <span class="ag-rs-chk-slot">${on ? checkSvg : ""}</span>
-          <span class="ag-rs-row-main">
-            <strong class="ag-rs-row-name">${esc(s.label)}</strong>
-            <span class="ag-rs-row-key" translate="no">${esc(s.key)}</span>
+        <button type="button" class="ag-rs-stage${lit ? " is-lit" : ""}${active ? " is-active" : ""}${i === 0 ? " is-off-stage" : ""}" data-rs-stop="${esc(s.value)}" data-stage-i="${i}" aria-pressed="${active}">
+          <span class="ag-rs-col-wrap" aria-hidden="true">
+            <span class="ag-rs-col" style="--col-h:${s.barH}px"></span>
           </span>
-          <span class="ag-rs-row-desc">${esc(s.desc)}</span>
-          ${_rsBarsHtml(s.bars)}
+          <span class="ag-rs-stage-lbl">${esc(s.label)}</span>
         </button>`;
     }).join("");
 
     return `
       <div class="ag-rs-card${isAuto ? " is-auto" : ""}" id="agentReasoningCard" data-idx="${idx}" data-effort="${esc(cur)}">
-        <div class="ag-rs-head">
-          <span class="ag-rs-head-title">
-            <svg class="ag-rs-head-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path class="rs-bulb" d="M12 2.5a6 6 0 0 0-3.8 10.65c.52.44.8 1.07.8 1.75v.6a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-.6c0-.68.28-1.31.8-1.75A6 6 0 0 0 12 2.5z"/>
-              <line x1="9.5" y1="19" x2="14.5" y2="19"/>
-              <line x1="10.5" y1="21.5" x2="13.5" y2="21.5"/>
-            </svg>
-            <span>思考模式</span>
-          </span>
-          <span class="ag-rs-head-val" id="agentRsTitle">${esc(activeLabel)}</span>
-        </div>
-
-        <div class="ag-rs-slider-band">
-          <div class="ag-rs-rail-wrap" id="agentRsTrack" style="--rs-frac:${frac}" role="slider" tabindex="0" aria-label="思考深度" aria-valuemin="0" aria-valuemax="${REASONING_STOPS.length - 1}" aria-valuenow="${idx}" aria-valuetext="${esc(activeLabel)}">
-            <div class="ag-rs-rail">
-              <div class="ag-rs-fill" id="agentRsFill"></div>
-              <div class="ag-rs-dots" id="agentRsDots" aria-hidden="true">${dotsHtml}</div>
-              <div class="ag-rs-thumb" id="agentRsThumb" aria-hidden="true"></div>
-            </div>
-            <input type="range" class="ag-rs-range" id="agentRsRange" min="0" max="${REASONING_STOPS.length - 1}" step="1" value="${idx}" tabindex="-1" aria-hidden="true">
-          </div>
-          <div class="ag-rs-axis" aria-hidden="true">
-            <span>关闭</span>
-            <span>极高</span>
-          </div>
-        </div>
-
-        <div class="ag-rs-list" role="listbox" aria-label="选择思考深度">
-          <button type="button" class="ag-rs-row ag-rs-row-auto${isAuto ? " is-active" : ""}" role="option" aria-selected="${isAuto}" data-rs-reset="1">
-            <span class="ag-rs-chk-slot">${isAuto ? checkSvg : ""}</span>
-            <span class="ag-rs-row-main">
-              <strong class="ag-rs-row-name">自动</strong>
-              <span class="ag-rs-row-key" translate="no">auto</span>
-            </span>
-            <span class="ag-rs-row-desc">跟随所选模型默认设置</span>
+        <div class="ag-rs-top">
+          <span class="ag-rs-kicker">思考深度</span>
+          <button type="button" class="ag-rs-auto-pill${isAuto ? " is-on" : ""}" data-rs-reset="1" aria-pressed="${isAuto}" title="跟随当前模型原生默认思考深度">
+            <i class="ag-rs-auto-dot" aria-hidden="true"></i>
+            <span>${isAuto ? "自动默认" : "恢复自动"}</span>
           </button>
-          <div class="ag-rs-sep" role="separator"></div>
-          ${rowsHtml}
+        </div>
+
+        <div class="ag-rs-readout" id="agentRsReadout">
+          <strong class="ag-rs-title" id="agentRsTitle">${esc(title)}</strong>
+          <span class="ag-rs-desc" id="agentRsSub">${esc(desc)}</span>
+        </div>
+
+        <div class="ag-rs-deck-wrap" id="agentRsTrack" style="--rs-pos:${idx}" role="slider" tabindex="0" aria-label="思考深度" aria-valuemin="0" aria-valuemax="${REASONING_STOPS.length - 1}" aria-valuenow="${idx}" aria-valuetext="${esc(title)}">
+          <div class="ag-rs-rail">
+            <div class="ag-rs-thumb" id="agentRsThumb" aria-hidden="true"></div>
+            <div class="ag-rs-stages">${stagesHtml}</div>
+          </div>
+          <input type="range" class="ag-rs-range" id="agentRsRange" min="0" max="${REASONING_STOPS.length - 1}" step="1" value="${idx}" tabindex="-1" aria-hidden="true">
         </div>
       </div>`;
   }
 
-  function updateReasoningPopoverVisual(effort, { rawFrac = null } = {}) {
+  function updateReasoningPopoverVisual(effort, { rawPos = null } = {}) {
     const card = $("agentReasoningCard");
     if (!card) return;
+    const prevEffort = card.dataset.effort || "";
+    const prevIdx = Number(card.dataset.idx ?? 2);
     const isAuto = effort === "auto";
     const idx = reasoningStopIndex(effort);
     const stop = REASONING_STOPS[idx];
-    const activeLabel = isAuto ? "自动" : stop.label;
-    const targetFrac = rawFrac !== null ? Math.max(0, Math.min(1, rawFrac)) : idx / (REASONING_STOPS.length - 1);
+    const title = isAuto ? "自动适配" : stop.title;
+    const desc = isAuto ? "跟随所选模型原生默认" : stop.desc;
+    const targetPos = rawPos !== null ? Math.max(0, Math.min(REASONING_STOPS.length - 1, rawPos)) : idx;
 
     card.classList.toggle("is-auto", isAuto);
     card.dataset.idx = String(idx);
     card.dataset.effort = effort;
 
     const titleEl = $("agentRsTitle");
-    if (titleEl) titleEl.textContent = activeLabel;
+    const subEl = $("agentRsSub");
+    const readoutEl = $("agentRsReadout");
+    if (titleEl) titleEl.textContent = title;
+    if (subEl) subEl.textContent = desc;
+    if (readoutEl && prevEffort && prevEffort !== effort) {
+      const dirClass = idx >= prevIdx ? "is-shift-up" : "is-shift-down";
+      readoutEl.classList.remove("is-shift-up", "is-shift-down");
+      void readoutEl.offsetWidth;
+      readoutEl.classList.add(dirClass);
+    }
+
+    const autoBtn = card.querySelector("[data-rs-reset]");
+    if (autoBtn) {
+      autoBtn.classList.toggle("is-on", isAuto);
+      autoBtn.setAttribute("aria-pressed", String(isAuto));
+      const lbl = autoBtn.querySelector("span");
+      if (lbl) lbl.textContent = isAuto ? "自动默认" : "恢复自动";
+    }
 
     const trackWrap = $("agentRsTrack");
     if (trackWrap) {
       trackWrap.setAttribute("aria-valuenow", String(idx));
-      trackWrap.setAttribute("aria-valuetext", activeLabel);
+      trackWrap.setAttribute("aria-valuetext", title);
     }
     const rangeEl = $("agentRsRange");
     if (rangeEl) rangeEl.value = String(idx);
 
-    const checkSvg = `<svg class="ag-rs-chk" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="2.2 6.3 4.8 8.9 9.8 3.3"/></svg>`;
-    const autoRow = card.querySelector("[data-rs-reset]");
-    if (autoRow) {
-      autoRow.classList.toggle("is-active", isAuto);
-      autoRow.setAttribute("aria-selected", String(isAuto));
-      const slot = autoRow.querySelector(".ag-rs-chk-slot");
-      if (slot) slot.innerHTML = isAuto ? checkSvg : "";
-    }
-    card.querySelectorAll("[data-rs-stop]").forEach((btn, i) => {
-      const on = !isAuto && i === idx;
-      btn.classList.toggle("is-active", on);
-      btn.setAttribute("aria-selected", String(on));
-      const slot = btn.querySelector(".ag-rs-chk-slot");
-      if (slot) slot.innerHTML = on ? checkSvg : "";
-    });
-
-    _rsTargetFrac = targetFrac;
+    _rsTargetPos = targetPos;
     _driveRsSpring({ immediate: false });
   }
 
@@ -1102,6 +1078,7 @@ if ($("agentInputModeSelect")) {
     }
     const rsStopBtn = e.target.closest("[data-rs-stop]");
     if (rsStopBtn) {
+      if (Date.now() - _rsLastPointerUpAt < 120) return;
       const val = rsStopBtn.dataset.rsStop;
       updateReasoningPopoverVisual(val);
       window.saveAgentReasoningEffort?.(val, { silent: true });
@@ -1115,19 +1092,26 @@ if ($("agentInputModeSelect")) {
     }
   });
 
-  // Real-time continuous pointer drag synchronized live with the pi-web editorial tier list
+  // Real-time continuous scrub-drag & click across the 5-stage tactile depth deck
+  let _rsLastPointerUpAt = 0;
+
   function _rsMetricsFromPointer(clientX) {
     const track = $("agentRsTrack");
     if (!track) return null;
     const rect = track.getBoundingClientRect();
-    const pad = 8;
-    const span = Math.max(1, rect.width - pad * 2);
-    const raw = Math.max(0, Math.min(1, (clientX - rect.left - pad) / span));
-    const maxI = REASONING_STOPS.length - 1;
-    const nearestIdx = Math.round(raw * maxI);
-    const detent = nearestIdx / maxI;
-    const magnetized = Math.abs(raw - detent) < 0.05 ? raw + (detent - raw) * 0.45 : raw;
-    return { frac: magnetized, idx: nearestIdx, effort: REASONING_STOPS[nearestIdx].value };
+    const pad = 5;
+    const gap = 4;
+    const count = REASONING_STOPS.length;
+    const innerW = Math.max(1, rect.width - pad * 2);
+    const colW = (innerW - gap * (count - 1)) / count;
+    const step = Math.max(1, colW + gap);
+    const firstCenter = rect.left + pad + colW / 2;
+    const rawPos = Math.max(0, Math.min(count - 1, (clientX - firstCenter) / step));
+    const nearestIdx = Math.round(rawPos);
+    const magnetized = Math.abs(rawPos - nearestIdx) < 0.22
+      ? rawPos + (nearestIdx - rawPos) * 0.42
+      : rawPos;
+    return { pos: magnetized, idx: nearestIdx, effort: REASONING_STOPS[nearestIdx].value };
   }
 
   pop.addEventListener("pointermove", (e) => {
@@ -1135,7 +1119,7 @@ if ($("agentInputModeSelect")) {
     const m = _rsMetricsFromPointer(e.clientX);
     if (!m) return;
     _rsDragVal = m.effort;
-    updateReasoningPopoverVisual(m.effort, { rawFrac: m.frac });
+    updateReasoningPopoverVisual(m.effort, { rawPos: m.pos });
   });
 
   pop.addEventListener("pointerdown", (e) => {
@@ -1148,13 +1132,14 @@ if ($("agentInputModeSelect")) {
     const m = _rsMetricsFromPointer(e.clientX);
     if (m) {
       _rsDragVal = m.effort;
-      updateReasoningPopoverVisual(m.effort, { rawFrac: m.frac });
+      updateReasoningPopoverVisual(m.effort, { rawPos: m.pos });
     }
   });
 
   function _finishRsDrag(e) {
     if (!_rsDragging) return;
     _rsDragging = false;
+    _rsLastPointerUpAt = Date.now();
     const track = $("agentRsTrack");
     if (track) {
       track.classList.remove("is-dragging");
