@@ -19,8 +19,12 @@ function renderAgentQueueBar() {
     agentState.queuedPrompt = "";
     renderAgentQueueBar();
     if (!nextQ) return;
+    const clickEpoch = agentState.sessionEpoch || 0;
     if (agentState.streaming) await stopAgentStream();
-    setTimeout(() => sendAgentPrompt(nextQ), 40);
+    setTimeout(() => {
+      if ((agentState.sessionEpoch || 0) !== clickEpoch) return;
+      sendAgentPrompt(nextQ);
+    }, 40);
   });
   bar.querySelector("[data-queue-cancel]")?.addEventListener("click", () => {
     agentState.queuedPrompt = "";
@@ -58,13 +62,40 @@ function _attachStepDetailDrawer(stepEl, detailText) {
   }
 }
 
-async function consumeAgentSSE(path, payload, botContainer) {
+function parseAgentSSEFrame(rawFrame) {
+  const lines = String(rawFrame || "").split("\n");
+  const dataLines = [];
+  for (const rawLine of lines) {
+    if (!rawLine || rawLine.startsWith(":")) continue;
+    if (rawLine.startsWith("data:")) {
+      dataLines.push(rawLine.slice(5).replace(/^ /, ""));
+    }
+  }
+  if (!dataLines.length) return null;
+  const payloadStr = dataLines.join("\n").trim();
+  if (!payloadStr || payloadStr === "[DONE]") return null;
+  try {
+    return JSON.parse(payloadStr);
+  } catch (_) {
+    return null;
+  }
+}
+window.parseAgentSSEFrame = parseAgentSSEFrame;
+
+async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
+  const startEpoch = agentState.sessionEpoch || 0;
+  const isStaleEpoch = () => (agentState.sessionEpoch || 0) !== startEpoch;
   if (agentState.turnAiPids) agentState.turnAiPids.clear();
   setAgentStreaming(true);
   const ctrl = new AbortController();
   agentState.abortCtrl = ctrl;
   let aborted = false;
   let awaitingConfirm = false;
+  let receivedDone = false;
+  let hasError = false;
+  let confirmed = false;
+  let committed = false;
+  let errorCode = "";
 
   let reasoningEl = null;
   let reasoningStartMs = 0;
@@ -103,19 +134,41 @@ async function consumeAgentSSE(path, payload, botContainer) {
   };
 
   try {
-    const res = await fetch("/api/v1" + path, {
+    const res = await authedFetch(path, {
       method: "POST",
       headers: {
-        "Authorization": "Bearer " + TOKEN,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
+    if (isStaleEpoch()) {
+      aborted = true;
+      try { await res.body?.cancel?.(); } catch (_) {}
+      return { ok: false, aborted: true, hasError: false, receivedDone: false, confirmed: false, committed: false, errorCode: "" };
+    }
     if (!res.ok) {
       let msg = `请求失败 (${res.status})`;
-      try { const j = await res.json(); msg = j?.error?.message || msg; } catch (_) {}
-      throw new Error(msg);
+      try {
+        const j = await res.json();
+        msg = j?.error?.message || msg;
+        if (j?.error?.code) errorCode = String(j.error.code);
+      } catch (_) {}
+      const reqErr = new Error(msg);
+      reqErr.code = errorCode;
+      throw reqErr;
+    }
+    const contentType = String(res.headers?.get?.("content-type") || "").toLowerCase();
+    if (contentType.includes("application/json")) {
+      const j = await res.json().catch(() => null);
+      const msg = j?.error?.message || "服务端返回了非流式响应";
+      if (j?.error?.code) errorCode = String(j.error.code);
+      const jsonErr = new Error(msg);
+      jsonErr.code = errorCode;
+      throw jsonErr;
+    }
+    if (!res.body || typeof res.body.getReader !== "function") {
+      throw new Error("当前浏览器环境不支持流式响应读取");
     }
 
     const reader = res.body.getReader();
@@ -123,10 +176,9 @@ async function consumeAgentSSE(path, payload, botContainer) {
     let buf = "";
 
     const processFrame = (rawFrame) => {
-      const frame = String(rawFrame || "").trim();
-      if (!frame.startsWith("data:")) return;
-      let ev;
-      try { ev = JSON.parse(frame.slice(5).trim()); } catch (_) { return; }
+      if (isStaleEpoch()) return;
+      const ev = parseAgentSSEFrame(rawFrame);
+      if (!ev || typeof ev !== "object") return;
 
       if (ev.type === "session") {
         agentState.sessionId = ev.session_id || agentState.sessionId;
@@ -136,6 +188,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
         }
       } else if (ev.type === "reasoning") {
         hasVisibleOutput = true;
+        committed = true;
         if (!reasoningStartMs) reasoningStartMs = performance.now();
         if (!reasoningEl) {
           reasoningEl = document.createElement("details");
@@ -148,6 +201,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
         resetTextSegment();
       } else if (ev.type === "text") {
         hasVisibleOutput = true;
+        committed = true;
         sealReasoningTimer();
         if (reasoningEl) reasoningEl.open = false;
         rawTextBuf += ev.delta || "";
@@ -159,6 +213,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
         targetTextEl.innerHTML = renderAgentMarkdown(rawTextBuf);
       } else if (ev.type === "step_start") {
         hasVisibleOutput = true;
+        committed = true;
         sealReasoningTimer();
         resetTextSegment();
         markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
@@ -185,6 +240,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
         stepEls.set(ev.call_id, step);
       } else if (ev.type === "step_done") {
         hasVisibleOutput = true;
+        committed = true;
         markAiStepDone(ev.call_id);
         const step = stepEls.get(ev.call_id);
         if (step) {
@@ -256,6 +312,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
         }
       } else if (ev.type === "confirm_required") {
         hasVisibleOutput = true;
+        committed = true;
         awaitingConfirm = true;
         resetTextSegment();
         const gateProfs = Array.isArray(ev.profiles) && ev.profiles.length ? ev.profiles : (ev.profile ? [ev.profile] : []);
@@ -284,18 +341,32 @@ async function consumeAgentSSE(path, payload, botContainer) {
         syncAgentMonitorChrome();
         botContainer.appendChild(buildInteractiveConfirmCard(ev, botContainer));
       } else if (ev.type === "confirm_resolved") {
+        confirmed = true;
+        committed = true;
+        const prevTakeoverPid = agentState.pausedForTakeoverPid;
         agentState.awaitingConfirmPids.clear();
         agentState.pendingTakeover = null;
         agentState.pausedForTakeoverPid = "";
         syncAgentMonitorChrome();
+        if (prevTakeoverPid && typeof window._syncLiveStageAiAura === "function") {
+          window._syncLiveStageAiAura(prevTakeoverPid, 0);
+        }
+        if (typeof opts?.onConfirmResolved === "function") {
+          try { opts.onConfirmResolved(ev); } catch (_) {}
+        }
       } else if (ev.type === "done") {
+        receivedDone = true;
+        if (!hasError) committed = true;
         if (ev.awaiting_confirm) awaitingConfirm = true;
       } else if (ev.type === "notice") {
         hasVisibleOutput = true;
+        committed = true;
         resetTextSegment();
         botContainer.appendChild(renderAgentNoticeEl(ev));
       } else if (ev.type === "error") {
         hasVisibleOutput = true;
+        hasError = true;
+        if (ev.code) errorCode = String(ev.code);
         const errBox = document.createElement("div");
         errBox.className = "agent-bot-err";
         errBox.textContent = ev.message || "发生错误";
@@ -319,34 +390,56 @@ async function consumeAgentSSE(path, payload, botContainer) {
 
     while (true) {
       const { value, done } = await reader.read();
+      if (isStaleEpoch()) {
+        aborted = true;
+        try { await reader.cancel(); } catch (_) {}
+        break;
+      }
       if (done) break;
-      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       let sepIdx;
       while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
         const frame = buf.slice(0, sepIdx);
         buf = buf.slice(sepIdx + 2);
         processFrame(frame);
+        if (isStaleEpoch()) break;
+      }
+      if (isStaleEpoch()) {
+        aborted = true;
+        try { await reader.cancel(); } catch (_) {}
+        break;
       }
     }
-    const tail = (buf + decoder.decode()).replace(/\r\n/g, "\n").trim();
-    if (tail) {
-      for (const part of tail.split("\n\n")) {
-        processFrame(part);
+    if (!isStaleEpoch()) {
+      const tail = (buf + decoder.decode()).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+      if (tail) {
+        for (const part of tail.split("\n\n")) {
+          processFrame(part);
+        }
       }
     }
-    if (!aborted && !hasVisibleOutput) {
+    if (!aborted && !isStaleEpoch() && !hasVisibleOutput) {
+      hasError = true;
       const errBox = document.createElement("div");
       errBox.className = "agent-bot-err";
       errBox.textContent = "模型未返回任何内容，请检查接口地址（Base URL）、API Key 或所选模型兼容性。";
       botContainer.appendChild(errBox);
-    }
-  } catch (err) {
-    if (err.name === "AbortError") {
-      aborted = true;
-    } else {
+    } else if (!aborted && !isStaleEpoch() && !receivedDone && !hasError) {
+      hasError = true;
       const errBox = document.createElement("div");
       errBox.className = "agent-bot-err";
-      errBox.textContent = err.message;
+      errBox.textContent = "连接已意外中断，本轮响应未完整结束。";
+      botContainer.appendChild(errBox);
+    }
+  } catch (err) {
+    if (err?.name === "AbortError" || isStaleEpoch()) {
+      aborted = true;
+    } else {
+      hasError = true;
+      if (err?.code && !errorCode) errorCode = String(err.code);
+      const errBox = document.createElement("div");
+      errBox.className = "agent-bot-err";
+      errBox.textContent = err?.message || "发生错误";
       botContainer.appendChild(errBox);
     }
   } finally {
@@ -360,28 +453,48 @@ async function consumeAgentSSE(path, payload, botContainer) {
         if (sub && (!sub.textContent || sub.textContent === "执行中…")) sub.textContent = "已中断";
       }
     }
-    if (!aborted && hasVisibleOutput && !awaitingConfirm) {
+    if (!aborted && !isStaleEpoch() && hasVisibleOutput && !awaitingConfirm) {
       attachAgentBotMeta(botContainer, {
         durationMs: performance.now() - turnStartMs,
         model: agentState.modelLabel || agentState.model,
         ts: new Date().toISOString(),
       });
     }
+    if (!awaitingConfirm && !agentState.pendingTakeover && agentState.pausedForTakeoverPid && !isStaleEpoch()) {
+      const staleTakeoverPid = agentState.pausedForTakeoverPid;
+      agentState.pausedForTakeoverPid = "";
+      syncAgentMonitorChrome();
+      if (typeof window._syncLiveStageAiAura === "function") {
+        window._syncLiveStageAiAura(staleTakeoverPid, 0);
+      }
+    }
     if (agentState.abortCtrl === ctrl) {
       agentState.abortCtrl = null;
       setAgentStreaming(false);
       clearAllAiActing(aborted ? 0 : 650);
-      if (!aborted && !awaitingConfirm && agentState.queuedPrompt) {
+      if (!aborted && !awaitingConfirm && !hasError && receivedDone && !isStaleEpoch() && agentState.queuedPrompt) {
         const nextQueued = String(agentState.queuedPrompt).trim();
         agentState.queuedPrompt = "";
         renderAgentQueueBar();
         if (nextQueued) {
-          setTimeout(() => sendAgentPrompt(nextQueued), 60);
+          setTimeout(() => {
+            if ((agentState.sessionEpoch || 0) !== startEpoch) return;
+            sendAgentPrompt(nextQueued);
+          }, 60);
         }
       }
     }
-    scrollAgentBottom();
+    if (!isStaleEpoch()) scrollAgentBottom();
   }
+  return {
+    ok: !hasError && receivedDone && !aborted,
+    aborted,
+    hasError,
+    receivedDone,
+    confirmed,
+    committed,
+    errorCode,
+  };
 }
 
 function syncAgentComposerInputState() {
@@ -466,7 +579,7 @@ async function sendAgentPrompt(customText, turnOpts = null) {
   timeline.appendChild(botBox);
   scrollAgentBottom();
 
-  await consumeAgentSSE("/agent/chat", {
+  const streamRes = await consumeAgentSSE("/agent/chat", {
     message: text,
     session_id: agentState.sessionId,
     mode: agentState.mode,
@@ -478,14 +591,25 @@ async function sendAgentPrompt(customText, turnOpts = null) {
     attached_media: sentMedia,
     workspace: localStorage.getItem("moltskin.ws_mode") || "base",
   }, botBox);
+  if (streamRes && !streamRes.committed) {
+    uTurn.dataset.uncommitted = "1";
+  }
 }
 
 async function rewindAgentToUserTurn(userTurnEl, { resend = false } = {}) {
   const timeline = $("agentTimeline");
   if (!timeline || !userTurnEl) return;
   const allUserTurns = [...timeline.querySelectorAll(":scope > .agent-turn-user")];
-  const turnIdx = allUserTurns.indexOf(userTurnEl);
-  if (turnIdx < 0) return;
+  const rawIdx = allUserTurns.indexOf(userTurnEl);
+  if (rawIdx < 0) return;
+  const committedTurns = allUserTurns.filter((el) => el.dataset.uncommitted !== "1");
+  let backendTurnIdx = -1;
+  if (userTurnEl.dataset.uncommitted !== "1") {
+    backendTurnIdx = committedTurns.indexOf(userTurnEl);
+  } else {
+    const firstCommittedAfter = allUserTurns.slice(rawIdx + 1).find((el) => el.dataset.uncommitted !== "1");
+    if (firstCommittedAfter) backendTurnIdx = committedTurns.indexOf(firstCommittedAfter);
+  }
   const payload = userTurnEl._turnPayload || {
     text: (userTurnEl.querySelector(".agent-msg-user-text")?.textContent || "").trim(),
     pinned: [],
@@ -493,14 +617,15 @@ async function rewindAgentToUserTurn(userTurnEl, { resend = false } = {}) {
     media: [],
   };
 
+  if (typeof clearPendingSessionUI === "function") clearPendingSessionUI({ bumpEpoch: true });
   if (agentState.streaming) {
     await stopAgentStream();
   }
-  if (agentState.sessionId) {
+  if (agentState.sessionId && backendTurnIdx >= 0) {
     try {
       await api("/agent/rewind", {
         method: "POST",
-        body: JSON.stringify({ session_id: agentState.sessionId, turn_index: turnIdx }),
+        body: JSON.stringify({ session_id: agentState.sessionId, turn_index: backendTurnIdx }),
       });
     } catch (err) {
       toast(err.message || "回退对话失败", true);
@@ -639,11 +764,8 @@ $("agentTimeline")?.addEventListener("click", async (e) => {
 $("agentTimeline")?.addEventListener("dblclick", (e) => {
   const bubble = e.target.closest(".agent-msg-user");
   if (!bubble || e.target.closest("a, button")) return;
-  const sel = window.getSelection?.()?.toString?.() || "";
-  if (sel.trim().length > 0 && !agentState.streaming) {
-    // Allow normal double-click word selection unless user double-clicked empty padding; wait: keep explicit undo icon clean, only trigger on Alt+dblclick so normal text selection is never hijacked!
-    if (!e.altKey) return;
-  }
+  // Require Alt+dblclick so normal text selection or accidental double-clicks during streaming never rewind the turn.
+  if (!e.altKey) return;
   const turnEl = bubble.closest(".agent-turn-user");
   if (turnEl) rewindAgentToUserTurn(turnEl, { resend: false });
 });

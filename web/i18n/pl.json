@@ -5973,7 +5973,16 @@
     "Responses 协议": "Protokół Responses",
     "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Ręcznie skonfiguruj dowolną bramkę zgodną z OpenAI / Responses / Anthropic",
     "OpenAI Responses 中转": "Relay OpenAI Responses",
-    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Natywny relay OpenAI /v1/responses i kanały GPT-5/6"
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Natywny relay OpenAI /v1/responses i kanały GPT-5/6",
+    "连接已意外中断，本轮响应未完整结束。": "Połączenie zostało nieoczekiwanie przerwane; ta odpowiedź nie została ukończona.",
+    "服务端返回了非流式响应": "Serwer zwrócił odpowiedź niestrumieniową",
+    "当前浏览器环境不支持流式响应读取": "Bieżące środowisko przeglądarki nie obsługuje strumieniowego odczytu odpowiedzi",
+    "提交中…": "Wysyłanie…",
+    "确认已过期": "Potwierdzenie wygasło",
+    "切换模型失败": "Nie udało się przełączyć modelu",
+    "正在暂停 AI…": "Wstrzymywanie AI…",
+    "暂停中…": "Wstrzymywanie…",
+    "按住 Alt 双击可回退并重新编辑": "Przytrzymaj Alt i kliknij dwukrotnie, aby cofnąć i edytować ponownie"
   },
   "tpl": [
     [

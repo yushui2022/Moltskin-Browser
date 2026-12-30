@@ -496,14 +496,14 @@ function toast(msg, isErr = false) {
 }
 
 /* ---------------- api ---------------- */
-async function api(path, options = {}, _retriedAuth = false) {
+async function authedFetch(path, options = {}, _retriedAuth = false) {
   const headers = new Headers(options.headers);
   const usedDefaultAuth = !headers.has("Authorization");
   if (usedDefaultAuth) headers.set("Authorization", "Bearer " + TOKEN);
   if (options.body instanceof FormData) {
     // The browser generates the multipart boundary together with the body.
     headers.delete("Content-Type");
-  } else if (!headers.has("Content-Type")) {
+  } else if (!(options.body instanceof Blob) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const res = await fetch("/api/v1" + path, {
@@ -517,9 +517,15 @@ async function api(path, options = {}, _retriedAuth = false) {
     window.__MOLTSKIN_API_TOKEN__ = "";
     const fresh = _promptLanApiToken("Moltskin API token rejected (401). Enter a valid API token:");
     if (fresh) {
-      return api(path, options, true);
+      return authedFetch(path, options, true);
     }
   }
+  return res;
+}
+window.authedFetch = authedFetch;
+
+async function api(path, options = {}, _retriedAuth = false) {
+  const res = await authedFetch(path, options, _retriedAuth);
   let body = null;
   try { body = await res.json(); } catch (_) { /* 空响应 */ }
   if (!res.ok || (body && body.error)) {

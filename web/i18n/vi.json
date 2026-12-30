@@ -5973,7 +5973,16 @@
     "Responses 协议": "Giao thức Responses",
     "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Cấu hình thủ công mọi cổng tương thích OpenAI / Responses / Anthropic",
     "OpenAI Responses 中转": "Chuyển tiếp OpenAI Responses",
-    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Chuyển tiếp giao thức gốc OpenAI /v1/responses & tuyến GPT-5/6"
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Chuyển tiếp giao thức gốc OpenAI /v1/responses & tuyến GPT-5/6",
+    "连接已意外中断，本轮响应未完整结束。": "Kết nối bị gián đoạn đột ngột; phản hồi này chưa hoàn tất.",
+    "服务端返回了非流式响应": "Máy chủ trả về phản hồi không phải luồng",
+    "当前浏览器环境不支持流式响应读取": "Môi trường trình duyệt hiện tại không hỗ trợ đọc phản hồi dạng luồng",
+    "提交中…": "Đang gửi…",
+    "确认已过期": "Xác nhận đã hết hạn",
+    "切换模型失败": "Chuyển đổi mô hình thất bại",
+    "正在暂停 AI…": "Đang tạm dừng AI…",
+    "暂停中…": "Đang tạm dừng…",
+    "按住 Alt 双击可回退并重新编辑": "Giữ Alt và nhấp đúp để quay lại và chỉnh sửa lại"
   },
   "tpl": [
     [

@@ -353,15 +353,31 @@ window._syncLiveStageAiAura = function _syncLiveStageAiAura(profileId, pulseMs =
       const p = (state.profiles || []).find((x) => x.id === profileId);
       if (titleEl) titleEl.textContent = p ? p.name : "Moltskin Agent";
       if (isPausedHere) {
-        if (txt) txt.textContent = "人工接管中 · AI 已暂停";
-        if (takeBtn) {
-          takeBtn.textContent = "交还 AI 继续";
-          takeBtn.dataset.mode = "resume";
+        const takeoverReady = Boolean(
+          agentState.pendingTakeover
+          && (!agentState.pendingTakeover.profile_id || agentState.pendingTakeover.profile_id === profileId)
+          && !agentState.streaming
+        );
+        if (takeoverReady) {
+          if (txt) txt.textContent = "人工接管中 · AI 已暂停";
+          if (takeBtn) {
+            takeBtn.textContent = "交还 AI 继续";
+            takeBtn.disabled = false;
+            takeBtn.dataset.mode = "resume";
+          }
+        } else {
+          if (txt) txt.textContent = "正在暂停 AI…";
+          if (takeBtn) {
+            takeBtn.textContent = "暂停中…";
+            takeBtn.disabled = true;
+            takeBtn.dataset.mode = "pausing";
+          }
         }
       } else {
         if (txt) txt.textContent = "Agent 正在控制";
         if (takeBtn) {
           takeBtn.textContent = "接管";
+          takeBtn.disabled = false;
           takeBtn.dataset.mode = "pause";
         }
       }
@@ -379,10 +395,10 @@ window._syncLiveStageAiAura = function _syncLiveStageAiAura(profileId, pulseMs =
 $("liveAiTakeoverBtn")?.addEventListener("click", async () => {
   const btn = $("liveAiTakeoverBtn");
   const pid = liveViewState.profileId;
+  if (btn?.disabled || btn?.dataset.mode === "pausing") return;
   if (btn?.dataset.mode === "resume") {
-    agentState.pausedForTakeoverPid = "";
-    if (typeof window._resumeAgentTakeover === "function") {
-      window._resumeAgentTakeover("");
+    if (agentState.pendingTakeover && typeof window._resumeAgentTakeover === "function") {
+      await window._resumeAgentTakeover("");
     }
     window._syncLiveStageAiAura(pid, 0);
     return;
@@ -417,13 +433,18 @@ $("liveAiTakeoverBtn")?.addEventListener("click", async () => {
   $("liveViewCanvas")?.focus({ preventScroll: true });
 });
 
-$("liveAiStopBtn")?.addEventListener("click", () => {
-  agentState.pausedForTakeoverPid = "";
-  if (agentState.pendingTakeover && typeof agentState.pendingTakeover.cancel === "function") {
-    agentState.pendingTakeover.cancel();
+$("liveAiStopBtn")?.addEventListener("click", async () => {
+  const hasPendingTakeover = Boolean(
+    agentState.pendingTakeover && typeof agentState.pendingTakeover.cancel === "function"
+  );
+  if (hasPendingTakeover) {
+    await agentState.pendingTakeover.cancel();
+  } else {
+    agentState.pausedForTakeoverPid = "";
+    if (agentState.streaming && typeof stopAgentStream === "function") {
+      await stopAgentStream();
+    }
   }
-  const stopBtn = $("agentStopBtn");
-  if (stopBtn && !stopBtn.hidden) stopBtn.click();
   const stg = $("liveStage");
   if (stg) {
     clearTimeout(stg._aiAuraTimer);
@@ -432,7 +453,7 @@ $("liveAiStopBtn")?.addEventListener("click", () => {
     if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, false);
   }
   const pill = $("liveStageAiPill");
-  if (pill) {
+  if (pill && !agentState.pendingTakeover) {
     pill.classList.remove("is-paused");
     pill.hidden = true;
   }

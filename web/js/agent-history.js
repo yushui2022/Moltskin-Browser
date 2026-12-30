@@ -278,6 +278,7 @@ historyList.addEventListener("submit", async event => {
     }
     if (id === agentState.sessionId) {
       agentState.title = updated?.title || nextTitle;
+      syncAgentModeUI();
     }
     renamingThreadId = null;
     renderThreadHistory();
@@ -387,13 +388,10 @@ async function loadSavedAgentThread(threadId) {
   try {
     const data = await api(`/agent/threads/${encodeURIComponent(threadId)}`);
     if (selection !== historySelection || agentState.streaming) return;
+    if (typeof clearPendingSessionUI === "function") clearPendingSessionUI({ bumpEpoch: true });
     agentState.sessionId = data.id;
     agentState.title = data.title || "新对话";
     agentState.pinnedIds = Array.isArray(data.scope_profiles) ? data.scope_profiles : [];
-    agentState.pendingTakeover = null;
-    agentState.pausedForTakeoverPid = "";
-    agentState.queuedPrompt = "";
-    if (typeof window.renderAgentQueueBar === "function") window.renderAgentQueueBar();
     syncAgentModeUI();
     renderPinnedWindowChips();
     const timeline = $("agentTimeline");
@@ -1002,18 +1000,16 @@ $("agentModelSelect").onchange = async (e) => {
     setTimeout(() => window.openAiProviderEditor?.("", { openPresets: true }), 80);
     return;
   }
+  const prevProvider = agentState.provider;
+  const prevModel = agentState.model;
   try {
     const cfg = await api("/agent/config", { method: "PUT", body: JSON.stringify({ model: rawVal }) });
     applyAgentConfigPayload(cfg);
-  } catch (_) {
-    if (rawVal.includes("::")) {
-      const [prov, mod] = rawVal.split("::", 2);
-      agentState.provider = prov;
-      agentState.model = mod;
-    } else {
-      agentState.model = rawVal;
-    }
+  } catch (err) {
+    agentState.provider = prevProvider;
+    agentState.model = prevModel;
     syncAgentModeUI();
+    toast(err?.message || "切换模型失败", true);
   }
 };
 
@@ -1047,8 +1043,10 @@ function collectAgentFormPayload(scope) {
   const provObj = findAgentProvider(prov);
   const isCustomProv = isCustomAgentProvider(provObj);
   const modVal = $(isSettings ? "sDeepseekModel" : "agentQuickModel")?.value || "";
+  const customWrap = $(isSettings ? "sAgentCustomModelWrap" : "agentQuickCustomModelWrap");
+  const customVisible = customWrap ? !customWrap.hidden : true;
   const customMod = ($(isSettings ? "sAgentCustomModel" : "agentQuickCustomModel")?.value || "").trim();
-  const useCustom = modVal === "__custom__" || (isCustomProv && Boolean(customMod));
+  const useCustom = modVal === "__custom__" || (isCustomProv && customVisible && Boolean(customMod));
   const finalModel = useCustom ? customMod : modVal;
   if (!finalModel) {
     throw new Error("请填写自定义模型名称（Model ID）");
@@ -1194,6 +1192,7 @@ $("sFetchModelsBtn").onclick = (e) => fetchAgentModelsFrom("settings", e.current
 
 $("agentResetBtn").onclick = async () => {
   ++historySelection;
+  if (typeof clearPendingSessionUI === "function") clearPendingSessionUI({ bumpEpoch: true });
   if (agentState.streaming) await stopAgentStream();
   try {
     const res = await api("/agent/reset", { method: "POST", body: JSON.stringify({ session_id: agentState.sessionId }) });
@@ -1206,11 +1205,6 @@ $("agentResetBtn").onclick = async () => {
   agentState.attachedEndpoints = [];
   agentState.attachedMedia = [];
   if (typeof renderPinnedWindowChips === "function") renderPinnedWindowChips();
-  agentState.awaitingConfirmPids.clear();
-  agentState.pendingTakeover = null;
-  agentState.pausedForTakeoverPid = "";
-  agentState.queuedPrompt = "";
-  if (typeof window.renderAgentQueueBar === "function") window.renderAgentQueueBar();
   agentState.windowFrames.clear();
   agentState.activeMonitorPid = "";
   agentState.userChoseSingle = false;

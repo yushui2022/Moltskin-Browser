@@ -63,7 +63,7 @@ function buildAgentUserTurnEl({ text = "", pinned = [], endpoints = [], media = 
 
   const bubble = document.createElement("div");
   bubble.className = "agent-msg-user";
-  bubble.title = "双击可回退并重新编辑";
+  bubble.title = "按住 Alt 双击可回退并重新编辑";
   const pins = wrap._turnPayload.pinned;
   const eps = wrap._turnPayload.endpoints;
   const mediaParts = renderAgentUserMediaHtml(wrap._turnPayload.media);
@@ -368,14 +368,16 @@ function toggleVoiceDictation() {
 }
 
 async function stopAgentStream() {
-  if (voiceState.recording) {
+  if (voiceState.recording && !agentState.streaming) {
     stopVoiceDictation();
     return;
   }
+  if (voiceState.recording) stopVoiceDictation();
   if (agentState.abortCtrl) {
     agentState.abortCtrl.abort();
     agentState.abortCtrl = null;
   }
+  if (typeof clearAllAiActing === "function") clearAllAiActing(0);
   if (agentState.sessionId) {
     try { await api("/agent/stop", { method: "POST", body: JSON.stringify({ session_id: agentState.sessionId }) }); } catch (_) {}
   }
@@ -556,10 +558,9 @@ function agentStepSummary(ev) {
 
 async function downloadAgentDataset(fmt, card) {
   try {
-    const res = await fetch("/api/v1/agent/export-data", {
+    const res = await authedFetch("/agent/export-data", {
       method: "POST",
       headers: {
-        "Authorization": "Bearer " + TOKEN,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -815,42 +816,75 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       </div>`;
 
     let takeoverResolved = false;
+    let takeoverInFlight = false;
     const resolveTakeover = async (approved, noteOverride) => {
-      if (takeoverResolved || agentState.streaming || card.dataset.superseded === "1") return;
-      takeoverResolved = true;
-      card.dataset.resolved = "1";
+      if (takeoverResolved || takeoverInFlight || agentState.streaming || card.dataset.superseded === "1") return;
+      takeoverInFlight = true;
       const noteInput = card.querySelector("[data-takeover-note]");
       const note = typeof noteOverride === "string" && noteOverride.trim()
         ? noteOverride.trim()
         : (noteInput?.value || "").trim();
+      const clickedBtn = card.querySelector(approved ? '[data-cfm="yes"]' : '[data-cfm="no"]');
+      const origClickedText = clickedBtn ? clickedBtn.textContent : "";
+      if (clickedBtn) clickedBtn.textContent = "提交中…";
       if (noteInput) noteInput.disabled = true;
       card.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-      if (agentState.pendingTakeover?.confirm_id === ev.confirm_id) {
-        agentState.pendingTakeover = null;
-      }
-      agentState.pausedForTakeoverPid = "";
-      agentState.awaitingConfirmPids.clear();
-      syncAgentMonitorChrome();
-      card.querySelector(".agent-confirm-btns").innerHTML = approved
-        ? agentResolvedHtml(true, note ? `已交还 AI 继续（${note}）` : "已交还 AI 继续")
-        : agentResolvedHtml(false, "已中止当前任务");
-      await consumeAgentSSE("/agent/confirm", {
+      const finalizeResolved = (okFlag, labelText) => {
+        if (takeoverResolved) return;
+        takeoverResolved = true;
+        card.dataset.resolved = "1";
+        if (agentState.pendingTakeover?.confirm_id === ev.confirm_id) {
+          agentState.pendingTakeover = null;
+        }
+        agentState.pausedForTakeoverPid = "";
+        agentState.awaitingConfirmPids.clear();
+        syncAgentMonitorChrome();
+        if (targetPid && typeof window._syncLiveStageAiAura === "function") {
+          window._syncLiveStageAiAura(targetPid, 0);
+        }
+        const foot = card.querySelector(".agent-confirm-btns");
+        if (foot) foot.innerHTML = agentResolvedHtml(okFlag, labelText);
+      };
+      const resolvedText = approved
+        ? (note ? `已交还 AI 继续（${note}）` : "已交还 AI 继续")
+        : "已中止当前任务";
+      const res = await consumeAgentSSE("/agent/confirm", {
         session_id: agentState.sessionId,
         confirm_id: ev.confirm_id,
         approved,
         reject_note: note || undefined,
         mode: agentState.mode,
         input_mode: agentState.inputMode,
-      }, botContainer);
+      }, botContainer, {
+        onConfirmResolved: () => finalizeResolved(approved, resolvedText),
+      });
+      takeoverInFlight = false;
+      if (takeoverResolved || res?.confirmed) return;
+      if (res?.errorCode === "CONFIRM_EXPIRED") {
+        finalizeResolved(false, "确认已过期");
+        return;
+      }
+      if (card.isConnected && card.dataset.superseded !== "1") {
+        if (clickedBtn) clickedBtn.textContent = origClickedText;
+        if (noteInput) noteInput.disabled = false;
+        card.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+        agentState.pausedForTakeoverPid = targetPid;
+        agentState.pendingTakeover = takeoverHandle;
+        syncAgentMonitorChrome();
+        if (targetPid && typeof window._syncLiveStageAiAura === "function") {
+          window._syncLiveStageAiAura(targetPid, 0);
+        }
+      }
     };
 
-    agentState.pausedForTakeoverPid = targetPid;
-    agentState.pendingTakeover = {
+    const takeoverHandle = {
       confirm_id: ev.confirm_id,
       profile_id: targetPid,
       submit: (noteText) => resolveTakeover(true, noteText),
       cancel: () => resolveTakeover(false, ""),
     };
+    agentState.pausedForTakeoverPid = targetPid;
+    agentState.pendingTakeover = takeoverHandle;
     window._resumeAgentTakeover = (noteText) => {
       if (agentState.pendingTakeover?.submit) {
         return agentState.pendingTakeover.submit(noteText);
@@ -909,25 +943,49 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     updateCount();
 
     let pickerResolved = false;
+    let pickerInFlight = false;
     const submitPicker = async (approved) => {
-      if (pickerResolved || agentState.streaming || card.dataset.superseded === "1") return;
+      if (pickerResolved || pickerInFlight || agentState.streaming || card.dataset.superseded === "1") return;
       const selected = [...card.querySelectorAll("input:checked")].map((i) => i.value);
       if (approved && !selected.length) return toast("请至少勾选 1 个目标窗口", true);
-      pickerResolved = true;
-      card.dataset.resolved = "1";
-      card.querySelectorAll("input").forEach((i) => { i.disabled = true; });
+      pickerInFlight = true;
+      const clickedBtn = card.querySelector(approved ? '[data-cfm="yes"]' : '[data-cfm="no"]');
+      const origClickedText = clickedBtn ? clickedBtn.textContent : "";
+      if (clickedBtn) clickedBtn.textContent = "提交中…";
+      card.querySelectorAll("input, button").forEach((el) => { el.disabled = true; });
       const pickedName = (candidates.find((c) => c.id === selected[0]) || {}).name || "";
-      card.querySelector(".agent-confirm-btns").innerHTML = approved
-        ? agentResolvedHtml(true, isScrape ? `使用窗口：${pickedName}` : `已选定 ${selected.length} 个窗口`)
-        : agentResolvedHtml(false, "已取消");
-      await consumeAgentSSE("/agent/confirm", {
+      const resolvedText = approved
+        ? (isScrape ? `使用窗口：${pickedName}` : `已选定 ${selected.length} 个窗口`)
+        : "已取消";
+      const finalizePicker = (okFlag, labelText) => {
+        if (pickerResolved) return;
+        pickerResolved = true;
+        card.dataset.resolved = "1";
+        card.querySelectorAll("input").forEach((i) => { i.disabled = true; });
+        const foot = card.querySelector(".agent-confirm-btns");
+        if (foot) foot.innerHTML = agentResolvedHtml(okFlag, labelText);
+      };
+      const res = await consumeAgentSSE("/agent/confirm", {
         session_id: agentState.sessionId,
         confirm_id: ev.confirm_id,
         approved,
         selected_profile_ids: selected,
         mode: agentState.mode,
         input_mode: agentState.inputMode,
-      }, botContainer);
+      }, botContainer, {
+        onConfirmResolved: () => finalizePicker(approved, resolvedText),
+      });
+      pickerInFlight = false;
+      if (pickerResolved || res?.confirmed) return;
+      if (res?.errorCode === "CONFIRM_EXPIRED") {
+        finalizePicker(false, "确认已过期");
+        return;
+      }
+      if (card.isConnected && card.dataset.superseded !== "1") {
+        if (clickedBtn) clickedBtn.textContent = origClickedText;
+        card.querySelectorAll("input, button").forEach((el) => { el.disabled = false; });
+        updateCount();
+      }
     };
     card.querySelector('[data-cfm="yes"]').onclick = () => submitPicker(true);
     card.querySelector('[data-cfm="no"]').onclick = () => submitPicker(false);
@@ -1113,12 +1171,18 @@ function buildInteractiveConfirmCard(ev, botContainer) {
   });
 
   let isResolved = false;
+  let isInFlight = false;
   const onKeyShortcut = (e) => {
     if (isResolved || !card.isConnected || card.dataset.superseded === "1") {
       document.removeEventListener("keydown", onKeyShortcut);
       return;
     }
-    if (!agentState.open || agentState.streaming) return;
+    if (!agentState.open || agentState.streaming || isInFlight) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (document.querySelector("dialog[open]")) return;
+    const dock = $("agentDock");
+    const active = document.activeElement;
+    if (!dock || (active && active !== document.body && !dock.contains(active))) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       resolveCard(true);
@@ -1127,7 +1191,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
   document.addEventListener("keydown", onKeyShortcut);
 
   const resolveCard = async (approved) => {
-    if (isResolved || agentState.streaming || card.dataset.superseded === "1") return;
+    if (isResolved || isInFlight || agentState.streaming || card.dataset.superseded === "1") return;
     const selectedPids = winChks.length
       ? winChks.filter((c) => c.checked).map((c) => c.value)
       : undefined;
@@ -1150,14 +1214,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         save: sEl ? Boolean(sEl.checked) : true,
         submit: subEl ? Boolean(subEl.checked) : false,
       };
-      if (pEl) pEl.value = "";
     });
-
-    isResolved = true;
-    card.dataset.resolved = "1";
-    document.removeEventListener("keydown", onKeyShortcut);
-    agentState.awaitingConfirmPids.clear();
-    syncAgentMonitorChrome();
 
     const trustChk = card.querySelector("[data-trust-session]");
     const trustSession = Boolean(approved && trustChk && trustChk.checked);
@@ -1167,16 +1224,34 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       overrides[ta.dataset.draftKey] = ta.value;
       ta.readOnly = true;
     });
-    card.querySelectorAll("input, button.agent-mini-btn").forEach((el) => {
+
+    isInFlight = true;
+    const clickedBtn = card.querySelector(approved ? '[data-cfm="yes"]' : '[data-cfm="no"]');
+    const clickedLabelEl = (approved && clickedBtn?.querySelector("[data-approve-lbl]")) || clickedBtn;
+    const origClickedText = clickedLabelEl ? clickedLabelEl.textContent : "";
+    if (clickedLabelEl) clickedLabelEl.textContent = "提交中…";
+    card.querySelectorAll("input, button").forEach((el) => {
       el.disabled = true;
     });
 
     const resolvedLabel = approved
       ? `已批准执行${selectedPids ? ` (${selectedPids.length} 窗)` : ""}${trustSession ? " · 本对话免审" : ""}`
       : "已取消";
-    card.querySelector(".agent-confirm-btns").innerHTML = agentResolvedHtml(approved, resolvedLabel);
+    const finalizeGate = (okFlag, labelText) => {
+      if (isResolved) return;
+      isResolved = true;
+      card.dataset.resolved = "1";
+      document.removeEventListener("keydown", onKeyShortcut);
+      card.querySelectorAll("[data-cred-pass]").forEach((pEl) => { pEl.value = ""; });
+      card.querySelectorAll("textarea[data-draft-key]").forEach((ta) => { ta.readOnly = true; });
+      card.querySelectorAll("input, button.agent-mini-btn").forEach((el) => { el.disabled = true; });
+      agentState.awaitingConfirmPids.clear();
+      syncAgentMonitorChrome();
+      const foot = card.querySelector(".agent-confirm-btns");
+      if (foot) foot.innerHTML = agentResolvedHtml(okFlag, labelText);
+    };
 
-    await consumeAgentSSE("/agent/confirm", {
+    const res = await consumeAgentSSE("/agent/confirm", {
       session_id: agentState.sessionId,
       confirm_id: ev.confirm_id,
       approved,
@@ -1186,7 +1261,25 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       trust_session: trustSession,
       mode: agentState.mode,
       input_mode: agentState.inputMode,
-    }, botContainer);
+    }, botContainer, {
+      onConfirmResolved: () => finalizeGate(approved, resolvedLabel),
+    });
+    isInFlight = false;
+    if (isResolved || res?.confirmed) return;
+    if (res?.errorCode === "CONFIRM_EXPIRED") {
+      finalizeGate(false, "确认已过期");
+      return;
+    }
+    if (card.isConnected && card.dataset.superseded !== "1") {
+      if (clickedLabelEl) clickedLabelEl.textContent = origClickedText;
+      card.querySelectorAll("textarea[data-draft-key]").forEach((ta) => { ta.readOnly = false; });
+      card.querySelectorAll("input, button").forEach((el) => { el.disabled = false; });
+      if (winChks.length) {
+        const checkedCnt = winChks.filter((c) => c.checked).length;
+        const yesBtn = card.querySelector('[data-cfm="yes"]');
+        if (yesBtn) yesBtn.disabled = checkedCnt === 0;
+      }
+    }
   };
   card.querySelector('[data-cfm="yes"]').onclick = () => resolveCard(true);
   card.querySelector('[data-cfm="no"]').onclick = () => resolveCard(false);

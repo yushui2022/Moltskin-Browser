@@ -392,7 +392,7 @@ function _handleAiCursorPacket(pid, msg) {
   if (!pid || !msg) return;
   let st = agentMonitorStreams.get(pid);
   if (!st) {
-    st = { ws: null, connecting: false, retryTimer: null, idleTimer: null, objUrl: "", prevObjUrl: "", vw: msg.vw || 1280, vh: msg.vh || 800, lastCursor: null };
+    st = { ws: null, connecting: false, connectSeq: 0, retryTimer: null, idleTimer: null, objUrl: "", prevObjUrl: "", vw: msg.vw || 1280, vh: msg.vh || 800, lastCursor: null };
     agentMonitorStreams.set(pid, st);
   }
   st.lastCursor = { ...msg, ts: Date.now() };
@@ -452,6 +452,8 @@ function _applyMonitorFrameUrl(pid, imgUrl) {
 function teardownMonitorStream(pid, opts = {}) {
   const st = agentMonitorStreams.get(pid);
   if (!st) return;
+  st.connectSeq = (st.connectSeq || 0) + 1;
+  st.connecting = false;
   clearTimeout(st.retryTimer);
   clearTimeout(st.idleTimer);
   if (st.ws) {
@@ -543,9 +545,10 @@ async function ensureMonitorLiveStream(pid) {
     return;
   }
   if (!st) {
-    st = { ws: null, connecting: false, status: "connecting", retryTimer: null, idleTimer: null, objUrl: "", prevObjUrl: "", vw: 1280, vh: 800, lastCursor: null };
+    st = { ws: null, connecting: false, connectSeq: 0, status: "connecting", retryTimer: null, idleTimer: null, objUrl: "", prevObjUrl: "", vw: 1280, vh: 800, lastCursor: null };
     agentMonitorStreams.set(pid, st);
   }
+  const mySeq = (st.connectSeq = (st.connectSeq || 0) + 1);
   st.connecting = true;
   st.status = "connecting";
   clearTimeout(st.retryTimer);
@@ -556,7 +559,7 @@ async function ensureMonitorLiveStream(pid) {
       body: JSON.stringify({ width: 0, height: 0, passive: true }),
     });
     const curSt = agentMonitorStreams.get(pid);
-    if (!curSt) return;
+    if (!curSt || curSt !== st || curSt.connectSeq !== mySeq) return;
     if (sess?.url || Array.isArray(sess?.tabs)) {
       _updateMonitorUrlMeta(pid, sess.url || "", Array.isArray(sess.tabs) ? sess.tabs.length : 0);
     }
@@ -567,10 +570,18 @@ async function ensureMonitorLiveStream(pid) {
     _armMonitorStreamIdle(pid, 55000);
 
     ws.onopen = () => {
+      if (agentMonitorStreams.get(pid) !== curSt || curSt.connectSeq !== mySeq || curSt.ws !== ws) {
+        try { ws.close(); } catch (_) {}
+        return;
+      }
       curSt.status = "live";
       syncAgentMonitorChrome();
     };
     ws.onmessage = (ev) => {
+      if (agentMonitorStreams.get(pid) !== curSt || curSt.connectSeq !== mySeq || curSt.ws !== ws) {
+        try { ws.close(); } catch (_) {}
+        return;
+      }
       if (ev.data instanceof ArrayBuffer) {
         const buf = ev.data;
         if (buf.byteLength < 8) return;
@@ -612,6 +623,7 @@ async function ensureMonitorLiveStream(pid) {
       }
     };
     ws.onclose = () => {
+      if (agentMonitorStreams.get(pid) !== curSt || curSt.connectSeq !== mySeq) return;
       if (curSt.ws === ws) curSt.ws = null;
       curSt.status = "paused";
       syncAgentMonitorChrome();
@@ -622,7 +634,7 @@ async function ensureMonitorLiveStream(pid) {
     ws.onerror = () => {};
   } catch (_) {
     const curSt = agentMonitorStreams.get(pid);
-    if (!curSt) return;
+    if (!curSt || curSt !== st || curSt.connectSeq !== mySeq) return;
     curSt.connecting = false;
     curSt.status = "paused";
     syncAgentMonitorChrome();

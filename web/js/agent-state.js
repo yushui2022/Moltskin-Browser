@@ -163,6 +163,7 @@ const agentState = {
   focus: false,
   _wideInit: false,
   monitorHiddenByUser: false,
+  sessionEpoch: 0,
   sessionId: "",
   title: "新对话",
   mode: "confirm_account",
@@ -201,6 +202,28 @@ const agentState = {
   aiHoldTimers: new Map(),  // profile_id -> timeout id
   awaitingConfirmPids: new Set(),
 };
+
+function clearPendingSessionUI({ bumpEpoch = true } = {}) {
+  if (bumpEpoch) agentState.sessionEpoch = (agentState.sessionEpoch || 0) + 1;
+  agentState.queuedPrompt = "";
+  if (typeof window.renderAgentQueueBar === "function") window.renderAgentQueueBar();
+  const prevTakeoverPid = agentState.pausedForTakeoverPid;
+  agentState.awaitingConfirmPids.clear();
+  agentState.pendingTakeover = null;
+  agentState.pausedForTakeoverPid = "";
+  if (typeof syncAgentMonitorChrome === "function") syncAgentMonitorChrome();
+  if (prevTakeoverPid && typeof window._syncLiveStageAiAura === "function") {
+    window._syncLiveStageAiAura(prevTakeoverPid, 0);
+  }
+  document.querySelectorAll("#agentTimeline .agent-confirm-card").forEach((c) => {
+    if (!c.dataset.resolved) {
+      c.dataset.superseded = "1";
+      c.querySelectorAll("button, input, textarea").forEach((el) => { el.disabled = true; });
+      c.querySelectorAll('input[type="password"]').forEach((el) => { el.value = ""; });
+    }
+  });
+}
+window.clearPendingSessionUI = clearPendingSessionUI;
 
 function getAgentProviders() {
   return Array.isArray(agentState.providers) && agentState.providers.length
@@ -624,10 +647,9 @@ async function uploadAgentMediaFiles(fileList) {
       const safeName = file.name && file.name.includes(".")
         ? file.name
         : `pasted-${Date.now()}.${(file.type || "image/png").split("/")[1]?.replace("jpeg", "jpg") || "png"}`;
-      const res = await fetch(`/api/v1/social-ops/media?filename=${encodeURIComponent(safeName)}`, {
+      const res = await authedFetch(`/social-ops/media?filename=${encodeURIComponent(safeName)}`, {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + TOKEN,
           "Content-Type": file.type || "application/octet-stream",
         },
         body: file,

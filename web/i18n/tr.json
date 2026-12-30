@@ -5973,7 +5973,16 @@
     "Responses 协议": "Responses protokolü",
     "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Herhangi bir OpenAI / Responses / Anthropic uyumlu ağ geçidini manuel olarak yapılandırın",
     "OpenAI Responses 中转": "OpenAI Responses Rölesi",
-    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Yerel OpenAI /v1/responses rölesi ve GPT-5/6 kanalları"
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Yerel OpenAI /v1/responses rölesi ve GPT-5/6 kanalları",
+    "连接已意外中断，本轮响应未完整结束。": "Bağlantı beklenmedik şekilde kesildi; bu yanıt tamamlanamadı.",
+    "服务端返回了非流式响应": "Sunucu akışsız bir yanıt döndürdü",
+    "当前浏览器环境不支持流式响应读取": "Mevcut tarayıcı ortamı akışlı yanıt okumayı desteklemiyor",
+    "提交中…": "Gönderiliyor…",
+    "确认已过期": "Onay süresi doldu",
+    "切换模型失败": "Model değiştirilemedi",
+    "正在暂停 AI…": "Yapay zeka duraklatılıyor…",
+    "暂停中…": "Duraklatılıyor…",
+    "按住 Alt 双击可回退并重新编辑": "Geri almak ve yeniden düzenlemek için Alt tuşuna basılı tutup çift tıklayın"
   },
   "tpl": [
     [
