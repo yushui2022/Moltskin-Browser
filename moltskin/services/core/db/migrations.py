@@ -197,6 +197,66 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "ALTER TABLE extensions ADD COLUMN auto_mount INTEGER NOT NULL DEFAULT 0 CHECK (auto_mount IN (0,1))"
         )
 
+    # 升级 social_warmup_plans：从单窗唯一(UNIQUE profile_id)改为(profile_id, template_key)复合唯一，
+    # 允许同一浏览器窗口并行运行多平台/多套养号模版，保留既有进度数据。
+    wmp_ddl_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='social_warmup_plans'"
+    ).fetchone()
+    wmp_ddl = (wmp_ddl_row["sql"] if wmp_ddl_row else "") or ""
+    if wmp_ddl and "unique(profile_id, template_key)" not in re.sub(r"\s+", " ", wmp_ddl.lower()):
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                CREATE TABLE social_warmup_plans__new (
+                  id                TEXT PRIMARY KEY,
+                  profile_id        TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                  platform          TEXT NOT NULL DEFAULT 'TikTok',
+                  template_key      TEXT NOT NULL DEFAULT 'tiktok_7d',
+                  total_days        INTEGER NOT NULL DEFAULT 7,
+                  current_day       INTEGER NOT NULL DEFAULT 1,
+                  stage             TEXT NOT NULL DEFAULT 'cold_start'
+                                      CHECK (stage IN ('cold_start','engagement_build','post_ready','graduated')),
+                  post_lock         INTEGER NOT NULL DEFAULT 1 CHECK (post_lock IN (0,1)),
+                  niche_keywords    TEXT NOT NULL DEFAULT '',
+                  daily_minutes     INTEGER NOT NULL DEFAULT 10,
+                  trust_score       INTEGER NOT NULL DEFAULT 25,
+                  progress_note     TEXT NOT NULL DEFAULT '',
+                  runs_completed    INTEGER NOT NULL DEFAULT 0,
+                  last_run_at       TEXT,
+                  status            TEXT NOT NULL DEFAULT 'active'
+                                      CHECK (status IN ('active','paused','completed')),
+                  created_at        TEXT NOT NULL,
+                  updated_at        TEXT NOT NULL,
+                  UNIQUE(profile_id, template_key)
+                )
+                """
+            )
+            wmp_cols = (
+                "id, profile_id, platform, template_key, total_days, current_day, stage, post_lock, "
+                "niche_keywords, daily_minutes, trust_score, progress_note, runs_completed, last_run_at, "
+                "status, created_at, updated_at"
+            )
+            conn.execute(
+                f"INSERT INTO social_warmup_plans__new ({wmp_cols}) SELECT {wmp_cols} FROM social_warmup_plans"
+            )
+            conn.execute("DROP TABLE social_warmup_plans")
+            conn.execute("ALTER TABLE social_warmup_plans__new RENAME TO social_warmup_plans")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_social_warmup_status ON social_warmup_plans(status, stage)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_social_warmup_profile ON social_warmup_plans(profile_id, template_key)"
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys=ON")
+
     thread_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_threads)")}
     for name, ddl in (
         ("title_custom", "INTEGER NOT NULL DEFAULT 0 CHECK (title_custom IN (0,1))"),

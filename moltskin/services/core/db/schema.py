@@ -429,7 +429,7 @@ CREATE INDEX IF NOT EXISTS idx_social_sig_status ON social_signals(status, captu
 
 CREATE TABLE IF NOT EXISTS social_warmup_plans (
   id                TEXT PRIMARY KEY,
-  profile_id        TEXT NOT NULL UNIQUE REFERENCES profiles(id) ON DELETE CASCADE,
+  profile_id        TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   platform          TEXT NOT NULL DEFAULT 'TikTok',
   template_key      TEXT NOT NULL DEFAULT 'tiktok_7d',
   total_days        INTEGER NOT NULL DEFAULT 7,
@@ -446,10 +446,12 @@ CREATE TABLE IF NOT EXISTS social_warmup_plans (
   status            TEXT NOT NULL DEFAULT 'active'
                       CHECK (status IN ('active','paused','completed')),
   created_at        TEXT NOT NULL,
-  updated_at        TEXT NOT NULL
+  updated_at        TEXT NOT NULL,
+  UNIQUE(profile_id, template_key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_social_warmup_status ON social_warmup_plans(status, stage);
+CREATE INDEX IF NOT EXISTS idx_social_warmup_profile ON social_warmup_plans(profile_id, template_key);
 
 CREATE TABLE IF NOT EXISTS social_warmup_templates (
   key              TEXT PRIMARY KEY,
@@ -665,7 +667,7 @@ class DatabaseCorruptionError(RuntimeError):
 
 
 _log = logging.getLogger(__name__)
-_MIGRATION_REVISION = "2026-12-17-email-oauth-otp"
+_MIGRATION_REVISION = "2026-12-30-multi-platform-warmup"
 _SCHEMA_SIGNATURE_KEY = "_db_schema_signature"
 
 

@@ -121,13 +121,23 @@ def create_calendar_task(payload: dict[str, Any]) -> dict[str, Any]:
             if not tz_name:
                 tz_name = prof["browser_timezone"] or prof["proxy_tz"] or (datetime.now().astimezone().tzname() or "本地时间")
             if task_type == "post" and not payload.get("force_override_lock"):
-                lock_row = conn.execute(
-                    "SELECT current_day, total_days, post_lock, status FROM social_warmup_plans WHERE profile_id=?",
+                lock_rows = conn.execute(
+                    "SELECT platform, current_day, total_days, post_lock, status "
+                    "FROM social_warmup_plans WHERE profile_id=? AND status='active' AND post_lock=1",
                     (profile_id,),
-                ).fetchone()
-                if lock_row and lock_row["status"] == "active" and int(lock_row["post_lock"] or 0) == 1:
+                ).fetchall()
+                req_plat = social_publishers.normalize_platform(platform).lower() if platform else ""
+                matched_lock = None
+                for lr in lock_rows:
+                    lr_plat_raw = str(lr["platform"] or "").strip()
+                    lr_plat = social_publishers.normalize_platform(lr_plat_raw).lower() if lr_plat_raw else ""
+                    if not req_plat or not lr_plat or lr_plat in ("web", "custom") or lr_plat == req_plat:
+                        matched_lock = lr
+                        break
+                if matched_lock is not None:
+                    plat_hint = f"（{matched_lock['platform']}）" if matched_lock["platform"] else ""
                     raise ValueError(
-                        f"新号冷启动防呆锁拦截：窗口「{prof['name']}」当前处于阶梯养号 Day {lock_row['current_day']}/{lock_row['total_days']} 冷启动期，"
+                        f"新号冷启动防呆锁拦截：窗口「{prof['name']}」{plat_hint}当前处于阶梯养号 Day {matched_lock['current_day']}/{matched_lock['total_days']} 冷启动期，"
                         "前 3~4 天盲目发帖极易触发 0 播限流或封号。请先推进养号，或在阶梯养号页手动解除防呆锁。"
                     )
 

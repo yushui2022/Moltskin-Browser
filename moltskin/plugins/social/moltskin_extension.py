@@ -70,21 +70,37 @@ def _run_social_warmup_action(
     lease: Any,
 ) -> str:
     """Scheduler action handler for ``social_warmup`` registered while the social plugin is enabled."""
-    tpl_key = cfg.get("warmup_template_key") or "tiktok_7d"
+    explicit_tpl = str(cfg.get("warmup_template_key") or "").strip()
+    pid = str(profile["id"])
+    plan_ids: list[str] = []
     with db.session() as conn:
-        existing_plan = conn.execute(
-            "SELECT id FROM social_warmup_plans WHERE profile_id = ?",
-            (profile["id"],),
-        ).fetchone()
-    if existing_plan is None:
+        if explicit_tpl:
+            row = conn.execute(
+                "SELECT id FROM social_warmup_plans WHERE profile_id = ? AND template_key = ?",
+                (pid, explicit_tpl),
+            ).fetchone()
+            if row is not None:
+                plan_ids.append(str(row["id"]))
+        else:
+            rows = conn.execute(
+                "SELECT id FROM social_warmup_plans WHERE profile_id = ? AND status = 'active' ORDER BY created_at ASC",
+                (pid,),
+            ).fetchall()
+            plan_ids = [str(r["id"]) for r in rows]
+
+    if not plan_ids:
         enr = social_ops.enroll_warmup_plan(
-            {"profile_ids": [profile["id"]], "template_key": tpl_key}
+            {"profile_ids": [pid], "template_key": explicit_tpl or "tiktok_7d"}
         )
-        plan_id = enr["plans"][0]["id"]
-    else:
-        plan_id = str(existing_plan["id"])
-    adv = social_ops.advance_warmup_day(plan_id, auto_launch_slice=True, window_lease=lease)
-    return f"Day {adv['current_day']}/{adv['total_days']}"
+        plan_ids = [str(enr["plans"][0]["id"])]
+
+    results: list[str] = []
+    for plan_id in plan_ids:
+        adv = social_ops.advance_warmup_day(plan_id, auto_launch_slice=True, window_lease=lease)
+        tag = adv.get("platform") or adv.get("template_key") or ""
+        prefix = f"{tag} " if len(plan_ids) > 1 and tag else ""
+        results.append(f"{prefix}Day {adv['current_day']}/{adv['total_days']}")
+    return "; ".join(results)
 
 
 def _register_mcp_tools(mcp: Any, request_fn: Callable[..., Any]) -> None:

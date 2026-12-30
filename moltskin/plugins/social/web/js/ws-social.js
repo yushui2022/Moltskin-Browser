@@ -127,13 +127,21 @@
     syncWarmupModalPreview();
     const sorted = (state.profiles || []).toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
     const eligible = sorted.filter((p) => !p.store_guard_enabled);
+    const activeByProfile = new Map();
+    for (const pl of warmupDash?.plans || []) {
+      const list = activeByProfile.get(pl.profile_id) || [];
+      list.push(pl.platform || pl.template_label || pl.template_key);
+      activeByProfile.set(pl.profile_id, list);
+    }
     $("wmProfileGrid").innerHTML = sorted.length
       ? sorted.map((p) => {
           const guarded = Boolean(p.store_guard_enabled);
           const autoCheck = !guarded && eligible.length === 1;
+          const existingTags = activeByProfile.get(p.id) || [];
+          const existingSuffix = existingTags.length ? ` · 已挂 ${existingTags.join("/")}` : "";
           return `<label class="pool-check-item${guarded ? " guarded" : ""}">
             <input type="checkbox" name="wmProfId" value="${esc(p.id)}" ${guarded ? "disabled" : ""}${autoCheck ? " checked" : ""}>
-            <span>#${profileSeq(p.id)} ${esc(p.name)}${guarded ? " · 店铺" : ""}</span>
+            <span>#${profileSeq(p.id)} ${esc(p.name)}${guarded ? " · 店铺" : esc(existingSuffix)}</span>
           </label>`;
         }).join("")
       : `<div class="muted" style="font-size:12px">请先创建一个浏览器窗口</div>`;

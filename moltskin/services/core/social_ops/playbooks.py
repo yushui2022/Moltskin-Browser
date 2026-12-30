@@ -404,23 +404,27 @@ def enroll_warmup_plan(payload: dict[str, Any]) -> dict[str, Any]:
             if prof is None:
                 continue
             plat = (tpl["platform"] if tpl["platform"] != "Web" else "") or _primary_platform(prof["social_platform"])
-            existing = conn.execute("SELECT id FROM social_warmup_plans WHERE profile_id=?", (pid,)).fetchone()
+            existing = conn.execute(
+                "SELECT id FROM social_warmup_plans WHERE profile_id=? AND template_key=?",
+                (pid, tpl["key"]),
+            ).fetchone()
             if existing:
+                plan_id = str(existing["id"])
                 conn.execute(
                     """
                     UPDATE social_warmup_plans
                        SET platform=?, template_key=?, total_days=?, current_day=?, stage=?,
                            post_lock=?, niche_keywords=?, daily_minutes=?, trust_score=?,
                            progress_note=?, status='active', updated_at=?
-                     WHERE profile_id=?
+                     WHERE id=?
                     """,
                     (
                         plat, tpl["key"], tpl["total_days"], start_day, stage,
-                        post_lock, niche, daily_min, init_trust, note, now_iso, pid,
+                        post_lock, niche, daily_min, init_trust, note, now_iso, plan_id,
                     ),
                 )
             else:
-                wid = _new_id("wmp")
+                plan_id = _new_id("wmp")
                 conn.execute(
                     """
                     INSERT INTO social_warmup_plans (
@@ -430,7 +434,7 @@ def enroll_warmup_plan(payload: dict[str, Any]) -> dict[str, Any]:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?)
                     """,
                     (
-                        wid, pid, plat, tpl["key"], tpl["total_days"], start_day,
+                        plan_id, pid, plat, tpl["key"], tpl["total_days"], start_day,
                         stage, post_lock, niche, daily_min, init_trust, note, now_iso, now_iso,
                     ),
                 )
@@ -441,9 +445,9 @@ def enroll_warmup_plan(payload: dict[str, Any]) -> dict[str, Any]:
                   FROM social_warmup_plans w
                   JOIN profiles p ON p.id = w.profile_id
                   LEFT JOIN proxies px ON px.id = p.proxy_id
-                 WHERE w.profile_id = ?
+                 WHERE w.id = ?
                 """,
-                (pid,),
+                (plan_id,),
             ).fetchone()
             enrolled.append(_hydrate_warmup_row(row, pb_map))
     db.log("social.warmup_enroll", None, {"template_key": tpl["key"], "count": len(enrolled)})
