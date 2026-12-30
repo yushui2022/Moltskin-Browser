@@ -88,14 +88,13 @@
           <input type="file" id="agentMediaInput" multiple accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/webp,image/gif" hidden>
           <div class="agent-pin-bar" id="agentPinnedChips"></div>
           <div class="agent-mode-wrap agent-reasoning-wrap" id="agentReasoningWrap">
-            <button type="button" class="ag-cpill ag-cpill-reasoning" id="agentReasoningBtn" data-cpop="reasoning" data-reasoning="auto" aria-haspopup="dialog" aria-expanded="false" title="推理强度（自动跟随模型默认，点击滑动调节）">
-              <svg class="ag-rs-btn-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect class="rs-b1" x="1.8" y="9.5" width="2.2" height="4.2" rx="1.1" fill="currentColor"/>
-                <rect class="rs-b2" x="5.4" y="6.8" width="2.2" height="6.9" rx="1.1" fill="currentColor"/>
-                <rect class="rs-b3" x="9.0" y="4.0" width="2.2" height="9.7" rx="1.1" fill="currentColor"/>
-                <path class="rs-star" d="M13.3 1.4l.62 1.48 1.48.62-1.48.62-.62 1.48-.62-1.48-1.48-.62 1.48-.62.62-1.48z" fill="currentColor"/>
+            <button type="button" class="ag-cpill ag-cpill-reasoning" id="agentReasoningBtn" data-cpop="reasoning" data-reasoning="auto" aria-haspopup="dialog" aria-expanded="false" title="思考模式（自动跟随模型默认，点击切换思考深度）">
+              <svg class="ag-rs-btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path class="rs-bulb" d="M12 2.5a6 6 0 0 0-3.8 10.65c.52.44.8 1.07.8 1.75v.6a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-.6c0-.68.28-1.31.8-1.75A6 6 0 0 0 12 2.5z"/>
+                <line x1="9.5" y1="19" x2="14.5" y2="19"/>
+                <line x1="10.5" y1="21.5" x2="13.5" y2="21.5"/>
               </svg>
-              <span class="ag-cpill-label" id="agentReasoningLabel">推理</span>
+              <span class="ag-cpill-label" id="agentReasoningLabel">思考</span>
               <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
             </button>
           </div>

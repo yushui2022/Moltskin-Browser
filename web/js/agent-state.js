@@ -32,12 +32,12 @@ const AGENT_EXEC_MODE_LABELS = {
 };
 const AGENT_REASONING_STOPS = ["off", "low", "medium", "high", "xhigh"];
 const AGENT_REASONING_META = {
-  auto: { label: "推理", title: "自动", desc: "跟随模型原生默认推理强度" },
-  off: { label: "关闭", title: "关闭", desc: "关闭深度思考，响应最快最省 Token" },
+  auto: { label: "思考", title: "自动", desc: "跟随模型原生默认思考深度" },
+  off: { label: "关闭", title: "关闭", desc: "关闭思考，响应最快最省 Token" },
   low: { label: "低", title: "低", desc: "轻量思考，兼顾速度与准确度" },
-  medium: { label: "中", title: "中", desc: "均衡推理深度，适合日常多步任务" },
-  high: { label: "高", title: "高", desc: "深度推理，适合复杂网页与长链路规划" },
-  xhigh: { label: "极高", title: "极高", desc: "最大推理预算，攻克疑难与复杂编排" },
+  medium: { label: "中", title: "中", desc: "均衡思考深度，适合日常多步任务" },
+  high: { label: "高", title: "高", desc: "深度推演，适合复杂网页与排错" },
+  xhigh: { label: "极高", title: "极高", desc: "最大思考预算，攻克复杂长链任务" },
 };
 
 const AGENT_PLATFORMS = {
