@@ -389,3 +389,377 @@ def test_per_proxy_relay_ui_controls_unique_ids_and_19_language_packs(api):
         assert "单条代理前置配置" in static, f"{lf.name} missing per-proxy relay modal title"
         assert "强制直连（跳过全局前置）" in static, f"{lf.name} missing bypass option"
         assert "跳过前置 · 直连" in static, f"{lf.name} missing bypass badge"
+
+
+def test_3hop_cycle_delete_in_use_guard_and_non_mutating_pool_test(api, monkeypatch):
+    a = api.post("/api/v1/proxies", json={"name": "Node-A", "protocol": "http", "host": "198.11.36.101", "port": 8001}).raise_for_status().json()["data"]
+    b = api.post("/api/v1/proxies", json={"name": "Node-B", "protocol": "http", "host": "198.11.36.102", "port": 8002}).raise_for_status().json()["data"]
+    c = api.post("/api/v1/proxies", json={"name": "Node-C", "protocol": "http", "host": "198.11.36.103", "port": 8003}).raise_for_status().json()["data"]
+
+    # A -> B, B -> C OK; C -> A must fail with 422 PROXY_RELAY_CYCLE
+    api.patch(f"/api/v1/proxies/{a['id']}", json={"relay_mode": "always", "relay_proxy_id": b["id"]}).raise_for_status()
+    api.patch(f"/api/v1/proxies/{b['id']}", json={"relay_mode": "always", "relay_proxy_id": c["id"]}).raise_for_status()
+    r_3hop = api.patch(f"/api/v1/proxies/{c['id']}", json={"relay_mode": "always", "relay_proxy_id": a["id"]})
+    assert r_3hop.status_code == 422
+    assert r_3hop.json()["error"]["code"] == "PROXY_RELAY_CYCLE"
+
+    # Deleting B while A references B as relay_proxy_id must fail with 409 PROXY_IN_USE_AS_RELAY
+    r_del_busy = api.delete(f"/api/v1/proxies/{b['id']}")
+    assert r_del_busy.status_code == 409
+    assert r_del_busy.json()["error"]["code"] == "PROXY_IN_USE_AS_RELAY"
+
+    # POST /proxies/test with proxy_id and temporary relay_mode='off' must NOT mutate DB
+    seen_modes: list[str] = []
+
+    def _fake_check(proto, host, port, u=None, p=None, *, channel="ipinfo", relay_mode=None, relay_url=None, relay_proxy_id=None, proxy_id=None, **kw):
+        seen_modes.append(str(relay_mode))
+        return {"status": "ok", "exit_ip": "198.11.36.101", "country": "US", "via_system_proxy": False, "latency_ms": 20}
+
+    monkeypatch.setattr(proxy_checker, "check_proxy", _fake_check)
+    r_test = api.post("/api/v1/proxies/test", json={"proxy_id": a["id"], "relay_mode": "off"})
+    assert r_test.status_code == 200
+    assert seen_modes == ["off"]
+
+    # Verify A in DB still has relay_mode='always' and relay_proxy_id=B
+    with db.session() as conn:
+        row_a = conn.execute("SELECT relay_mode, relay_proxy_id FROM proxies WHERE id=?", (a["id"],)).fetchone()
+    assert (row_a["relay_mode"], row_a["relay_proxy_id"]) == ("always", b["id"])
+
+    # Unbind A from B and B from C, then delete succeeds
+    api.patch(f"/api/v1/proxies/{a['id']}", json={"relay_mode": "inherit", "relay_proxy_id": ""}).raise_for_status()
+    api.patch(f"/api/v1/proxies/{b['id']}", json={"relay_mode": "inherit", "relay_proxy_id": ""}).raise_for_status()
+    assert api.delete(f"/api/v1/proxies/{b['id']}").status_code == 200
+
+
+def test_real_multihop_tcp_chaining_bypass_custom_relay_and_socks5_pool_node(api, monkeypatch):
+    """End-to-end real TCP/HTTP/SOCKS5 multi-hop relay test using live loopback servers (no mocked ProxyBridge)."""
+    import base64
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import select
+    import socket
+    import struct
+    import threading
+
+    def _pipe_sockets(s1: socket.socket, s2: socket.socket) -> None:
+        try:
+            while True:
+                r, _, _ = select.select([s1, s2], [], [], 5.0)
+                if not r:
+                    break
+                for src in r:
+                    dst = s2 if src is s1 else s1
+                    data = src.recv(16384)
+                    if not data:
+                        return
+                    dst.sendall(data)
+        except OSError:
+            pass
+
+    def _read_http_request(conn: socket.socket) -> bytes:
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        return buf
+
+    class _MiniTargetHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({
+                "ip": "48.45.79.140",
+                "country": "US",
+                "region": "California",
+                "city": "Los Angeles",
+                "timezone": "America/Los_Angeles",
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class _LoopbackHttpProxy:
+        """Real HTTP proxy supporting both CONNECT tunneling and plain HTTP forwarding with optional Basic Auth & port block."""
+
+        def __init__(self, *, auth: tuple[str, str] | None = None, block_ports: set[int] | None = None):
+            self.auth = auth
+            self.block_ports = set(block_ports or set())
+            self.hits: list[str] = []
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self._sock.bind(("127.0.0.1", 0))
+            self.port = self._sock.getsockname()[1]
+            self._sock.listen(32)
+            self._stop = threading.Event()
+            self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+            self._thread.start()
+
+        def _accept_loop(self):
+            self._sock.settimeout(0.2)
+            while not self._stop.is_set():
+                try:
+                    c, _ = self._sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=self._handle, args=(c,), daemon=True).start()
+
+        def _handle(self, conn: socket.socket):
+            try:
+                conn.settimeout(5.0)
+                raw = _read_http_request(conn)
+                if not raw:
+                    return
+                head_bytes, _, rest = raw.partition(b"\r\n\r\n")
+                lines = head_bytes.decode("latin-1").split("\r\n")
+                method, target, _ = lines[0].split(" ", 2)
+                hdrs = {}
+                for ln in lines[1:]:
+                    if ":" in ln:
+                        k, v = ln.split(":", 1)
+                        hdrs[k.strip().lower()] = v.strip()
+                if self.auth is not None:
+                    expected = "Basic " + base64.b64encode(f"{self.auth[0]}:{self.auth[1]}".encode()).decode()
+                    if hdrs.get("proxy-authorization") != expected:
+                        conn.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
+                        return
+                self.hits.append(f"{method} {target}")
+                if method.upper() == "CONNECT":
+                    host, port_s = target.rsplit(":", 1)
+                    port = int(port_s)
+                    if port in self.block_ports:
+                        conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                        return
+                    with socket.create_connection((host, port), timeout=5.0) as up:
+                        conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        if rest:
+                            up.sendall(rest)
+                        _pipe_sockets(conn, up)
+                else:
+                    # Plain HTTP GET http://127.0.0.1:<target_port>/...
+                    from urllib.parse import urlsplit
+                    u = urlsplit(target)
+                    host = u.hostname or "127.0.0.1"
+                    port = u.port or 80
+                    path = u.path or "/"
+                    with socket.create_connection((host, port), timeout=5.0) as up:
+                        fwd = f"{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n".encode()
+                        up.sendall(fwd)
+                        while True:
+                            chunk = up.recv(4096)
+                            if not chunk:
+                                break
+                            conn.sendall(chunk)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def close(self):
+            self._stop.set()
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+
+    class _LoopbackSocks5Relay:
+        """Real SOCKS5 RFC1928/1929 server requiring username/password auth."""
+
+        def __init__(self, *, username: str, password: str):
+            self.username = username
+            self.password = password
+            self.hits: list[tuple[str, int]] = []
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self._sock.bind(("127.0.0.1", 0))
+            self.port = self._sock.getsockname()[1]
+            self._sock.listen(32)
+            self._stop = threading.Event()
+            self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+            self._thread.start()
+
+        def _recv_exact(self, conn: socket.socket, n: int) -> bytes:
+            buf = b""
+            while len(buf) < n:
+                chunk = conn.recv(n - len(buf))
+                if not chunk:
+                    raise EOFError
+                buf += chunk
+            return buf
+
+        def _accept_loop(self):
+            self._sock.settimeout(0.2)
+            while not self._stop.is_set():
+                try:
+                    c, _ = self._sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                threading.Thread(target=self._handle, args=(c,), daemon=True).start()
+
+        def _handle(self, conn: socket.socket):
+            try:
+                conn.settimeout(5.0)
+                ver, nmethods = self._recv_exact(conn, 2)
+                methods = self._recv_exact(conn, nmethods)
+                if ver != 5 or 2 not in methods:
+                    conn.sendall(b"\x05\xff")
+                    return
+                conn.sendall(b"\x05\x02")
+                # RFC 1929 username/password auth
+                _ = self._recv_exact(conn, 1)
+                ulen = self._recv_exact(conn, 1)[0]
+                u = self._recv_exact(conn, ulen).decode()
+                plen = self._recv_exact(conn, 1)[0]
+                p = self._recv_exact(conn, plen).decode()
+                if u != self.username or p != self.password:
+                    conn.sendall(b"\x01\x01")
+                    return
+                conn.sendall(b"\x01\x00")
+                # CONNECT request
+                _, cmd, _, atyp = self._recv_exact(conn, 4)
+                if cmd != 1:
+                    conn.sendall(b"\x05\x07\x00\x01\x00\x00\x00\x00\x00\x00")
+                    return
+                if atyp == 1:
+                    host = socket.inet_ntoa(self._recv_exact(conn, 4))
+                elif atyp == 3:
+                    dlen = self._recv_exact(conn, 1)[0]
+                    host = self._recv_exact(conn, dlen).decode()
+                else:
+                    conn.sendall(b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00")
+                    return
+                port = struct.unpack("!H", self._recv_exact(conn, 2))[0]
+                self.hits.append((host, port))
+                with socket.create_connection((host, port), timeout=5.0) as up:
+                    conn.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                    _pipe_sockets(conn, up)
+            except (OSError, EOFError):
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def close(self):
+            self._stop.set()
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+
+    target_srv = HTTPServer(("127.0.0.1", 0), _MiniTargetHandler)
+    target_port = target_srv.server_address[1]
+    target_thread = threading.Thread(target=target_srv.serve_forever, daemon=True)
+    target_thread.start()
+
+    exit_proxy = _LoopbackHttpProxy(auth=("exit_u", "exit_p"))
+    relay_a_blocked = _LoopbackHttpProxy(block_ports={exit_proxy.port})
+    relay_b_custom = _LoopbackHttpProxy(auth=("rel_b", "pw_b"))
+    relay_c_socks5 = _LoopbackSocks5Relay(username="socks_u", password="socks_p")
+
+    try:
+        # Allow loopback target ONLY for this loopback multi-hop integration test
+        monkeypatch.setattr(proxy_settings, "is_local_or_non_global_host", lambda host: False)
+        monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: None)
+        monkeypatch.setattr(
+            proxy_checker,
+            "_probe_urls_for_channel",
+            lambda channel=None: [f"http://127.0.0.1:{target_port}/json"],
+        )
+
+        # Global pre-proxy is Relay A (which blocks exit_proxy.port with 403!)
+        api.put(
+            "/api/v1/settings",
+            json={"proxy_relay_mode": "always", "proxy_relay_url": f"http://127.0.0.1:{relay_a_blocked.port}"},
+        ).raise_for_status()
+
+        # Save SOCKS5 Relay C into the proxy pool (with encrypted password)
+        pool_relay_c = api.post(
+            "/api/v1/proxies",
+            json={
+                "name": "SOCKS5-Pool-Relay-C",
+                "protocol": "socks5",
+                "host": "127.0.0.1",
+                "port": relay_c_socks5.port,
+                "username": "socks_u",
+                "password": "socks_p",
+            },
+        ).raise_for_status().json()["data"]
+
+        # Save Exit Proxy (default relay_mode='inherit' -> inherits global blocked Relay A)
+        px = api.post(
+            "/api/v1/proxies",
+            json={
+                "name": "Static-Res-US",
+                "protocol": "http",
+                "host": "127.0.0.1",
+                "port": exit_proxy.port,
+                "username": "exit_u",
+                "password": "exit_p",
+            },
+        ).raise_for_status().json()["data"]
+
+        # Step 1: Under global blocked Relay A, check FAILS with 403 & actionable guidance
+        r1 = api.post(f"/api/v1/proxies/{px['id']}/check").raise_for_status().json()["data"]
+        assert r1["status"] == "failed"
+        assert "拒绝中转连接" in (r1["error"] or "")
+        assert "强制直连" in (r1["error"] or "")
+        assert len(relay_a_blocked.hits) >= 1
+        assert len(exit_proxy.hits) == 0
+
+        # Step 2: Switch Exit Proxy to relay_mode='off' (bypass global Relay A) -> succeeds DIRECTLY!
+        relay_a_before = len(relay_a_blocked.hits)
+        api.patch(f"/api/v1/proxies/{px['id']}", json={"relay_mode": "off"}).raise_for_status()
+        r2 = api.post(f"/api/v1/proxies/{px['id']}/check").raise_for_status().json()["data"]
+        assert r2["status"] in ("ok", "slow"), r2
+        assert r2["exit_ip"] == "48.45.79.140"
+        assert r2["via_system_proxy"] is False
+        assert len(relay_a_blocked.hits) == relay_a_before  # Never touched blocked Relay A!
+        assert len(exit_proxy.hits) == 1
+
+        # Step 3: Switch Exit Proxy to dedicated custom Relay B (with Basic Auth!) -> real 2-hop TCP chain!
+        api.patch(
+            f"/api/v1/proxies/{px['id']}",
+            json={"relay_mode": "always", "relay_url": f"http://rel_b:pw_b@127.0.0.1:{relay_b_custom.port}"},
+        ).raise_for_status()
+        r3 = api.post(f"/api/v1/proxies/{px['id']}/check").raise_for_status().json()["data"]
+        assert r3["status"] in ("ok", "slow"), r3
+        assert r3["exit_ip"] == "48.45.79.140"
+        assert r3["via_system_proxy"] is True
+        assert r3["relay_source"] == "proxy_custom"
+        assert r3["system_proxy"] == f"http://127.0.0.1:{relay_b_custom.port}"
+        assert len(relay_b_custom.hits) == 1
+        assert len(exit_proxy.hits) == 2
+        assert len(relay_a_blocked.hits) == relay_a_before
+
+        # Step 4: Switch Exit Proxy to SOCKS5 Pool Node C (relay_proxy_id, auto-reusing encrypted password!)
+        api.patch(
+            f"/api/v1/proxies/{px['id']}",
+            json={"relay_mode": "always", "relay_proxy_id": pool_relay_c["id"]},
+        ).raise_for_status()
+        r4 = api.post(f"/api/v1/proxies/{px['id']}/check").raise_for_status().json()["data"]
+        assert r4["status"] in ("ok", "slow"), r4
+        assert r4["exit_ip"] == "48.45.79.140"
+        assert r4["via_system_proxy"] is True
+        assert r4["relay_source"] == "proxy_node"
+        assert len(relay_c_socks5.hits) == 1
+        assert relay_c_socks5.hits[0] == ("127.0.0.1", exit_proxy.port)
+        assert len(exit_proxy.hits) == 3
+    finally:
+        relay_c_socks5.close()
+        relay_b_custom.close()
+        relay_a_blocked.close()
+        exit_proxy.close()
+        target_srv.shutdown()
+        target_srv.server_close()

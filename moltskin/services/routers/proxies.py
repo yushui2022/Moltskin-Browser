@@ -27,6 +27,7 @@ class ProxyParseRequest(BaseModel):
 
 class ProxyTestRequest(BaseModel):
     model_config = {"extra": "forbid"}
+    proxy_id: str | None = Field(default=None, max_length=80)
     text: str | None = Field(default=None, max_length=4096)
     protocol: str = "http"
     host: str | None = Field(default=None, max_length=255)
@@ -143,11 +144,22 @@ def _prepare_per_proxy_relay_fields(
                     422,
                     detail={"code": "INVALID_PROXY_RELAY_NODE", "message": "所选前置代理节点不存在"},
                 )
-            if proxy_id and str(node_row["relay_proxy_id"] or "").strip() == proxy_id:
-                raise HTTPException(
-                    422,
-                    detail={"code": "PROXY_RELAY_CYCLE", "message": "检测到前置代理循环引用，请更换其他中转节点"},
-                )
+            if proxy_id:
+                cur_hop = str(node_row["relay_proxy_id"] or "").strip()
+                visited = {proxy_id, clean_node}
+                hops = 0
+                while cur_hop and hops < 16:
+                    if cur_hop in visited:
+                        raise HTTPException(
+                            422,
+                            detail={"code": "PROXY_RELAY_CYCLE", "message": "检测到前置代理循环引用，请更换其他中转节点"},
+                        )
+                    visited.add(cur_hop)
+                    next_row = conn.execute(
+                        "SELECT relay_proxy_id FROM proxies WHERE id=?", (cur_hop,)
+                    ).fetchone()
+                    cur_hop = str(next_row["relay_proxy_id"] or "").strip() if next_row else ""
+                    hops += 1
             out["relay_proxy_id"] = clean_node
             if relay_url is None or not str(relay_url).strip():
                 out["relay_url"] = ""
@@ -635,6 +647,20 @@ def delete_proxy(proxy_id: str):
             raise HTTPException(409, detail={
                 "code": "PROXY_IN_USE", "message": "请先解绑使用此代理的环境。回收站内的环境可先恢复后解绑。",
             })
+        dep_rows = conn.execute(
+            "SELECT name FROM proxies WHERE relay_proxy_id=? ORDER BY name LIMIT 4",
+            (proxy_id,),
+        ).fetchall()
+        if dep_rows:
+            names = "、".join(str(r["name"]) for r in dep_rows[:3])
+            suffix = " 等" if len(dep_rows) > 3 else ""
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "PROXY_IN_USE_AS_RELAY",
+                    "message": f"该代理正被其他代理用作前置代理（{names}{suffix}），请先修改它们的前置配置再删除。",
+                },
+            )
         conn.execute("UPDATE profiles SET proxy_id=NULL WHERE proxy_id=?", (proxy_id,))
         conn.execute("DELETE FROM proxies WHERE id=?", (proxy_id,))
     return {"data": {"id": proxy_id, "deleted": True}}
@@ -775,7 +801,21 @@ def parse_proxy_input(payload: ProxyParseRequest):
 
 @router.post("/api/v1/proxies/test")
 def test_proxy_endpoint(payload: ProxyTestRequest):
-    if payload.text and payload.text.strip() and not payload.host:
+    saved_row: sqlite3.Row | None = None
+    encrypted_password: str | None = None
+    if payload.proxy_id and payload.proxy_id.strip():
+        with db.session() as conn:
+            saved_row = conn.execute(
+                "SELECT * FROM proxies WHERE id=?", (payload.proxy_id.strip(),)
+            ).fetchone()
+        if saved_row is None:
+            raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
+        protocol = saved_row["protocol"]
+        host = saved_row["host"]
+        port = int(saved_row["port"])
+        username = saved_row["username"] or None
+        encrypted_password = saved_row["password"]
+    elif payload.text and payload.text.strip() and not payload.host:
         try:
             parsed = proxy_parser.parse_proxy_text(payload.text)
         except proxy_parser.ProxyParseError as exc:
@@ -784,7 +824,7 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
         host = parsed["host"]
         port = parsed["port"]
         username = parsed["username"]
-        password = parsed["password"]
+        encrypted_password = encrypt(parsed["password"]) if parsed["password"] else None
     else:
         if not payload.host or not payload.port:
             raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "请填写代理主机和端口"})
@@ -800,28 +840,62 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
             raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": str(exc)}) from exc
         port = int(payload.port)
         username = (payload.username or "").strip() or None
-        password = payload.password if payload.password else None
+        encrypted_password = encrypt(payload.password) if payload.password else None
 
     check_kw: dict[str, Any] = {"channel": payload.channel}
-    if payload.relay_mode is not None:
-        check_kw["relay_mode"] = payload.relay_mode
+    if saved_row is not None:
+        check_kw["proxy_id"] = saved_row["id"]
+    eff_mode = payload.relay_mode if payload.relay_mode is not None else (
+        saved_row["relay_mode"] if saved_row is not None and "relay_mode" in saved_row.keys() else None
+    )
+    if eff_mode is not None:
+        check_kw["relay_mode"] = eff_mode
+
+    if payload.relay_proxy_id is not None:
+        clean_node = payload.relay_proxy_id.strip()
+        if clean_node:
+            if saved_row is not None and clean_node == saved_row["id"]:
+                raise HTTPException(422, detail={"code": "INVALID_PROXY_RELAY_NODE", "message": "不能将代理自身设为自己的前置代理"})
+            check_kw["relay_proxy_id"] = clean_node
+    elif saved_row is not None and payload.relay_url is None and "relay_proxy_id" in saved_row.keys() and saved_row["relay_proxy_id"]:
+        check_kw["relay_proxy_id"] = str(saved_row["relay_proxy_id"])
+
     if payload.relay_url is not None and payload.relay_url.strip():
         try:
-            check_kw["relay_url"] = proxy_settings.validate_custom_relay_url(payload.relay_url)
+            clean_rurl = proxy_settings.validate_custom_relay_url(payload.relay_url)
         except ValueError as exc:
             raise HTTPException(422, detail={"code": "INVALID_PROXY_RELAY_URL", "message": str(exc)}) from exc
-    if payload.relay_proxy_id is not None and payload.relay_proxy_id.strip():
-        check_kw["relay_proxy_id"] = payload.relay_proxy_id.strip()
+        # Preserve stored relay credentials when testing a saved proxy with its redacted relay URL
+        if saved_row is not None and "relay_url" in saved_row.keys() and saved_row["relay_url"]:
+            old_plain = proxy_settings.decrypt_relay_url(saved_row["relay_url"])
+            p_new = proxy_settings.parse_relay_url(clean_rurl)
+            p_old = proxy_settings.parse_relay_url(old_plain) if old_plain else None
+            if (
+                p_new and p_old
+                and not p_new.get("username") and p_new.get("password") is None
+                and (p_old.get("username") or p_old.get("password"))
+                and p_new["protocol"] == p_old["protocol"]
+                and p_new["host"].lower() == p_old["host"].lower()
+                and p_new["port"] == p_old["port"]
+            ):
+                clean_rurl = old_plain
+        check_kw["relay_url"] = clean_rurl
+    elif saved_row is not None and payload.relay_url is None and "relay_url" in saved_row.keys() and saved_row["relay_url"] and not check_kw.get("relay_proxy_id"):
+        check_kw["relay_url"] = saved_row["relay_url"]
 
     result = proxy_checker.check_proxy(
         protocol,
         host,
         port,
         username,
-        encrypt(password) if password else None,
+        encrypted_password,
         **check_kw,
     )
-    result = _attach_exit_ip_usage(result, exclude_profile_id=payload.exclude_profile_id)
+    result = _attach_exit_ip_usage(
+        result,
+        exclude_profile_id=payload.exclude_profile_id,
+        exclude_proxy_id=saved_row["id"] if saved_row is not None else None,
+    )
     return {"data": result}
 
 

@@ -359,10 +359,9 @@ async function _saveProxyItemRelay({ andCheck = false } = {}) {
       payload.relay_url = "";
       payload.relay_proxy_id = "";
     }
-  } else {
-    payload.relay_url = "";
-    payload.relay_proxy_id = "";
   }
+  // When switching to 'off' or 'inherit', preserve any saved custom relay_url / relay_proxy_id
+  // so toggling back to 'always' / 'auto' later restores the previous config & credentials.
 
   const saveBtn = $("piRelaySaveBtn");
   const checkBtn = $("piRelaySaveAndCheckBtn");
