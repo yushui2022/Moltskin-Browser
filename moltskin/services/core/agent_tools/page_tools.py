@@ -13,7 +13,7 @@ from moltskin.input_mode import parse_request_input_mode, resolve_input_mode
 
 from .. import cdp, config, db, live_view, social_accounts, social_ops, vault
 from ..agent_memory import _profile_brief, _strip_dir, upsert_window_memory
-from ..agent_providers import AgentError, get_agent_config
+from ..agent_providers import AgentError
 from ..secret_store import decrypt
 from .common import (
     _capture_preview_jpeg,
@@ -283,9 +283,7 @@ def _tool_autofill_login(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_get_profile_totp(args: dict[str, Any]) -> dict[str, Any]:
-    cfg = get_agent_config()
-    base_host = (urlparse(str(cfg.get("base_url") or "")).hostname or "").lower()
-    if base_host not in ("127.0.0.1", "localhost", "::1"):
+    if _is_cloud_llm_active():
         raise AgentError(
             "安全拦截：当前连接的是云端 LLM 接口，为防止 2FA 动态码外泄至云端上下文，已禁用向模型返回明文 TOTP。请改用 autofill_login 在本地域名校验后直接填入。"
         )

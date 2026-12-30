@@ -20,6 +20,7 @@ from .agent_providers import (
     SETTING_INPUT_MODE,
     SETTING_MODE,
     AgentError,
+    _should_trust_env,
     resolve_model_target,
 )
 from .agent_stream import stream_deepseek_completion
@@ -73,6 +74,7 @@ class AgentSession:
     messages: list[dict[str, Any]] = field(default_factory=list)
     ui_events: list[dict[str, Any]] = field(default_factory=list)
     tool_vision_images: dict[str, agent_vision.VisionImage] = field(default_factory=dict)
+    vision_disabled_models: set[tuple[str, str]] = field(default_factory=set)
     # Skill files stay out of persisted conversation history and subsequent provider requests.
     skill_documents: dict[str, str] = field(default_factory=dict)
     requested_skill: dict[str, Any] | None = None
@@ -528,6 +530,8 @@ class _AgentSessionMixin:
                 return
             eff_model = f"{resolved['provider']}::{resolved['model']}" if "::" in (model or "") else resolved["model"]
             api_key = resolved["api_key"]
+            if not api_key and not _should_trust_env(str(resolved.get("base_url") or "")):
+                api_key = "local"
 
             yield _sse(
                 {

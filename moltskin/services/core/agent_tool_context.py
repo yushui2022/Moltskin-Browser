@@ -14,9 +14,18 @@ def _requires_reasoning_content(model_name: str) -> bool:
     leaf = (model_name or "").strip().lower().rsplit("/", 1)[-1]
     return (
         "reasoner" in leaf
-        or leaf.startswith(("deepseek-r1", "deepseek-v3.2", "deepseek-v4"))
-        or bool(re.match(r"^kimi-k(?:2\.[5-9]|2-thinking|3)(?:[.-]|$)", leaf))
+        or leaf.startswith(("deepseek-r1", "deepseek-v3.2", "deepseek-v3-2", "deepseek-v4", "qwq"))
+        or bool(re.match(r"^kimi-k(?:2[.-][5-9]|2-thinking|3)(?:[.-]|$)", leaf))
+        or bool(re.match(r"^glm-(?:4\.[5-9]|5)(?:[.-]|$)", leaf))
     )
+
+
+def _is_gemini_thought_sig_target(target: dict[str, str]) -> bool:
+    prov = (target.get("provider") or "").strip().lower()
+    base = (target.get("base_url") or "").strip().lower()
+    leaf = (target.get("model") or "").strip().lower().rsplit("/", 1)[-1]
+    is_gemini_host = prov == "gemini" or "generativelanguage.googleapis.com" in base
+    return is_gemini_host and bool(re.match(r"^gemini-(?:2\.5|3)(?:[.-]|$)", leaf))
 
 
 def source_key(target: dict[str, str]) -> tuple[str, str, str]:
@@ -24,11 +33,20 @@ def source_key(target: dict[str, str]) -> tuple[str, str, str]:
 
 
 def chat_messages(messages: list[dict[str, Any]], target: dict[str, str]) -> list[dict[str, Any]]:
-    """Attach opaque state only to the original provider's own wire messages."""
+    """Attach opaque state only to the original provider's own wire messages.
+
+    For historical tool-call turns reloaded from SQLite (where ``_chat_context`` was
+    stripped on persistence), synthesize minimal reload-safe compatibility markers
+    so thinking models (DeepSeek/Kimi/GLM/QwQ) and Gemini 2.5/3 do not reject the
+    continued conversation with HTTP 400.
+    """
     source = source_key(target)
+    needs_reasoning_reload = _requires_reasoning_content(target.get("model", ""))
+    needs_gemini_sig_reload = _is_gemini_thought_sig_target(target)
     wire = []
     for msg in messages:
         clean = {k: v for k, v in msg.items() if k not in LIVE_FIELDS and k not in ("attachments", "reasoning_content")}
+        has_live_ctx = "_chat_context" in msg
         context = msg.get("_chat_context")
         if context and context["source"] == source:
             clean.update(context["fields"])
@@ -40,6 +58,23 @@ def chat_messages(messages: list[dict[str, Any]], target: dict[str, str]) -> lis
                     else call
                     for call in clean["tool_calls"]
                 ]
+        elif not has_live_ctx and clean.get("role") == "assistant" and clean.get("tool_calls"):
+            # Reloaded from persistent DB without live provider state:
+            if needs_reasoning_reload:
+                clean.setdefault("reasoning_content", "")
+            if needs_gemini_sig_reload:
+                tcs = list(clean["tool_calls"])
+                if tcs and isinstance(tcs[0], dict):
+                    first_extra = tcs[0].get("extra_content")
+                    has_sig = isinstance(first_extra, dict) and isinstance(first_extra.get("google"), dict) and bool(
+                        first_extra["google"].get("thought_signature")
+                    )
+                    if not has_sig:
+                        tcs[0] = {
+                            **tcs[0],
+                            "extra_content": {"google": {"thought_signature": "skip_thought_signature_validator"}},
+                        }
+                        clean["tool_calls"] = tcs
         wire.append(clean)
     return wire
 

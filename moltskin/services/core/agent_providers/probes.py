@@ -36,10 +36,12 @@ from .vault import (
 
 
 def _openai_chat_url(base_url: str) -> str:
-    b = (base_url or DEEPSEEK_BASE_URL).strip().rstrip("/")
-    if b.endswith("/chat/completions"):
-        return b
-    return f"{b}/chat/completions"
+    raw = (base_url or DEEPSEEK_BASE_URL).strip()
+    parts = urlsplit(raw)
+    path = parts.path.rstrip("/")
+    if path.lower().endswith("/chat/completions"):
+        return parts._replace(path=path).geturl()
+    return parts._replace(path=f"{path}/chat/completions").geturl()
 
 
 def _post_limited_openai_chat(
@@ -64,11 +66,13 @@ def _post_limited_openai_chat(
 
 
 def _candidate_openai_chat_urls(base_url: str) -> list[str]:
-    b = (base_url or DEEPSEEK_BASE_URL).strip().rstrip("/")
-    primary = _openai_chat_url(b)
+    raw = (base_url or DEEPSEEK_BASE_URL).strip()
+    parts = urlsplit(raw)
+    path = parts.path.rstrip("/")
+    primary = _openai_chat_url(raw)
     urls = [primary]
-    if not b.endswith(("/chat/completions", "/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")):
-        fallback = f"{b}/v1/chat/completions"
+    if not path.lower().endswith(("/chat/completions", "/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")):
+        fallback = parts._replace(path=f"{path}/v1/chat/completions").geturl()
         if fallback not in urls:
             urls.append(fallback)
     return urls
@@ -102,27 +106,35 @@ def _candidate_responses_urls(base_url: str) -> list[str]:
 
 
 def _anthropic_messages_url(base_url: str) -> str:
-    b = (base_url or "https://api.anthropic.com/v1").strip().rstrip("/")
-    if b.endswith("/messages"):
-        return b
-    if b.endswith("/v1"):
-        return f"{b}/messages"
-    return f"{b}/v1/messages"
+    raw = (base_url or "https://api.anthropic.com/v1").strip()
+    parts = urlsplit(raw)
+    path = parts.path.rstrip("/")
+    if path.lower().endswith("/messages"):
+        return parts._replace(path=path).geturl()
+    if path.lower().endswith(("/v1", "/v2", "/v3", "/v4")):
+        return parts._replace(path=f"{path}/messages").geturl()
+    return parts._replace(path=f"{path}/v1/messages").geturl()
 
 
 def _candidate_models_urls(base_url: str) -> list[str]:
-    b = (base_url or "").strip().rstrip("/")
+    raw = (base_url or "").strip()
+    if not raw:
+        return []
+    parts = urlsplit(raw)
+    path = parts.path.rstrip("/")
     for suffix in ("/chat/completions", "/responses", "/messages", "/completions"):
-        if b.endswith(suffix):
-            b = b[: -len(suffix)].rstrip("/")
-    if b.endswith("/models"):
-        return [b]
-    urls = [f"{b}/models"]
-    if not b.endswith(("/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")):
-        urls.append(f"{b}/v1/models")
-    if any(h in b.lower() for h in ("//127.0.0.1", "//localhost", "//[::1]")):
-        origin = re.sub(r"/v1$", "", b)
-        tag_url = f"{origin}/api/tags"
+        if path.lower().endswith(suffix):
+            path = path[: -len(suffix)].rstrip("/")
+            break
+    if path.lower().endswith("/models"):
+        return [parts._replace(path=path).geturl()]
+    urls = [parts._replace(path=f"{path}/models").geturl()]
+    if not path.lower().endswith(("/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")):
+        urls.append(parts._replace(path=f"{path}/v1/models").geturl())
+    host = (parts.hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        origin_path = re.sub(r"/v1$", "", path, flags=re.I)
+        tag_url = parts._replace(path=f"{origin_path}/api/tags", query="").geturl()
         if tag_url not in urls:
             urls.append(tag_url)
     return urls

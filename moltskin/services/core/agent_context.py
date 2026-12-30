@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+import uuid
 
 from .agent_memory import (
     _profile_rows,
@@ -217,9 +218,22 @@ def build_scoped_llm_messages(
     stale_tool_set = set(tool_indices[:-4]) if len(tool_indices) > 4 else set()
     last_user_index = max((i for i, m in enumerate(non_sys) if m.get("role") == "user"), default=-1)
 
+    def _is_current_turn_skill_doc(msg_idx: int, raw: Any) -> bool:
+        return (
+            msg_idx > last_user_index
+            and isinstance(raw, str)
+            and '"playbook"' in raw
+            and '"found": true' in raw
+        )
+
     compacted: list[dict[str, Any]] = [system_msg]
+    protected_indices: set[int] = set()
     for idx, msg in enumerate(non_sys):
         content_raw = msg.get("content")
+        if _is_current_turn_skill_doc(idx, content_raw):
+            protected_indices.add(len(compacted))
+            compacted.append(dict(msg))
+            continue
         if idx in stale_tool_set and isinstance(content_raw, str):
             if '"elements"' in content_raw or '"last_snapshot"' in content_raw:
                 try:
@@ -256,6 +270,8 @@ def build_scoped_llm_messages(
         for i in range(1, max(1, len(compacted) - 6)):
             if total_chars <= 100_000:
                 break
+            if i in protected_indices:
+                continue
             m = compacted[i]
             c = m.get("content")
             if m.get("role") == "tool" and isinstance(c, str) and len(c) > 1200:
@@ -266,64 +282,148 @@ def build_scoped_llm_messages(
     return compacted
 
 
+def _merge_user_messages(prev: dict[str, Any], cur: dict[str, Any]) -> dict[str, Any]:
+    """Merge consecutive `role: user` turns so strict alternating providers never reject `[user, user]`."""
+    out = dict(prev)
+    p_content = prev.get("content")
+    c_content = cur.get("content")
+    if isinstance(p_content, str) and isinstance(c_content, str):
+        out["content"] = f"{p_content}\n\n{c_content}" if p_content and c_content else (p_content or c_content)
+    elif isinstance(p_content, list) or isinstance(c_content, list):
+        p_blocks = list(p_content) if isinstance(p_content, list) else ([{"type": "text", "text": str(p_content)}] if p_content else [])
+        c_blocks = list(c_content) if isinstance(c_content, list) else ([{"type": "text", "text": str(c_content)}] if c_content else [])
+        out["content"] = p_blocks + c_blocks
+    else:
+        out["content"] = str(p_content or "") + ("\n\n" + str(c_content) if c_content else "")
+    p_att = prev.get("attachments") if isinstance(prev.get("attachments"), list) else []
+    c_att = cur.get("attachments") if isinstance(cur.get("attachments"), list) else []
+    if p_att or c_att:
+        seen_urls: set[str] = set()
+        merged_att = []
+        for a in [*p_att, *c_att]:
+            u = str((a or {}).get("url") or "") if isinstance(a, dict) else ""
+            if u and u in seen_urls:
+                continue
+            if u:
+                seen_urls.add(u)
+            merged_att.append(a)
+        out["attachments"] = merged_att
+    return out
+
+
 def _sanitize_tool_call_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Normalize conversation history so every `assistant.tool_calls` has immediate matching `tool` replies."""
+    """Normalize conversation history so every `assistant.tool_calls` has immediate, uniquely-ID'd matching `tool` replies.
+
+    - Pairs `role: tool` replies positionally with their preceding `assistant.tool_calls` block first
+      (preventing Ollama/relay duplicate `call_0` IDs from clobbering earlier turns).
+    - Rewrites colliding `tool_call_id`s across turns to stay globally unique, invalidating stale
+      provider replay envelopes (`_anthropic_context`, `_responses`, `_chat_context`) if mutated.
+    - Merges consecutive `role: user` turns left behind by failed or interrupted turns.
+    """
     if not messages:
         return []
 
-    tool_by_id: dict[str, dict[str, Any]] = {}
-    for m in messages:
-        if not isinstance(m, dict) or m.get("role") != "tool":
-            continue
-        tcid = str(m.get("tool_call_id") or "").strip()
-        if not tcid:
-            continue
-        existing = tool_by_id.get(tcid)
-        if existing is None:
-            tool_by_id[tcid] = dict(m)
-        else:
-            # Prefer a real execution result over a synthetic cancelled placeholder
-            prev_txt = str(existing.get("content") or "")
-            cur_txt = str(m.get("content") or "")
-            if '"cancelled": true' in prev_txt and '"cancelled": true' not in cur_txt:
-                tool_by_id[tcid] = dict(m)
+    # Map each tool message by index so we can match positionally after each assistant block,
+    # while still keeping a fallback lookup for out-of-order tool results.
+    all_tool_msgs: list[tuple[int, str, dict[str, Any]]] = []
+    for idx, m in enumerate(messages):
+        if isinstance(m, dict) and m.get("role") == "tool":
+            tcid = str(m.get("tool_call_id") or "").strip()
+            if tcid:
+                all_tool_msgs.append((idx, tcid, dict(m)))
+
+    consumed_tool_indices: set[int] = set()
+
+    def _pick_tool_reply(start_idx: int, tcid: str) -> dict[str, Any] | None:
+        # 1) Prefer the earliest unconsumed matching tool reply AFTER this assistant message
+        best: tuple[int, dict[str, Any]] | None = None
+        for t_idx, tid, tm in all_tool_msgs:
+            if t_idx <= start_idx or t_idx in consumed_tool_indices or tid != tcid:
+                continue
+            if best is None:
+                best = (t_idx, tm)
+            else:
+                prev_txt = str(best[1].get("content") or "")
+                cur_txt = str(tm.get("content") or "")
+                if '"cancelled": true' in prev_txt and '"cancelled": true' not in cur_txt:
+                    best = (t_idx, tm)
+            # Stop searching past the next assistant tool_calls block that reuses the same ID
+            if best is not None and '"cancelled": true' not in str(best[1].get("content") or ""):
+                break
+        if best is not None:
+            consumed_tool_indices.add(best[0])
+            return dict(best[1])
+        # 2) Fallback: any unconsumed matching tool reply elsewhere
+        for t_idx, tid, tm in all_tool_msgs:
+            if t_idx not in consumed_tool_indices and tid == tcid:
+                consumed_tool_indices.add(t_idx)
+                return dict(tm)
+        return None
 
     cleaned: list[dict[str, Any]] = []
     used_tcids: set[str] = set()
-    for m in messages:
+    for msg_idx, m in enumerate(messages):
         if not isinstance(m, dict):
             continue
         role = m.get("role")
         if role == "tool":
             # Emitted directly right after its owning assistant `tool_calls` message below.
             continue
+        if role == "user":
+            if cleaned and cleaned[-1].get("role") == "user":
+                cleaned[-1] = _merge_user_messages(cleaned[-1], m)
+            else:
+                cleaned.append(dict(m))
+            continue
         if role == "assistant" and m.get("tool_calls"):
-            valid_tcs = [
-                tc for tc in (m.get("tool_calls") or [])
-                if isinstance(tc, dict) and str(tc.get("id") or "").strip() and str(tc["id"]) not in used_tcids
-            ]
+            raw_tcs = [tc for tc in (m.get("tool_calls") or []) if isinstance(tc, dict) and str(tc.get("id") or "").strip()]
             msg_copy = dict(m)
-            if valid_tcs:
-                msg_copy["tool_calls"] = valid_tcs
-                cleaned.append(msg_copy)
-                for tc in valid_tcs:
-                    tcid = str(tc["id"]).strip()
-                    used_tcids.add(tcid)
-                    if tcid in tool_by_id:
-                        cleaned.append(dict(tool_by_id[tcid]))
+            mutated = len(raw_tcs) != len(m.get("tool_calls") or [])
+            if raw_tcs:
+                new_tcs: list[dict[str, Any]] = []
+                tool_replies: list[dict[str, Any]] = []
+                local_seen: set[str] = set()
+                for tc in raw_tcs:
+                    orig_id = str(tc["id"]).strip()
+                    if orig_id in local_seen:
+                        mutated = True
+                        continue
+                    local_seen.add(orig_id)
+                    final_id = orig_id
+                    if final_id in used_tcids:
+                        final_id = f"{orig_id}_{uuid.uuid4().hex[:6]}"
+                        mutated = True
+                    used_tcids.add(final_id)
+                    tc_out = {**tc, "id": final_id} if final_id != orig_id else tc
+                    new_tcs.append(tc_out)
+                    reply = _pick_tool_reply(msg_idx, orig_id)
+                    if reply is not None:
+                        if final_id != orig_id:
+                            reply["tool_call_id"] = final_id
+                        tool_replies.append(reply)
                     else:
-                        cleaned.append(
+                        tool_replies.append(
                             {
                                 "role": "tool",
-                                "tool_call_id": tcid,
+                                "tool_call_id": final_id,
                                 "content": json.dumps(
                                     {"cancelled": True, "reason": "前序工具调用已中断或跳过"},
                                     ensure_ascii=False,
                                 ),
                             }
                         )
+                if mutated:
+                    msg_copy.pop("_anthropic_context", None)
+                    msg_copy.pop("_responses", None)
+                    msg_copy.pop("_chat_context", None)
+                msg_copy["tool_calls"] = new_tcs
+                cleaned.append(msg_copy)
+                cleaned.extend(tool_replies)
             else:
                 msg_copy.pop("tool_calls", None)
+                msg_copy.pop("_anthropic_context", None)
+                msg_copy.pop("_responses", None)
+                msg_copy.pop("_chat_context", None)
                 if msg_copy.get("content"):
                     cleaned.append(msg_copy)
             continue

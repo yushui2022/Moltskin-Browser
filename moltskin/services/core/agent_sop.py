@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 import threading
 from typing import Any, Callable
 
 import httpx
 
-from . import agent_responses
+from . import agent_responses, db
 from .agent_memory import _advance_window_sop, get_window_memory
 from .agent_providers import (
     _anthropic_messages_url,
     _candidate_openai_chat_urls,
     _candidate_responses_urls,
+    _is_local_url,
     _post_limited_openai_chat,
     _should_trust_env,
     resolve_model_target,
@@ -164,12 +166,19 @@ def distill_window_sop_via_llm(
     step_lines: list[str],
     existing_sop: str,
     api_key: str,
+    model: str = "",
 ) -> str:
-    """Call active provider's LLM to summarize reusable window SOP (non-streaming)."""
-    target = resolve_model_target("", fallback_api_key=api_key)
-    eff_key = target["api_key"] or api_key
-    if not eff_key:
+    """Call active/turn provider's LLM to summarize reusable window SOP (non-streaming)."""
+    target = resolve_model_target(model, fallback_api_key=api_key)
+    local_only = bool(db.get_setting("agent_local_only", False)) or os.environ.get("MOLTSKIN_AGENT_LOCAL_ONLY", "").strip() == "1"
+    if local_only and not _is_local_url(str(target.get("base_url") or "")):
         return ""
+    eff_key = target["api_key"] or (api_key if not model or "::" not in model else "")
+    if not eff_key:
+        if not _should_trust_env(target["base_url"]):
+            eff_key = "local"
+        else:
+            return ""
     eff_model = "deepseek-chat" if target["provider"] == "deepseek" else target["model"]
 
     plat = (profile.get("social_platform") or "web").upper()
@@ -256,6 +265,7 @@ def maybe_schedule_post_turn_sop_distill(
     messages: list[dict[str, Any]],
     *,
     api_key: str = "",
+    model: str = "",
     distill_fn: Callable[..., str] | None = None,
     run_async: bool = True,
 ) -> list[str]:
@@ -311,13 +321,16 @@ def maybe_schedule_post_turn_sop_distill(
                         continue
                     _ACTIVE_SOP_DISTILL_PIDS.add(pid)
                 try:
-                    new_sop = eff_distill(
-                        profile=memory["profile"],
-                        user_goal=user_goal,
-                        step_lines=step_lines,
-                        existing_sop=memory["sop_playbook"],
-                        api_key=api_key,
-                    )
+                    distill_kw: dict[str, Any] = {
+                        "profile": memory["profile"],
+                        "user_goal": user_goal,
+                        "step_lines": step_lines,
+                        "existing_sop": memory["sop_playbook"],
+                        "api_key": api_key,
+                    }
+                    if eff_distill is distill_window_sop_via_llm:
+                        distill_kw["model"] = model
+                    new_sop = eff_distill(**distill_kw)
                     if new_sop and new_sop.strip() and new_sop.strip().upper() != "SKIP":
                         _advance_window_sop(memory, new_sop)
                 except Exception:  # noqa: BLE001

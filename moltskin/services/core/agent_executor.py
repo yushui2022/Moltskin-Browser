@@ -202,6 +202,62 @@ def _failure_signature(tool_name: str, raw_args: Any) -> str:
     return f"{tool_name}:{digest}"
 
 
+def _ensure_unique_tool_call_ids(
+    assistant_msg: dict[str, Any], existing_messages: list[dict[str, Any]]
+) -> None:
+    """Guarantee every `tool_calls[i].id` is unique across the session (rewriting colliding `call_0` from Ollama/relays)."""
+    tcs = assistant_msg.get("tool_calls")
+    if not isinstance(tcs, list) or not tcs:
+        return
+    used_ids: set[str] = set()
+    for m in existing_messages:
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") == "tool" and m.get("tool_call_id"):
+            used_ids.add(str(m["tool_call_id"]))
+        elif m.get("role") == "assistant" and isinstance(m.get("tool_calls"), list):
+            for prev_tc in m["tool_calls"]:
+                if isinstance(prev_tc, dict) and prev_tc.get("id"):
+                    used_ids.add(str(prev_tc["id"]))
+    renamed: dict[str, str] = {}
+    for tc in tcs:
+        if not isinstance(tc, dict):
+            continue
+        orig_id = str(tc.get("id") or "").strip() or f"call_{uuid.uuid4().hex[:8]}"
+        new_id = orig_id
+        while new_id in used_ids:
+            new_id = f"{orig_id}_{uuid.uuid4().hex[:6]}"
+        used_ids.add(new_id)
+        if new_id != orig_id:
+            tc["id"] = new_id
+            renamed[orig_id] = new_id
+    if not renamed:
+        return
+    ctx = assistant_msg.get("_chat_context")
+    if isinstance(ctx, dict) and isinstance(ctx.get("signatures"), dict):
+        ctx["signatures"] = {renamed.get(k, k): v for k, v in ctx["signatures"].items()}
+    anth = assistant_msg.get("_anthropic_context")
+    if isinstance(anth, dict) and isinstance(anth.get("blocks"), list):
+        for blk in anth["blocks"]:
+            if isinstance(blk, dict) and blk.get("type") == "tool_use" and blk.get("id") in renamed:
+                blk["id"] = renamed[blk["id"]]
+    resp_ctx = assistant_msg.get("_responses")
+    if isinstance(resp_ctx, dict) and isinstance(resp_ctx.get("output"), list):
+        for item in resp_ctx["output"]:
+            if isinstance(item, dict) and item.get("type") == "function_call" and item.get("call_id") in renamed:
+                item["call_id"] = renamed[item["call_id"]]
+
+
+_PROFILE_STATE_MUTATING_TOOLS = frozenset({
+    "launch_profile",
+    "batch_launch_profiles",
+    "stop_profile",
+    "create_profile",
+    "save_window_memory",
+    "assign_profile_proxy",
+})
+
+
 class _AgentExecutorMixin:
     """Orchestration loop and concurrent tool-batch execution mixin."""
 
@@ -230,15 +286,18 @@ class _AgentExecutorMixin:
         target_info = resolve_model_target(model, fallback_api_key=api_key)
         vision_support = agent_vision.model_vision_support(target_info["provider"], target_info["model"])
         vision_model_label = f"{target_info['provider_name']} / {target_info['model']}"
-        vision_fallback_disabled = False
+        vision_cache_key = (target_info["provider"], target_info["model"])
+        vision_fallback_disabled = vision_cache_key in sess.vision_disabled_models
         vision_notice_sent = False
-        # Cache system_msg for the duration of this turn (rebuilding only if touched_profile_ids grows)
-        # so OpenAI/DeepSeek/Qwen/Gemini KV prefix caches hit across tool rounds and sync CDP tab probing runs once.
+        # Cache system_msg for the duration of this turn (rebuilding only if touched_profile_ids grows
+        # or a profile-state tool mutates running/stopped/created windows).
         cached_sys_msg: dict[str, Any] | None = None
         cached_touched_snapshot: frozenset[str] = frozenset(sess.touched_profile_ids)
         recent_fail_window: deque[tuple[str, str]] = deque(maxlen=12)
         exhausted_rounds = True
         is_cloud_turn = not is_local_llm_url(target_info["base_url"])
+        started_msg_count = len(sess.messages)
+        appended_assistant_in_turn = False
         try:
             for round_idx in range(max_rounds):
                 if sess.pause_event.is_set():
@@ -334,6 +393,7 @@ class _AgentExecutorMixin:
                         and agent_vision.is_vision_unsupported_error(str(exc))
                     ):
                         vision_fallback_disabled = True
+                        sess.vision_disabled_models.add(vision_cache_key)
                         round_reasoning.clear()
                         if not vision_notice_sent:
                             notice_source = (
@@ -388,7 +448,9 @@ class _AgentExecutorMixin:
                 if assistant_msg is None:
                     exhausted_rounds = False
                     break
+                _ensure_unique_tool_call_ids(assistant_msg, sess.messages)
                 sess.messages.append(assistant_msg)
+                appended_assistant_in_turn = True
                 if round_reasoning:
                     r_txt = "".join(round_reasoning).strip()
                     if r_txt:
@@ -422,6 +484,9 @@ class _AgentExecutorMixin:
                     self._persist_session(sess)
                     yield _sse({"type": "done", "awaiting_confirm": True})
                     return
+
+                if any(str((tc.get("function") or {}).get("name") or "") in _PROFILE_STATE_MUTATING_TOOLS for tc in tool_calls):
+                    cached_sys_msg = None
 
                 # Sliding-window repeated identical failure detector (not reset by read-only observe steps)
                 new_tool_msgs = sess.messages[prev_msg_count:]
@@ -492,20 +557,27 @@ class _AgentExecutorMixin:
                 _hook("maybe_schedule_post_turn_sop_distill", maybe_schedule_post_turn_sop_distill)(
                     list(sess.messages),
                     api_key=api_key,
+                    model=model,
                     run_async=True,
                 )
         except GeneratorExit:
+            if not appended_assistant_in_turn and len(sess.messages) == started_msg_count and sess.messages and sess.messages[-1].get("role") == "user":
+                sess.messages.pop()
             if sess.pending is None:
                 sess.messages = _sanitize_tool_call_history(sess.messages)
             self._persist_session(sess)
             raise
         except AgentError as exc:
+            if not appended_assistant_in_turn and len(sess.messages) == started_msg_count and sess.messages and sess.messages[-1].get("role") == "user":
+                sess.messages.pop()
             if sess.pending is None:
                 sess.messages = _sanitize_tool_call_history(sess.messages)
             self._persist_session(sess)
             yield _sse({"type": "error", "code": "AGENT_ERROR", "message": str(exc)})
             yield _sse({"type": "done", "awaiting_confirm": False})
         except Exception as exc:  # noqa: BLE001
+            if not appended_assistant_in_turn and len(sess.messages) == started_msg_count and sess.messages and sess.messages[-1].get("role") == "user":
+                sess.messages.pop()
             if sess.pending is None:
                 sess.messages = _sanitize_tool_call_history(sess.messages)
             self._persist_session(sess)

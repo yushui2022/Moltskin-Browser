@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import ipaddress
 import re
 import sys
 import threading
@@ -529,5 +530,20 @@ def _is_local_url(url: str) -> bool:
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+def _is_private_or_lan_url(url: str) -> bool:
+    host = (urlparse((url or "").strip()).hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if host in ("127.0.0.1", "localhost", "::1", "host.docker.internal"):
+        return True
+    if host.endswith((".local", ".lan", ".internal", ".home.arpa", ".localhost")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+
+
 def _should_trust_env(base_url: str) -> bool:
-    return not _is_local_url(base_url)
+    return not _is_private_or_lan_url(base_url)
