@@ -721,11 +721,11 @@ if ($("agentInputModeSelect")) {
   ];
 
   const REASONING_STOPS = [
-    { value: "off", label: "关闭", title: "关闭思考", meter: "DIRECT", desc: "跳过思维链，直出回答、延迟最低" },
-    { value: "low", label: "低", title: "轻量推理", meter: "LVL 1", desc: "简短审题与快速规划，兼顾速度" },
-    { value: "medium", label: "中", title: "均衡推理", meter: "LVL 2", desc: "标准思维深度，适合日常多步操控" },
-    { value: "high", label: "高", title: "深度推理", meter: "LVL 3", desc: "充分拆解复杂页面与异常排错" },
-    { value: "xhigh", label: "极高", title: "极限推理", meter: "LVL 4", desc: "最大思考预算，攻克复杂长链路任务" },
+    { value: "off", label: "关闭", title: "关闭", desc: "跳过思考 · 极速直出" },
+    { value: "low", label: "低", title: "低", desc: "轻量思考 · 快速响应" },
+    { value: "medium", label: "中", title: "中", desc: "均衡思考 · 日常多步" },
+    { value: "high", label: "高", title: "高", desc: "深度推演 · 复杂排错" },
+    { value: "xhigh", label: "极高", title: "极高", desc: "满血思考 · 长链攻坚" },
   ];
 
   function reasoningStopIndex(effort) {
@@ -733,51 +733,290 @@ if ($("agentInputModeSelect")) {
     return idx >= 0 ? idx : 2; // neutral visual center when `auto`
   }
 
+  let _rsWaveRaf = 0;
+  let _rsSpringRaf = 0;
+  let _rsAnimFrac = 0.5;
+  let _rsTargetFrac = 0.5;
+  let _rsVel = 0;
+  let _rsWavePhase = 0;
+
+  function _stopReasoningAnim() {
+    if (_rsWaveRaf) {
+      cancelAnimationFrame(_rsWaveRaf);
+      _rsWaveRaf = 0;
+    }
+    if (_rsSpringRaf) {
+      cancelAnimationFrame(_rsSpringRaf);
+      _rsSpringRaf = 0;
+    }
+    _rsVel = 0;
+  }
+
+  function _lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function _lerpRgb(c1, c2, t) {
+    const k = Math.max(0, Math.min(1, t));
+    return [
+      Math.round(_lerp(c1[0], c2[0], k)),
+      Math.round(_lerp(c1[1], c2[1], k)),
+      Math.round(_lerp(c1[2], c2[2], k)),
+    ];
+  }
+
+  function _rsPaletteFor(frac, isAuto, isDark) {
+    if (isAuto) {
+      return isDark
+        ? { c0: [52, 88, 102], c1: [48, 148, 128], c2: [72, 182, 158], alpha: 0.55, energy: 0.30 }
+        : { c0: [126, 154, 168], c1: [72, 166, 146], c2: [102, 194, 174], alpha: 0.56, energy: 0.30 };
+    }
+    if (frac <= 0.02) {
+      return isDark
+        ? { c0: [48, 60, 78], c1: [62, 76, 96], c2: [72, 88, 110], alpha: 0.85, energy: 0 }
+        : { c0: [203, 213, 225], c1: [186, 198, 214], c2: [203, 213, 225], alpha: 0.9, energy: 0 };
+    }
+    // Crystal-clear luminous jade -> emerald -> aquamarine progression (never muddy dark on the left)
+    const stops = [
+      { p: 0.25, c0: [38, 162, 135], c1: [58, 194, 164], c2: [96, 218, 188] },
+      { p: 0.50, c0: [24, 146, 120], c1: [36, 188, 154], c2: [78, 216, 184] },
+      { p: 0.75, c0: [19, 138, 124], c1: [26, 190, 160], c2: [72, 226, 194] },
+      { p: 1.00, c0: [16, 132, 126], c1: [24, 198, 165], c2: [94, 238, 206] },
+    ];
+    let s0 = stops[0];
+    let s1 = stops[stops.length - 1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      if (frac <= stops[i + 1].p) {
+        s0 = stops[i];
+        s1 = stops[i + 1];
+        break;
+      }
+    }
+    const localT = s1.p > s0.p ? (frac - s0.p) / (s1.p - s0.p) : 0;
+    return {
+      c0: _lerpRgb(s0.c0, s1.c0, localT),
+      c1: _lerpRgb(s0.c1, s1.c1, localT),
+      c2: _lerpRgb(s0.c2, s1.c2, localT),
+      alpha: 1,
+      energy: Math.max(0.2, Math.min(1, frac)),
+    };
+  }
+
+  function _startReasoningWaveLoop() {
+    if (_rsWaveRaf) return;
+    let lastTs = performance.now();
+    const tick = (now) => {
+      const card = $("agentReasoningCard");
+      const canvas = $("agentRsWaveCanvas");
+      if (!card || !canvas || pop.hidden) {
+        _rsWaveRaf = 0;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      const cssW = canvas.clientWidth || 238;
+      const cssH = canvas.clientHeight || 28;
+      const pxW = Math.max(1, Math.round(cssW * dpr));
+      const pxH = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, cssW, cssH);
+
+        const isAuto = card.classList.contains("is-auto");
+        const isDark = document.documentElement.dataset.mode === "dark";
+        const frac = Math.max(0, Math.min(1, _rsAnimFrac));
+        const pal = _rsPaletteFor(frac, isAuto, isDark);
+
+        _rsWavePhase += dt * (1.1 + pal.energy * 2.6);
+
+        // 1. Rich 3-stop luminous jade-glass base fill
+        const grad = ctx.createLinearGradient(0, 0, cssW, 0);
+        grad.addColorStop(0, `rgba(${pal.c0[0]}, ${pal.c0[1]}, ${pal.c0[2]}, ${pal.alpha})`);
+        grad.addColorStop(0.62, `rgba(${pal.c1[0]}, ${pal.c1[1]}, ${pal.c1[2]}, ${pal.alpha})`);
+        grad.addColorStop(1, `rgba(${pal.c2[0]}, ${pal.c2[1]}, ${pal.c2[2]}, ${pal.alpha})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        // 2. Volumetric soft aurora silk swells (no thin ECG wires or dust colliding with the 5 stop dots)
+        if (pal.energy > 0.05 && cssW > 20) {
+          const amp = 2.2 + pal.energy * 3.6;
+          const freq = 0.028 + pal.energy * 0.014;
+
+          // Soft lower silk ribbon
+          const waveGrad = ctx.createLinearGradient(0, 2, 0, cssH);
+          waveGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.18 + pal.energy * 0.12).toFixed(3)})`);
+          waveGrad.addColorStop(1, "rgba(255, 255, 255, 0.02)");
+          ctx.beginPath();
+          ctx.moveTo(0, cssH);
+          for (let x = 0; x <= cssW; x += 4) {
+            const y = cssH * 0.50
+              + Math.sin(x * freq - _rsWavePhase * 1.45) * amp
+              + Math.cos(x * (freq * 0.58) - _rsWavePhase * 0.85) * (amp * 0.4);
+            ctx.lineTo(x, y);
+          }
+          ctx.lineTo(cssW, cssH);
+          ctx.closePath();
+          ctx.fillStyle = waveGrad;
+          ctx.fill();
+
+          // Soft travelling caustic light bloom gliding smoothly into the porcelain knob
+          const cycle = (_rsWavePhase * 0.34) % 1;
+          const bloomX = -24 + cycle * (cssW + 38);
+          const bloomR = Math.max(36, cssW * 0.38);
+          const bloom = ctx.createRadialGradient(bloomX, cssH * 0.38, 2, bloomX, cssH * 0.5, bloomR);
+          bloom.addColorStop(0, `rgba(255, 255, 255, ${(0.16 + pal.energy * 0.18).toFixed(3)})`);
+          bloom.addColorStop(0.55, `rgba(255, 255, 255, ${(0.06 + pal.energy * 0.07).toFixed(3)})`);
+          bloom.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = bloom;
+          ctx.fillRect(0, 0, cssW, cssH);
+
+          // Warm lens refraction glow right behind the porcelain circular knob
+          const knobGlow = ctx.createRadialGradient(cssW - 14, cssH * 0.5, 2, cssW - 14, cssH * 0.5, 30);
+          knobGlow.addColorStop(0, `rgba(255, 255, 255, ${(0.20 + pal.energy * 0.18).toFixed(3)})`);
+          knobGlow.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.fillStyle = knobGlow;
+          ctx.fillRect(Math.max(0, cssW - 48), 0, 48, cssH);
+        }
+
+        ctx.restore();
+      }
+
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+        _rsWaveRaf = 0;
+        return;
+      }
+      _rsWaveRaf = requestAnimationFrame(tick);
+    };
+    _rsWaveRaf = requestAnimationFrame(tick);
+  }
+
+  function _applyRsFracDom(frac, stretch = 0) {
+    _rsAnimFrac = frac;
+    const trackWrap = $("agentRsTrack");
+    if (trackWrap) {
+      trackWrap.style.setProperty("--rs-frac", frac.toFixed(4));
+      trackWrap.style.setProperty("--rs-rot", `${(frac * 180).toFixed(1)}deg`);
+    }
+    const rail = trackWrap?.querySelector(".ag-rs-rail");
+    if (rail) {
+      if (Math.abs(stretch) > 0.0005) {
+        const origin = stretch < 0 ? "100% 50%" : "0% 50%";
+        const sx = 1 + Math.min(0.032, Math.abs(stretch) * 0.032);
+        const sy = 1 - Math.min(0.022, Math.abs(stretch) * 0.022);
+        const tx = stretch * 3.5;
+        rail.style.transformOrigin = origin;
+        rail.style.transform = `translateX(${tx.toFixed(2)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      } else {
+        rail.style.transform = "";
+      }
+    }
+    const card = $("agentReasoningCard");
+    if (card) {
+      const isAuto = card.classList.contains("is-auto");
+      card.querySelectorAll(".ag-rs-dot").forEach((dot, i) => {
+        const pos = i / (REASONING_STOPS.length - 1);
+        const underThumb = Math.abs(frac - pos) < 0.085;
+        dot.classList.toggle("is-under", underThumb);
+        dot.classList.toggle("is-passed", !isAuto && !underThumb && pos < frac);
+      });
+    }
+  }
+
+  function _animateRsFracTo(targetFrac, immediate = false) {
+    _rsTargetFrac = Math.max(0, Math.min(1, targetFrac));
+    if (immediate || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      if (_rsSpringRaf) {
+        cancelAnimationFrame(_rsSpringRaf);
+        _rsSpringRaf = 0;
+      }
+      _rsVel = 0;
+      _applyRsFracDom(_rsTargetFrac, 0);
+      return;
+    }
+    if (_rsSpringRaf) return;
+    let last = performance.now();
+    const step = (now) => {
+      const trackWrap = $("agentRsTrack");
+      if (!trackWrap || pop.hidden) {
+        _rsSpringRaf = 0;
+        return;
+      }
+      const dt = Math.min(0.032, Math.max(0.004, (now - last) / 1000));
+      last = now;
+      // Critically-damped silky spring
+      const stiffness = 340;
+      const damping = 32;
+      const force = (_rsTargetFrac - _rsAnimFrac) * stiffness - _rsVel * damping;
+      _rsVel += force * dt;
+      const next = _rsAnimFrac + _rsVel * dt;
+      if (Math.abs(_rsTargetFrac - next) < 0.0012 && Math.abs(_rsVel) < 0.008) {
+        _rsVel = 0;
+        _applyRsFracDom(_rsTargetFrac, 0);
+        _rsSpringRaf = 0;
+        return;
+      }
+      _applyRsFracDom(next, 0);
+      _rsSpringRaf = requestAnimationFrame(step);
+    };
+    _rsSpringRaf = requestAnimationFrame(step);
+  }
+
   function buildReasoningSliderHtml() {
     const cur = String(agentState.reasoningEffort || "auto");
     const isAuto = cur === "auto";
     const idx = reasoningStopIndex(cur);
     const stop = REASONING_STOPS[idx];
-    const title = isAuto ? "自动适配" : stop.title;
-    const meter = isAuto ? "AUTO" : stop.meter;
-    const sub = isAuto ? "跟随所选模型的原生默认推理强度" : stop.desc;
+    const title = isAuto ? "自动" : stop.title;
+    const sub = isAuto ? "跟随模型默认思考深度" : stop.desc;
     const frac = idx / (REASONING_STOPS.length - 1);
+    _rsAnimFrac = frac;
+    _rsTargetFrac = frac;
+    _rsVel = 0;
 
-    // 17 finely calibrated vernier hash marks along the machined rail (major stops at 0, 4, 8, 12, 16)
-    const notchesHtml = Array.from({ length: 17 }, (_, k) => {
-      const isMajor = k % 4 === 0;
-      const stopIdx = k / 4;
-      const pos = (k / 16) * 100;
-      const filled = !isAuto && (k / 16) <= frac + 0.001;
-      const isCurrent = !isAuto && isMajor && stopIdx === idx;
-      return `<i class="ag-rs-notch${isMajor ? " is-major" : ""}${filled ? " is-filled" : ""}${isCurrent ? " is-current" : ""}" style="left:${pos}%"></i>`;
+    // 5 clean ascending detent dots sitting directly inside the capsule track
+    const dotSizes = [3.6, 4.5, 5.4, 6.4, 7.4];
+    const dotsHtml = REASONING_STOPS.map((_, i) => {
+      const f = i / (REASONING_STOPS.length - 1);
+      const under = Math.abs(frac - f) < 0.085;
+      const passed = !isAuto && !under && f < frac;
+      return `<i class="ag-rs-dot${passed ? " is-passed" : ""}${under ? " is-under" : ""}" style="--dot-f:${f};width:${dotSizes[i]}px;height:${dotSizes[i]}px"></i>`;
     }).join("");
 
     const ticksHtml = REASONING_STOPS.map((s, i) => {
       const active = !isAuto && i === idx;
-      const pos = (i / (REASONING_STOPS.length - 1)) * 100;
-      return `<button type="button" class="ag-rs-tick${active ? " is-active" : ""}" data-rs-stop="${esc(s.value)}" style="left:${pos}%" aria-pressed="${active}"><span class="ag-rs-tick-mark" aria-hidden="true"></span><span>${esc(s.label)}</span></button>`;
+      const f = i / (REASONING_STOPS.length - 1);
+      return `<button type="button" class="ag-rs-tick${active ? " is-active" : ""}" data-rs-stop="${esc(s.value)}" style="--tick-f:${f}" aria-pressed="${active}">${esc(s.label)}</button>`;
     }).join("");
 
     return `
-      <div class="ag-rs-card${isAuto ? " is-auto" : ""}" id="agentReasoningCard" data-idx="${idx}" data-effort="${esc(cur)}" style="--rs-mx:50%">
-        <div class="ag-rs-sheen-layer" aria-hidden="true"></div>
-        <div class="ag-rs-eyebrow">
-          <span class="ag-rs-kicker">推理强度</span>
-          <button type="button" class="ag-rs-reset" data-rs-reset="1"${isAuto ? " hidden" : ""} title="恢复模型原生默认">恢复默认</button>
-        </div>
-        <div class="ag-rs-readout">
+      <div class="ag-rs-card${isAuto ? " is-auto" : ""}" id="agentReasoningCard" data-idx="${idx}" data-effort="${esc(cur)}">
+        <button type="button" class="ag-rs-reset${isAuto ? " is-on" : ""}" data-rs-reset="1" aria-pressed="${isAuto}" title="自动跟随模型原生默认推理强度">
+          <svg class="ag-rs-reset-ico" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2.2 6a3.8 3.8 0 1 1 1.1 2.7M2.2 3.2V6h2.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>自动</span>
+        </button>
+        <div class="ag-rs-focal">
           <strong class="ag-rs-title" id="agentRsTitle">${esc(title)}</strong>
-          <span class="ag-rs-meter" id="agentRsMeter">${esc(meter)}</span>
+          <p class="ag-rs-sub" id="agentRsSub">${esc(sub)}</p>
         </div>
-        <p class="ag-rs-sub" id="agentRsSub">${esc(sub)}</p>
-        <div class="ag-rs-rail-wrap" id="agentRsTrack" style="--rs-frac:${frac}" role="slider" tabindex="0" aria-label="推理强度" aria-valuemin="0" aria-valuemax="${REASONING_STOPS.length - 1}" aria-valuenow="${idx}" aria-valuetext="${esc(title)}">
+        <div class="ag-rs-rail-wrap" id="agentRsTrack" style="--rs-frac:${frac};--rs-rot:${(frac * 180).toFixed(1)}deg" role="slider" tabindex="0" aria-label="推理强度" aria-valuemin="0" aria-valuemax="${REASONING_STOPS.length - 1}" aria-valuenow="${idx}" aria-valuetext="${esc(title)}">
           <div class="ag-rs-rail">
-            <div class="ag-rs-fill" id="agentRsFill"></div>
-            <div class="ag-rs-notches" id="agentRsNotches" aria-hidden="true">${notchesHtml}</div>
+            <div class="ag-rs-fill" id="agentRsFill">
+              <canvas class="ag-rs-wave" id="agentRsWaveCanvas" aria-hidden="true"></canvas>
+            </div>
+            <div class="ag-rs-dots" id="agentRsDots" aria-hidden="true">${dotsHtml}</div>
             <div class="ag-rs-thumb" id="agentRsThumb" aria-hidden="true">
               <span class="ag-rs-ripple" id="agentRsRipple"></span>
-              <span class="ag-rs-grip"></span>
             </div>
           </div>
           <input type="range" class="ag-rs-range" id="agentRsRange" min="0" max="${REASONING_STOPS.length - 1}" step="1" value="${idx}" tabindex="-1" aria-hidden="true">
@@ -786,39 +1025,46 @@ if ($("agentInputModeSelect")) {
       </div>`;
   }
 
-  function updateReasoningPopoverVisual(effort, { burst = true, rawFrac = null } = {}) {
+  function updateReasoningPopoverVisual(effort, { burst = true, rawFrac = null, stretch = 0 } = {}) {
     const card = $("agentReasoningCard");
     if (!card) return;
     const prevEffort = card.dataset.effort || "";
     const isAuto = effort === "auto";
     const idx = reasoningStopIndex(effort);
     const stop = REASONING_STOPS[idx];
-    const frac = rawFrac !== null ? Math.max(0, Math.min(1, rawFrac)) : idx / (REASONING_STOPS.length - 1);
+    const targetFrac = rawFrac !== null ? Math.max(0, Math.min(1, rawFrac)) : idx / (REASONING_STOPS.length - 1);
     card.classList.toggle("is-auto", isAuto);
     card.dataset.idx = String(idx);
     card.dataset.effort = effort;
     const titleEl = $("agentRsTitle");
-    if (titleEl) titleEl.textContent = isAuto ? "自动适配" : stop.title;
-    const meterEl = $("agentRsMeter");
-    if (meterEl) meterEl.textContent = isAuto ? "AUTO" : stop.meter;
+    if (titleEl) titleEl.textContent = isAuto ? "自动" : stop.title;
     const subEl = $("agentRsSub");
-    if (subEl) subEl.textContent = isAuto ? "跟随所选模型的原生默认推理强度" : stop.desc;
+    if (subEl) subEl.textContent = isAuto ? "跟随模型默认思考深度" : stop.desc;
     const resetBtn = card.querySelector("[data-rs-reset]");
-    if (resetBtn) resetBtn.hidden = isAuto;
+    if (resetBtn) {
+      resetBtn.classList.toggle("is-on", isAuto);
+      resetBtn.setAttribute("aria-pressed", String(isAuto));
+    }
     const trackWrap = $("agentRsTrack");
     if (trackWrap) {
-      trackWrap.style.setProperty("--rs-frac", String(frac));
       trackWrap.setAttribute("aria-valuenow", String(idx));
-      trackWrap.setAttribute("aria-valuetext", isAuto ? "自动适配" : stop.title);
+      trackWrap.setAttribute("aria-valuetext", isAuto ? "自动" : stop.title);
     }
     const rangeEl = $("agentRsRange");
     if (rangeEl) rangeEl.value = String(idx);
 
-    card.querySelectorAll(".ag-rs-notch").forEach((el, k) => {
-      const isMajor = k % 4 === 0;
-      el.classList.toggle("is-filled", !isAuto && (k / 16) <= frac + 0.001);
-      el.classList.toggle("is-current", !isAuto && isMajor && (k / 4) === idx);
-    });
+    if (rawFrac !== null) {
+      if (_rsSpringRaf) {
+        cancelAnimationFrame(_rsSpringRaf);
+        _rsSpringRaf = 0;
+      }
+      _rsVel = 0;
+      _rsTargetFrac = targetFrac;
+      _applyRsFracDom(targetFrac, stretch);
+    } else {
+      _animateRsFracTo(targetFrac, false);
+    }
+
     card.querySelectorAll(".ag-rs-tick").forEach((btn, i) => {
       const on = !isAuto && i === idx;
       btn.classList.toggle("is-active", on);
@@ -838,9 +1084,11 @@ if ($("agentInputModeSelect")) {
         thumb.classList.add("is-detent");
       }
     }
+    _startReasoningWaveLoop();
   }
 
   function closeComposerPop() {
+    _stopReasoningAnim();
     if (!openKind && pop.hidden) return;
     openKind = "";
     pop.hidden = true;
@@ -946,18 +1194,16 @@ if ($("agentInputModeSelect")) {
       pop.innerHTML = buildReasoningSliderHtml();
     }
     pop.hidden = false;
+    if (kind === "reasoning") {
+      _startReasoningWaveLoop();
+    }
 
     // Align horizontally over the clicked trigger while clamping cleanly inside the composer box.
     const boxRect = box.getBoundingClientRect();
     const btnRect = triggerBtn.getBoundingClientRect();
-    const popW = pop.offsetWidth || 268;
+    const popW = pop.offsetWidth || 274;
     if (kind === "model") {
       pop.style.left = "8px";
-      pop.style.right = "auto";
-    } else if (kind === "reasoning") {
-      const idealLeft = btnRect.right - boxRect.left - popW;
-      const clampedLeft = Math.max(8, Math.min(boxRect.width - popW - 8, idealLeft));
-      pop.style.left = `${Math.round(clampedLeft)}px`;
       pop.style.right = "auto";
     } else {
       const idealLeft = btnRect.right - boxRect.left - popW;
@@ -1035,7 +1281,7 @@ if ($("agentInputModeSelect")) {
     }
   });
 
-  // Real-time continuous magnetic pointer drag + cursor-tracking optical sheen on the reasoning rail
+  // Real-time continuous magnetic pointer drag + iOS elastic rubber-band overscroll
   let _rsDragging = false;
   let _rsDragVal = "";
 
@@ -1043,31 +1289,27 @@ if ($("agentInputModeSelect")) {
     const track = $("agentRsTrack");
     if (!track) return null;
     const rect = track.getBoundingClientRect();
-    const pad = 15;
+    const pad = 14;
     const span = Math.max(1, rect.width - pad * 2);
-    const raw = Math.max(0, Math.min(1, (clientX - rect.left - pad) / span));
+    const unclamped = (clientX - rect.left - pad) / span;
+    const raw = Math.max(0, Math.min(1, unclamped));
+    let stretch = 0;
+    if (unclamped < 0) stretch = -Math.tanh(-unclamped * 2.2);
+    else if (unclamped > 1) stretch = Math.tanh((unclamped - 1) * 2.2);
     const maxI = REASONING_STOPS.length - 1;
     const nearestIdx = Math.round(raw * maxI);
     const detent = nearestIdx / maxI;
-    // Gentle magnetic attraction when within 6% of a calibrated detent
+    // Gentle magnetic attraction when within 5.5% of a calibrated detent
     const magnetized = Math.abs(raw - detent) < 0.055 ? raw + (detent - raw) * 0.45 : raw;
-    return { frac: magnetized, idx: nearestIdx, effort: REASONING_STOPS[nearestIdx].value };
+    return { frac: magnetized, idx: nearestIdx, effort: REASONING_STOPS[nearestIdx].value, stretch };
   }
 
   pop.addEventListener("pointermove", (e) => {
-    const card = $("agentReasoningCard");
-    if (card) {
-      const rect = card.getBoundingClientRect();
-      if (rect.width > 0) {
-        const mx = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-        card.style.setProperty("--rs-mx", `${mx.toFixed(1)}%`);
-      }
-    }
     if (!_rsDragging) return;
     const m = _rsMetricsFromPointer(e.clientX);
     if (!m) return;
     _rsDragVal = m.effort;
-    updateReasoningPopoverVisual(m.effort, { burst: true, rawFrac: m.frac });
+    updateReasoningPopoverVisual(m.effort, { burst: true, rawFrac: m.frac, stretch: m.stretch });
   });
 
   pop.addEventListener("pointerdown", (e) => {
@@ -1080,7 +1322,7 @@ if ($("agentInputModeSelect")) {
     const m = _rsMetricsFromPointer(e.clientX);
     if (m) {
       _rsDragVal = m.effort;
-      updateReasoningPopoverVisual(m.effort, { burst: true, rawFrac: m.frac });
+      updateReasoningPopoverVisual(m.effort, { burst: true, rawFrac: m.frac, stretch: m.stretch });
     }
   });
 
