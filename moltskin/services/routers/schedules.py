@@ -32,7 +32,7 @@ def _serialize_schedule(row: sqlite3.Row) -> dict[str, Any]:
 
 def _validate_schedule(fields: dict[str, Any]) -> None:
     act = fields.get("action")
-    if act is not None and act not in scheduler.SCHEDULE_ACTIONS:
+    if act is not None and act not in scheduler.valid_schedule_actions():
         raise HTTPException(
             422,
             detail={"code": "INVALID_ACTION", "message": f"不支持的任务动作：{act}"},

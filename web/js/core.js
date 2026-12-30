@@ -486,9 +486,16 @@ function profileSeq(profileId) {
 }
 
 let toastTimer;
+function _toastHost() {
+  const fromFocus = document.activeElement?.closest?.("dialog[open]");
+  if (fromFocus) return fromFocus;
+  const openDialogs = document.querySelectorAll ? [...document.querySelectorAll("dialog[open]")] : [];
+  return openDialogs[openDialogs.length - 1] || document.body;
+}
 function toast(msg, isErr = false) {
   const el = $("toast");
-  (document.activeElement?.closest("dialog[open]") || document.body).append(el);
+  if (!el) return;
+  _toastHost().append(el);
   el.textContent = msg;
   el.className = "toast show" + (isErr ? " err" : "");
   clearTimeout(toastTimer);
@@ -625,7 +632,7 @@ function closeModal(id, result = null) {
       || row.querySelector(`[data-action="detail"][data-id="${profile}"]`) || $("searchInput");
     button.focus({ preventScroll: true });
   }
-  if (dialog.contains($("toast"))) (document.activeElement?.closest("dialog[open]") || document.body).append($("toast"));
+  if (dialog.contains($("toast"))) _toastHost().append($("toast"));
   if (id === "confirmMask") {
     confirmResolve?.(result === true);
     confirmResolve = null;
