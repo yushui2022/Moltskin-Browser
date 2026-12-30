@@ -721,10 +721,10 @@ if ($("agentInputModeSelect")) {
   ];
 
   const REASONING_DECK_STOPS = [
-    { value: "low", label: "低", title: "轻量思考", desc: "简短审题 · 快速响应", barH: 10 },
-    { value: "medium", label: "中", title: "均衡思考", desc: "常规多步 · 速度兼顾", barH: 16 },
+    { value: "low", label: "低", title: "轻量思考", desc: "简短审题 · 快速响应", barH: 9 },
+    { value: "medium", label: "中", title: "均衡思考", desc: "常规多步 · 速度兼顾", barH: 15 },
     { value: "high", label: "高", title: "深度推演", desc: "复杂页面与异常排错", barH: 22 },
-    { value: "xhigh", label: "极高", title: "极限推理", desc: "满血预算 · 长链攻坚", barH: 28 },
+    { value: "xhigh", label: "极高", title: "极限推理", desc: "满血预算 · 长链攻坚", barH: 29 },
   ];
 
   const REASONING_ALL_STOPS = [
