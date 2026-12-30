@@ -1,50 +1,66 @@
 <!-- 配置前置代理 -->
 <dialog class="mask" id="preproxyMask" aria-labelledby="preproxyModalTitle">
-  <div class="modal" style="width:560px;max-width:calc(100vw - 24px)">
-    <div class="head">
-      <span id="preproxyModalTitle">前置代理（链式中转）</span>
+  <div class="modal rx-modal">
+    <div class="head rx-head">
+      <div class="rx-head-copy">
+        <span id="preproxyModalTitle">前置代理（链式中转）</span>
+        <span class="rx-sub">目标网站看到的始终是你的落地住宅 IP，<b>无需开启 TUN 模式</b>，手动填端口时也<b>无需开启系统代理</b>。</span>
+      </div>
       <button class="x" data-close="preproxyMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
-    <div class="body single" style="gap:14px">
-      <p class="preproxy-chain-note">
-        链路：<b>浏览器窗口</b> → <b>前置代理</b>（如本机 Clash Verge <code>7897</code>）→ <b>静态住宅 / 落地 IP</b> → <b>目标网站</b>。<br>
-        目标网站看到的始终是你的落地住宅 IP，<b>无需开启 TUN 模式</b>，手动填端口时也<b>无需开启系统代理</b>。
-      </p>
-      <div class="field">
-        <label for="preproxyMode">中转策略</label>
-        <select class="select" id="preproxyMode">
+    <div class="body single rx-body">
+      <div class="rx-route" id="preproxyRoute" aria-live="polite"></div>
+      <section class="rx-section">
+        <label class="rx-label" for="preproxyMode">中转策略</label>
+        <select class="select rx-native" id="preproxyMode" tabindex="-1" aria-hidden="true">
           <option value="auto">智能中转（推荐：直连不通自动走前置代理）</option>
           <option value="always">始终经前置代理中转（纯海外静态住宅 IP 推荐，免等待）</option>
           <option value="off">关闭（仅直连目标代理）</option>
         </select>
-      </div>
-      <div class="field" id="preproxySourceField">
-        <label for="preproxySource">前置代理来源</label>
-        <select class="select" id="preproxySource">
-          <option value="system">自动跟随本机系统代理（需代理软件开启系统代理）</option>
-          <option value="custom">手动指定前置代理地址（如 127.0.0.1:7897，免开系统代理）</option>
-        </select>
-        <div class="hint" id="preproxySystemHint"></div>
-      </div>
-      <div class="field" id="preproxyCustomBox" hidden>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <label for="preproxyUrlInput">前置代理地址</label>
-          <button type="button" class="btn small" id="preproxyScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
+        <div class="rx-opts" role="radiogroup" aria-label="中转策略">
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pp-mode="auto">
+            <span class="rx-opt-copy"><span class="rx-opt-title">智能中转<em class="rx-badge">推荐</em></span><span class="rx-opt-desc">优先直连，连不通时自动改走前置</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
+          </button>
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pp-mode="always">
+            <span class="rx-opt-copy"><span class="rx-opt-title">始终中转</span><span class="rx-opt-desc">始终经下方指定的前置代理中转</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
+          </button>
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pp-mode="off">
+            <span class="rx-opt-copy"><span class="rx-opt-title">关闭前置</span><span class="rx-opt-desc">不经任何前置，直接连接落地代理</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
+          </button>
         </div>
-        <input class="input mono" id="preproxyUrlInput" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7897 或 socks5://127.0.0.1:7890">
-        <div class="preproxy-chips" id="preproxyDetectedList" hidden></div>
-        <div class="preproxy-pool-row" id="preproxyPoolRow" hidden>
-          <label for="preproxyPoolSelect" class="muted" style="font-size:12px;white-space:nowrap">或选用代理池节点：</label>
-          <select class="select" id="preproxyPoolSelect" style="height:30px;font-size:12px;flex:1;min-width:0">
-            <option value="">— 从代理池快捷填入 —</option>
+      </section>
+      <section class="rx-section" id="preproxySourceField">
+        <div class="rx-label-row">
+          <label class="rx-label" for="preproxySource">前置代理来源</label>
+          <select class="select rx-native" id="preproxySource" tabindex="-1" aria-hidden="true">
+            <option value="system">自动跟随本机系统代理（需代理软件开启系统代理）</option>
+            <option value="custom">手动指定前置代理地址（如 127.0.0.1:7897，免开系统代理）</option>
           </select>
+          <div class="rx-seg" role="tablist" aria-label="前置代理来源">
+            <button type="button" role="tab" aria-selected="false" data-pp-src="system">跟随系统代理</button>
+            <button type="button" role="tab" aria-selected="false" data-pp-src="custom">手动指定地址</button>
+          </div>
         </div>
-        <div class="hint" id="preproxyAuthNote" hidden>已加密保存前置代理认证账密；如不修改主机与端口，留空密码将自动保留原凭据。</div>
-      </div>
+        <div class="hint rx-hint" id="preproxySystemHint"></div>
+        <div class="rx-pane" id="preproxyCustomBox" hidden>
+          <div class="rx-inline">
+            <input class="input mono" id="preproxyUrlInput" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7897 或 socks5://127.0.0.1:7890" aria-label="前置代理地址">
+            <button type="button" class="btn" id="preproxyScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
+          </div>
+          <div class="preproxy-chips" id="preproxyDetectedList" hidden></div>
+          <div class="preproxy-pool-row" id="preproxyPoolRow" hidden>
+            <label for="preproxyPoolSelect" class="muted" style="font-size:12px;white-space:nowrap">或选用代理池节点：</label>
+            <select class="select" id="preproxyPoolSelect" style="height:30px;font-size:12px;flex:1;min-width:0">
+              <option value="">— 从代理池快捷填入 —</option>
+            </select>
+          </div>
+          <div class="hint" id="preproxyAuthNote" hidden>已加密保存前置代理认证账密；如不修改主机与端口，留空密码将自动保留原凭据。</div>
+        </div>
+      </section>
       <div class="proxy-check-pill" id="preproxyProbeResult" hidden></div>
     </div>
     <div class="foot">
-      <button type="button" class="btn" id="preproxyProbeBtn" style="margin-right:auto"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>检测连通性</button>
+      <button type="button" class="btn ghost" id="preproxyProbeBtn" style="margin-right:auto"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>检测连通性</button>
       <button type="button" class="btn" data-close="preproxyMask">取消</button>
       <button type="button" class="btn primary" id="savePreproxyBtn">保存配置</button>
     </div>
@@ -53,80 +69,72 @@
 
 <!-- 单条代理独立前置代理配置 -->
 <dialog class="mask" id="proxyItemRelayMask" aria-labelledby="proxyItemRelayTitle">
-  <div class="modal pi-relay-modal">
-    <div class="head">
-      <span class="pi-relay-head-icon" aria-hidden="true"><svg class="i"><use href="#i-sliders"/></svg></span>
-      <div class="pi-relay-head-copy">
+  <div class="modal rx-modal pi-relay-modal">
+    <div class="head rx-head">
+      <div class="rx-head-copy">
         <span id="proxyItemRelayTitle">单条代理前置配置</span>
-        <span class="pi-relay-endpoint" id="piRelayTargetInfo"></span>
+        <span class="rx-sub pi-relay-endpoint" id="piRelayTargetInfo"></span>
       </div>
       <button class="x" data-close="proxyItemRelayMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
-    <div class="body single pi-relay-body">
-      <section class="pi-relay-section">
-        <label class="pi-relay-label" for="piRelayMode">前置中转策略</label>
-        <select class="select pi-native-select" id="piRelayMode" tabindex="-1" aria-hidden="true">
+    <div class="body single rx-body">
+      <div class="rx-route" id="piRelayChain" aria-live="polite"></div>
+      <section class="rx-section">
+        <label class="rx-label" for="piRelayMode">前置中转策略</label>
+        <select class="select rx-native" id="piRelayMode" tabindex="-1" aria-hidden="true">
           <option value="inherit">跟随全局前置设置（默认）</option>
           <option value="off">强制直连（跳过全局前置）</option>
           <option value="always">专属前置 · 始终经指定前置中转</option>
           <option value="auto">专属前置 · 直连不通时智能回退</option>
         </select>
-        <div class="pi-mode-grid" role="radiogroup" aria-label="前置中转策略">
-          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="inherit">
-            <span class="pi-mode-dot is-inherit" aria-hidden="true"></span>
-            <span class="pi-mode-copy"><strong>跟随全局前置设置</strong><small>沿用顶部「前置代理」的全局配置</small></span>
+        <div class="rx-opts pi-mode-grid" role="radiogroup" aria-label="前置中转策略">
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pi-mode="inherit">
+            <span class="rx-opt-copy"><span class="rx-opt-title">跟随全局前置设置</span><span class="rx-opt-desc">沿用顶部「前置代理」的全局配置</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
           </button>
-          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="off">
-            <span class="pi-mode-dot is-off" aria-hidden="true"></span>
-            <span class="pi-mode-copy"><strong>强制直连（跳过全局前置）</strong><small>不经任何前置，直接连接落地代理</small></span>
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pi-mode="off">
+            <span class="rx-opt-copy"><span class="rx-opt-title">强制直连（跳过全局前置）</span><span class="rx-opt-desc">不经任何前置，直接连接落地代理</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
           </button>
-          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="always">
-            <span class="pi-mode-dot is-always" aria-hidden="true"></span>
-            <span class="pi-mode-copy"><strong>专属前置（始终中转）</strong><small>始终经下方指定的前置代理中转</small></span>
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pi-mode="always">
+            <span class="rx-opt-copy"><span class="rx-opt-title">专属前置（始终中转）</span><span class="rx-opt-desc">始终经下方指定的前置代理中转</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
           </button>
-          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="auto">
-            <span class="pi-mode-dot is-auto" aria-hidden="true"></span>
-            <span class="pi-mode-copy"><strong>专属前置（智能回退）</strong><small>优先直连，连不通时自动改走前置</small></span>
+          <button type="button" class="rx-opt" role="radio" aria-checked="false" data-pi-mode="auto">
+            <span class="rx-opt-copy"><span class="rx-opt-title">专属前置（智能回退）</span><span class="rx-opt-desc">优先直连，连不通时自动改走前置</span></span><svg class="i rx-opt-check" aria-hidden="true"><use href="#i-check"/></svg>
           </button>
         </div>
       </section>
-      <section class="pi-relay-section pi-relay-custom" id="piRelayCustomBox" hidden>
-        <div class="pi-relay-row">
-          <label class="pi-relay-label" for="piRelaySource">专属前置来源</label>
-          <select class="select pi-native-select" id="piRelaySource" tabindex="-1" aria-hidden="true">
+      <section class="rx-section" id="piRelayCustomBox" hidden>
+        <div class="rx-label-row">
+          <label class="rx-label" for="piRelaySource">专属前置来源</label>
+          <select class="select rx-native" id="piRelaySource" tabindex="-1" aria-hidden="true">
             <option value="url">手动指定前置地址 / 扫描本机端口（如 127.0.0.1:7898）</option>
             <option value="node">选用代理池其他节点（自动复用已保存账密）</option>
             <option value="global">复用全局前置地址（仅覆盖此代理中转策略）</option>
           </select>
-          <div class="pi-seg" role="tablist" aria-label="专属前置来源">
+          <div class="rx-seg" role="tablist" aria-label="专属前置来源">
             <button type="button" role="tab" aria-selected="false" data-pi-src="url">手动地址</button>
             <button type="button" role="tab" aria-selected="false" data-pi-src="node">代理池节点</button>
             <button type="button" role="tab" aria-selected="false" data-pi-src="global">沿用全局地址</button>
           </div>
         </div>
-        <div class="pi-relay-pane" id="piRelayUrlWrap">
-          <div class="pi-relay-input-row">
+        <div class="rx-pane" id="piRelayUrlWrap">
+          <div class="rx-inline">
             <input class="input mono" id="piRelayUrl" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7898 或 socks5://user:pass@host:1080" aria-label="专属前置地址">
             <button type="button" class="btn" id="piRelayScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
           </div>
           <div class="preproxy-chips" id="piRelayDetectedList" hidden></div>
           <div class="hint" id="piRelayAuthNote" hidden>已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。</div>
         </div>
-        <div class="pi-relay-pane" id="piRelayNodeWrap" hidden>
+        <div class="rx-pane" id="piRelayNodeWrap" hidden>
           <select class="select" id="piRelayNodeSelect" aria-label="前置代理池节点"></select>
           <div class="hint">将经所选中转节点连接此落地代理，无需重复填写密码。</div>
         </div>
       </section>
-      <section class="pi-relay-section">
-        <span class="pi-relay-label">链路预览</span>
-        <div class="pi-chain" id="piRelayChain" aria-live="polite"></div>
-      </section>
       <div class="proxy-check-pill" id="piRelayResult" hidden></div>
     </div>
     <div class="foot">
-      <button type="button" class="btn" data-close="proxyItemRelayMask" style="margin-right:auto">取消</button>
+      <button type="button" class="btn ghost" data-close="proxyItemRelayMask" style="margin-right:auto">取消</button>
       <button type="button" class="btn" id="piRelaySaveBtn">仅保存</button>
-      <button type="button" class="btn primary" id="piRelaySaveAndCheckBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>保存并检测</button>
+      <button type="button" class="btn primary" id="piRelaySaveAndCheckBtn">保存并检测</button>
     </div>
   </div>
 </dialog>

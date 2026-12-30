@@ -6044,7 +6044,12 @@
     "链路预览": "Vista previa de ruta",
     "落地 IP": "IP de salida",
     "始终中转": "Siempre relé",
-    "智能回退": "Respaldo inteligente"
+    "智能回退": "Respaldo inteligente",
+    "智能中转": "Relé inteligente",
+    "关闭前置": "Pre-proxy desactivado",
+    "跟随系统代理": "Proxy del sistema",
+    "手动指定地址": "URL manual",
+    "住宅 / ISP": "Residencial / ISP"
   },
   "tpl": [
     [

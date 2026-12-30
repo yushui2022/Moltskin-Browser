@@ -6044,7 +6044,12 @@
     "链路预览": "Rota Önizleme",
     "落地 IP": "Çıkış IP",
     "始终中转": "Her zaman aktar",
-    "智能回退": "Akıllı geri dönüş"
+    "智能回退": "Akıllı geri dönüş",
+    "智能中转": "Akıllı aktarım",
+    "关闭前置": "Ön proxy kapalı",
+    "跟随系统代理": "Sistem proxy'si",
+    "手动指定地址": "Manuel adres",
+    "住宅 / ISP": "Konut / ISP"
   },
   "tpl": [
     [

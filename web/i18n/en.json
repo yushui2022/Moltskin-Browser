@@ -6047,7 +6047,12 @@
     "链路预览": "Route Preview",
     "落地 IP": "Exit IP",
     "始终中转": "Always relay",
-    "智能回退": "Smart fallback"
+    "智能回退": "Smart fallback",
+    "智能中转": "Smart relay",
+    "关闭前置": "Pre-proxy off",
+    "跟随系统代理": "System proxy",
+    "手动指定地址": "Manual URL",
+    "住宅 / ISP": "Residential / ISP"
   },
   "tpl": [
     [

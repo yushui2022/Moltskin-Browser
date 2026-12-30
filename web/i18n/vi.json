@@ -6044,7 +6044,12 @@
     "链路预览": "Xem trước tuyến",
     "落地 IP": "IP đầu ra",
     "始终中转": "Luôn chuyển tiếp",
-    "智能回退": "Dự phòng thông minh"
+    "智能回退": "Dự phòng thông minh",
+    "智能中转": "Chuyển tiếp thông minh",
+    "关闭前置": "Tắt pre-proxy",
+    "跟随系统代理": "Proxy hệ thống",
+    "手动指定地址": "Nhập thủ công",
+    "住宅 / ISP": "Dân cư / ISP"
   },
   "tpl": [
     [
