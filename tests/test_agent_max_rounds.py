@@ -574,5 +574,5 @@ def test_frontend_unlimited_rounds_settings_and_reasoning_slider_contracts():
     assert "#sAgentReasoningChips" in settings_js
     assert "max_tool_rounds: agentState.maxToolRounds" in agent_js
     assert "reasoning_effort: agentState.reasoningEffort" in agent_js
-    assert ".ag-rs-track" in agent_css
+    assert ".ag-rs-rail" in agent_css
     assert ".ag-rs-thumb" in agent_css
