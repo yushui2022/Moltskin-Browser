@@ -396,20 +396,22 @@
 .proxy-toolbar :is(.input,.select,.btn) { height: 32px; border-radius: 7px; font-size: 12.5px; }
 .proxy-toolbar .btn.icon { width: 32px; padding: 0; }
 .proxy-list-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
-.proxy-table.grid { min-width: 0; table-layout: fixed; }
+.proxy-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.proxy-table.grid { min-width: 880px; width: 100%; table-layout: fixed; }
 .proxy-table.grid th { position: static; background: #fafbfc; border-color: var(--border-soft); color: var(--muted);
   font-size: 11px; font-weight: 540; text-transform: none; letter-spacing: 0; padding-block: 8.5px; white-space: nowrap; }
 .proxy-table th:first-child { width: auto; }
-.proxy-table th:nth-child(2) { width: 130px; }
-.proxy-table th:nth-child(3) { width: 176px; }
-.proxy-table th:nth-child(4) { width: 84px; }
-.proxy-table th:nth-child(5) { width: 74px; }
-.proxy-table th:nth-child(6) { width: 96px; }
-.proxy-table th:last-child { width: 100px; text-align: end; }
+.proxy-table th:nth-child(2) { width: 124px; }
+.proxy-table th:nth-child(3) { width: 168px; }
+.proxy-table th:nth-child(4) { width: 82px; }
+.proxy-table th:nth-child(5) { width: 70px; }
+.proxy-table th:nth-child(6) { width: 92px; }
+.proxy-table th:last-child { width: 158px; text-align: end; }
 .proxy-table.grid :is(th,td):first-child { padding-left: 16px; }
 .proxy-table.grid :is(th,td):last-child { padding-right: 16px; }
 .proxy-table.grid td { padding: 11px 8px; font-variant-numeric: tabular-nums; }
-.proxy-table .action-cell { justify-content: flex-end; }
+.proxy-table .action-cell { justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
+.proxy-table .action-cell .btn.small { padding: 0 9px; white-space: nowrap; }
 .proxy-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .proxy-identity > .i {
   box-sizing: border-box; width: 26px; height: 26px; padding: 5.5px; border-radius: 7px; flex: none;
@@ -859,7 +861,8 @@
   .proxy-toolbar { padding: 11px 12px; gap: 6px; }
   .proxy-toolbar .window-search { flex: 1 1 100%; max-width: none; min-width: 0; }
   .proxy-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .proxy-table.grid { display: block; }
+  .proxy-table-wrap { overflow-x: visible; }
+  .proxy-table.grid { display: block; min-width: 0; }
   .proxy-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .proxy-table tbody { display: block; }
   .proxy-table tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(82px,auto); gap: 10px 12px; padding: 14px;

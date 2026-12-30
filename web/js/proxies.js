@@ -3,17 +3,17 @@ function renderProxyRelayBadgeHtml(p) {
   const rm = String(p?.relay_mode || "inherit").toLowerCase();
   if (rm === "inherit") return "";
   if (rm === "off") {
-    return `<span class="px-relay-tag is-direct" title="此代理已设为强制直连，跳过全局前置代理">跳过前置 · 直连</span>`;
+    return `<button type="button" class="px-relay-tag is-direct" data-proxy-relay="${esc(p.id)}" title="此代理已设为强制直连，跳过全局前置代理（点击修改）">跳过前置 · 直连</button>`;
   }
   const modeHint = rm === "always" ? "始终中转" : "智能回退";
   const cls = rm === "always" ? "is-custom" : "is-auto";
   if (p?.relay_proxy_name) {
-    return `<span class="px-relay-tag ${cls}" title="专属前置节点（${modeHint}）：${esc(p.relay_proxy_name)}">前置: ${esc(p.relay_proxy_name)}</span>`;
+    return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${esc(p.id)}" title="专属前置节点（${modeHint}）：${esc(p.relay_proxy_name)}（点击修改）">前置: ${esc(p.relay_proxy_name)}</button>`;
   }
   if (p?.relay_url) {
-    return `<span class="px-relay-tag ${cls}" title="专属前置代理（${modeHint}）：${esc(p.relay_url)}">前置: ${esc(p.relay_url)}</span>`;
+    return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${esc(p.id)}" title="专属前置代理（${modeHint}）：${esc(p.relay_url)}（点击修改）">前置: ${esc(p.relay_url)}</button>`;
   }
-  return `<span class="px-relay-tag ${cls}" title="覆盖中转策略：${modeHint}（沿用全局前置地址）">前置: ${modeHint}</span>`;
+  return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${esc(p.id)}" title="覆盖中转策略：${modeHint}（沿用全局前置地址，点击修改）">前置: ${modeHint}</button>`;
 }
 
 function syncAddProxyRelayFields() {
