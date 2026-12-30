@@ -721,11 +721,11 @@ if ($("agentInputModeSelect")) {
   ];
 
   const REASONING_STOPS = [
-    { value: "off", label: "关闭", title: "关闭", desc: "关闭深度思考 · 响应最快" },
-    { value: "low", label: "低", title: "低", desc: "轻量推理 · 兼顾速度与省 Token" },
-    { value: "medium", label: "中", title: "中", desc: "均衡推理 · 日常复杂任务推荐" },
-    { value: "high", label: "高", title: "高", desc: "深度推理 · 多步规划与排错" },
-    { value: "xhigh", label: "极高", title: "极高", desc: "极限推理预算 · 攻克疑难任务" },
+    { value: "off", label: "关闭", title: "关闭", badge: "0×", desc: "极速直出 · 关闭深度思考" },
+    { value: "low", label: "低", title: "低", badge: "1×", desc: "轻量推理 · 兼顾响应与省 Token" },
+    { value: "medium", label: "中", title: "中", badge: "2×", desc: "均衡推理 · 日常多步任务推荐" },
+    { value: "high", label: "高", title: "高", badge: "3×", desc: "深度推理 · 复杂规划与网页排错" },
+    { value: "xhigh", label: "极高", title: "极高", badge: "MAX", desc: "全速超频 · 极限思考预算" },
   ];
 
   function reasoningStopIndex(effort) {
@@ -739,7 +739,8 @@ if ($("agentInputModeSelect")) {
     const idx = reasoningStopIndex(cur);
     const stop = REASONING_STOPS[idx];
     const title = isAuto ? "自动" : stop.title;
-    const sub = isAuto ? "跟随模型原生默认" : stop.desc;
+    const badge = isAuto ? "AUTO" : stop.badge;
+    const sub = isAuto ? "跟随模型原生默认强度" : stop.desc;
     const modelShort = String(agentState.modelLabel || agentState.model || "").trim();
     const frac = idx / (REASONING_STOPS.length - 1);
     const dotsHtml = REASONING_STOPS.map((s, i) => {
@@ -755,8 +756,9 @@ if ($("agentInputModeSelect")) {
 
     return `
       <div class="ag-rs-card${isAuto ? " is-auto" : ""}" id="agentReasoningCard" data-idx="${idx}" data-effort="${esc(cur)}">
+        <div class="ag-rs-aura" aria-hidden="true"></div>
         <div class="ag-rs-top">
-          <span class="ag-rs-top-spacer" aria-hidden="true"></span>
+          <span class="ag-rs-badge" id="agentRsBadge">${esc(badge)}</span>
           <div class="ag-rs-heading">
             <strong class="ag-rs-title" id="agentRsTitle">${esc(title)}</strong>
             <span class="ag-rs-sub" id="agentRsSub" title="${esc(modelShort)}">${esc(sub)}</span>
@@ -767,7 +769,10 @@ if ($("agentInputModeSelect")) {
           <div class="ag-rs-track">
             <div class="ag-rs-fill" id="agentRsFill"></div>
             <div class="ag-rs-dots" id="agentRsDots">${dotsHtml}</div>
-            <div class="ag-rs-thumb" id="agentRsThumb" aria-hidden="true"></div>
+            <div class="ag-rs-thumb" id="agentRsThumb" aria-hidden="true">
+              <span class="ag-rs-ripple" id="agentRsRipple"></span>
+              <span class="ag-rs-thumb-core"></span>
+            </div>
           </div>
           <input type="range" class="ag-rs-range" id="agentRsRange" min="0" max="${REASONING_STOPS.length - 1}" step="1" value="${idx}" aria-label="推理强度" aria-valuetext="${esc(title)}">
         </div>
@@ -775,9 +780,10 @@ if ($("agentInputModeSelect")) {
       </div>`;
   }
 
-  function updateReasoningPopoverVisual(effort) {
+  function updateReasoningPopoverVisual(effort, { burst = true } = {}) {
     const card = $("agentReasoningCard");
     if (!card) return;
+    const prevEffort = card.dataset.effort || "";
     const isAuto = effort === "auto";
     const idx = reasoningStopIndex(effort);
     const stop = REASONING_STOPS[idx];
@@ -787,8 +793,10 @@ if ($("agentInputModeSelect")) {
     card.dataset.effort = effort;
     const titleEl = $("agentRsTitle");
     if (titleEl) titleEl.textContent = isAuto ? "自动" : stop.title;
+    const badgeEl = $("agentRsBadge");
+    if (badgeEl) badgeEl.textContent = isAuto ? "AUTO" : stop.badge;
     const subEl = $("agentRsSub");
-    if (subEl) subEl.textContent = isAuto ? "跟随模型原生默认" : stop.desc;
+    if (subEl) subEl.textContent = isAuto ? "跟随模型原生默认强度" : stop.desc;
     const resetBtn = card.querySelector("[data-rs-reset]");
     if (resetBtn) resetBtn.hidden = isAuto;
     const trackWrap = $("agentRsTrack");
@@ -808,6 +816,20 @@ if ($("agentInputModeSelect")) {
       btn.classList.toggle("is-active", on);
       btn.setAttribute("aria-pressed", String(on));
     });
+    if (burst && prevEffort !== effort) {
+      const ripple = $("agentRsRipple");
+      if (ripple) {
+        ripple.classList.remove("is-burst");
+        void ripple.offsetWidth;
+        ripple.classList.add("is-burst");
+      }
+      const thumb = $("agentRsThumb");
+      if (thumb) {
+        thumb.classList.remove("is-pop");
+        void thumb.offsetWidth;
+        thumb.classList.add("is-pop");
+      }
+    }
   }
 
   function closeComposerPop() {
@@ -925,7 +947,7 @@ if ($("agentInputModeSelect")) {
       pop.style.left = "8px";
       pop.style.right = "auto";
     } else if (kind === "reasoning") {
-      const idealLeft = btnRect.left - boxRect.left + btnRect.width / 2 - popW / 2;
+      const idealLeft = btnRect.right - boxRect.left - popW;
       const clampedLeft = Math.max(8, Math.min(boxRect.width - popW - 8, idealLeft));
       pop.style.left = `${Math.round(clampedLeft)}px`;
       pop.style.right = "auto";

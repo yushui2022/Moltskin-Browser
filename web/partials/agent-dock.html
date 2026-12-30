@@ -87,6 +87,13 @@
           </button>
           <input type="file" id="agentMediaInput" multiple accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/webp,image/gif" hidden>
           <div class="agent-pin-bar" id="agentPinnedChips"></div>
+          <div class="agent-mode-wrap agent-reasoning-wrap" id="agentReasoningWrap">
+            <button type="button" class="ag-cpill ag-cpill-reasoning" id="agentReasoningBtn" data-cpop="reasoning" data-reasoning="auto" aria-haspopup="dialog" aria-expanded="false" title="推理强度（自动跟随模型默认，点击滑动调节）">
+              <span class="ag-rs-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span class="ag-cpill-label" id="agentReasoningLabel">推理</span>
+              <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+            </button>
+          </div>
         </div>
         <textarea id="agentInput" rows="2" aria-label="输入指令" placeholder="交代一声，或输入 @ 点选哪一扇窗…"></textarea>
         <div class="agent-composer-bar" id="agentPinBar">
@@ -100,13 +107,6 @@
             <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
           </button>
           <span class="agent-composer-spacer"></span>
-          <div class="agent-mode-wrap agent-reasoning-wrap" id="agentReasoningWrap">
-            <button type="button" class="ag-cpill ag-cpill-reasoning" id="agentReasoningBtn" data-cpop="reasoning" data-reasoning="auto" aria-haspopup="dialog" aria-expanded="false" title="推理强度（自动跟随模型默认，点击滑动调节）">
-              <svg class="i ag-cpill-ico" aria-hidden="true"><use href="#i-spark"/></svg>
-              <span class="ag-cpill-label" id="agentReasoningLabel">推理</span>
-              <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
-            </button>
-          </div>
           <div class="agent-mode-wrap agent-input-mode-wrap" id="agentInputModeWrap" data-input-mode="auto">
             <select class="agent-mode-select" id="agentInputModeSelect" aria-label="操控模式" hidden>
               <option value="auto">智能操控</option>
