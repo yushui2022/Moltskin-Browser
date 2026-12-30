@@ -6032,7 +6032,19 @@
     "将经所选中转节点连接此落地代理，无需重复填写密码。": "Seçilen aktarım düğümü üzerinden şifreyi yeniden girmeden bağlanır.",
     "已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。": "Kimlik bilgileri şifreli kaydedildi; ana bilgisayar/port değişmezse şifreyi boş bırakarak mevcut bilgileri koruyun.",
     "自定义代理专属前置地址": "Özel proxy için özel ön proxy adresi",
-    "自定义代理独立前置策略": "Özel proxy ön proxy stratejisi"
+    "自定义代理独立前置策略": "Özel proxy ön proxy stratejisi",
+    "网络链路": "Ağ Zinciri",
+    "沿用顶部「前置代理」的全局配置": "Yukarıdaki genel ön proxy ayarını kullanır",
+    "不经任何前置，直接连接落地代理": "Aktarım yok — çıkış proxy'sine doğrudan bağlan",
+    "始终经下方指定的前置代理中转": "Her zaman aşağıdaki ön proxy üzerinden aktar",
+    "优先直连，连不通时自动改走前置": "Önce doğrudan, olmazsa ön proxy",
+    "手动地址": "Manuel adres",
+    "代理池节点": "Havuz Düğümü",
+    "沿用全局地址": "Genel adres",
+    "链路预览": "Rota Önizleme",
+    "落地 IP": "Çıkış IP",
+    "始终中转": "Her zaman aktar",
+    "智能回退": "Akıllı geri dönüş"
   },
   "tpl": [
     [

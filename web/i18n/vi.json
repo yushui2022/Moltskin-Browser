@@ -6032,7 +6032,19 @@
     "将经所选中转节点连接此落地代理，无需重复填写密码。": "Kết nối qua node trung chuyển đã chọn mà không cần nhập lại mật khẩu.",
     "已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。": "Thông tin đăng nhập đã được mã hóa; để trống mật khẩu nếu giữ nguyên host/port để giữ thông tin cũ.",
     "自定义代理专属前置地址": "Địa chỉ pre-proxy riêng cho proxy tùy chỉnh",
-    "自定义代理独立前置策略": "Chiến lược pre-proxy cho proxy tùy chỉnh"
+    "自定义代理独立前置策略": "Chiến lược pre-proxy cho proxy tùy chỉnh",
+    "网络链路": "Chuỗi mạng",
+    "沿用顶部「前置代理」的全局配置": "Dùng cài đặt pre-proxy toàn cục ở trên",
+    "不经任何前置，直接连接落地代理": "Không qua pre-proxy, kết nối thẳng tới proxy đầu ra",
+    "始终经下方指定的前置代理中转": "Luôn chuyển tiếp qua pre-proxy bên dưới",
+    "优先直连，连不通时自动改走前置": "Thử trực tiếp trước, lỗi thì dùng pre-proxy",
+    "手动地址": "Địa chỉ thủ công",
+    "代理池节点": "Node trong kho",
+    "沿用全局地址": "Địa chỉ toàn cục",
+    "链路预览": "Xem trước tuyến",
+    "落地 IP": "IP đầu ra",
+    "始终中转": "Luôn chuyển tiếp",
+    "智能回退": "Dự phòng thông minh"
   },
   "tpl": [
     [

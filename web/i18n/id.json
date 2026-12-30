@@ -6032,7 +6032,19 @@
     "将经所选中转节点连接此落地代理，无需重复填写密码。": "Terhubung melalui node relay yang dipilih tanpa memasukkan ulang kata sandi.",
     "已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。": "Kredensial tersimpan terenkripsi; biarkan kata sandi kosong jika host/port tidak berubah untuk mempertahankan kredensial.",
     "自定义代理专属前置地址": "URL pre-proxy khusus untuk proxy kustom",
-    "自定义代理独立前置策略": "Strategi pre-proxy untuk proxy kustom"
+    "自定义代理独立前置策略": "Strategi pre-proxy untuk proxy kustom",
+    "网络链路": "Rantai Jaringan",
+    "沿用顶部「前置代理」的全局配置": "Memakai pengaturan pre-proxy global di atas",
+    "不经任何前置，直接连接落地代理": "Tanpa relay — langsung ke proxy keluar",
+    "始终经下方指定的前置代理中转": "Selalu relay lewat pre-proxy di bawah",
+    "优先直连，连不通时自动改走前置": "Langsung dulu, gagal lalu lewat pre-proxy",
+    "手动地址": "URL manual",
+    "代理池节点": "Node Pool",
+    "沿用全局地址": "URL global",
+    "链路预览": "Pratinjau Rute",
+    "落地 IP": "IP Keluar",
+    "始终中转": "Selalu relay",
+    "智能回退": "Fallback cerdas"
   },
   "tpl": [
     [

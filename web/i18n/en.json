@@ -6035,7 +6035,19 @@
     "将经所选中转节点连接此落地代理，无需重复填写密码。": "Connects to this exit proxy through the chosen relay node without re-entering credentials.",
     "已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。": "Dedicated pre-proxy credentials are stored encrypted; leave password blank to keep them when host/port are unchanged.",
     "自定义代理专属前置地址": "Custom proxy dedicated pre-proxy URL",
-    "自定义代理独立前置策略": "Custom proxy pre-proxy strategy"
+    "自定义代理独立前置策略": "Custom proxy pre-proxy strategy",
+    "网络链路": "Network Chain",
+    "沿用顶部「前置代理」的全局配置": "Uses the global Pre-Proxy settings above",
+    "不经任何前置，直接连接落地代理": "No relay — connect to the exit proxy directly",
+    "始终经下方指定的前置代理中转": "Always relay through the pre-proxy set below",
+    "优先直连，连不通时自动改走前置": "Try direct first, fall back to the pre-proxy",
+    "手动地址": "Manual URL",
+    "代理池节点": "Pool Node",
+    "沿用全局地址": "Global URL",
+    "链路预览": "Route Preview",
+    "落地 IP": "Exit IP",
+    "始终中转": "Always relay",
+    "智能回退": "Smart fallback"
   },
   "tpl": [
     [

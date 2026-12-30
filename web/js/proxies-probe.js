@@ -85,10 +85,10 @@ function renderIpPurityBadgeHtml(p, { compact = false } = {}) {
     ${Number.isFinite(numScore) ? `<span class="px-score-pill ${scoreCls}">${numScore}分</span>` : ""}
     ${googleTag}
   </div>`;
-  const subHtml = usageLabel ? `<span class="px-usage-line ${scoreCls}" title="${esc(tip)}">${esc(usageLabel)}</span>` : "";
+  // Usage label stays in the tooltip to keep table rows calm and scannable.
   return verifyHref
-    ? `<a class="px-purity-cell-link" href="${verifyHref}" target="_blank" rel="noopener" title="${esc(tip)}">${topHtml}${subHtml}</a>`
-    : `<div class="px-purity-cell-link" title="${esc(tip)}">${topHtml}${subHtml}</div>`;
+    ? `<a class="px-purity-cell-link" href="${verifyHref}" target="_blank" rel="noopener" title="${esc(tip)}">${topHtml}</a>`
+    : `<div class="px-purity-cell-link" title="${esc(tip)}">${topHtml}</div>`;
 }
 
 function formatProbeSummary(res, isDirect = false) {

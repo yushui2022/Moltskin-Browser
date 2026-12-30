@@ -6032,7 +6032,19 @@
     "将经所选中转节点连接此落地代理，无需重复填写密码。": "Verbindet über den gewählten Relay-Knoten ohne erneute Passworteingabe.",
     "已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。": "Zugangsdaten sind verschlüsselt gespeichert; bei unverändertem Host/Port bleibt das Passwort bei leerem Feld erhalten.",
     "自定义代理专属前置地址": "Eigene Vorschaltproxy-URL für benutzerdefinierten Proxy",
-    "自定义代理独立前置策略": "Vorschaltproxy-Strategie für benutzerdefinierten Proxy"
+    "自定义代理独立前置策略": "Vorschaltproxy-Strategie für benutzerdefinierten Proxy",
+    "网络链路": "Netzwerkkette",
+    "沿用顶部「前置代理」的全局配置": "Nutzt die globale Vorschaltproxy-Einstellung oben",
+    "不经任何前置，直接连接落地代理": "Ohne Relay direkt zum Ausgangsproxy",
+    "始终经下方指定的前置代理中转": "Immer über den unten festgelegten Vorschaltproxy",
+    "优先直连，连不通时自动改走前置": "Erst direkt, bei Fehler über Vorschaltproxy",
+    "手动地址": "Manuelle URL",
+    "代理池节点": "Pool-Knoten",
+    "沿用全局地址": "Globale URL",
+    "链路预览": "Routenvorschau",
+    "落地 IP": "Ausgangs-IP",
+    "始终中转": "Immer Relay",
+    "智能回退": "Smart-Fallback"
   },
   "tpl": [
     [

@@ -6032,7 +6032,19 @@
     "将经所选中转节点连接此落地代理，无需重复填写密码。": "Łączy przez wybrany węzeł bez ponownego wpisywania hasła.",
     "已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。": "Poświadczenia zapisane szyfrowanie; pozostaw hasło puste przy tym samym hoście i porcie, aby je zachować.",
     "自定义代理专属前置地址": "Adres pre-proxy dla niestandardowego proxy",
-    "自定义代理独立前置策略": "Strategia pre-proxy dla niestandardowego proxy"
+    "自定义代理独立前置策略": "Strategia pre-proxy dla niestandardowego proxy",
+    "网络链路": "Łańcuch sieci",
+    "沿用顶部「前置代理」的全局配置": "Używa globalnego pre-proxy z góry",
+    "不经任何前置，直接连接落地代理": "Bez relay — bezpośrednio do proxy wyjściowego",
+    "始终经下方指定的前置代理中转": "Zawsze przez pre-proxy ustawiony poniżej",
+    "优先直连，连不通时自动改走前置": "Najpierw bezpośrednio, potem przez pre-proxy",
+    "手动地址": "Ręczny adres",
+    "代理池节点": "Węzeł puli",
+    "沿用全局地址": "Adres globalny",
+    "链路预览": "Podgląd trasy",
+    "落地 IP": "IP wyjściowy",
+    "始终中转": "Zawsze relay",
+    "智能回退": "Inteligentny fallback"
   },
   "tpl": [
     [

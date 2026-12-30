@@ -148,28 +148,37 @@
           <div><dt><i class="proxy-indicator failed" aria-hidden="true"></i>不可用</dt><dd id="proxyFailed">—</dd></div>
           <div><dt><i class="proxy-indicator" aria-hidden="true"></i>未检测</dt><dd id="proxyUnchecked">—</dd></div>
         </dl>
-        <div class="proxy-direct-bar" id="proxyPageDirectBar">
-          <div class="direct-main">
-            <span class="direct-pill" id="proxyPageDirectPill">系统网络</span>
-            <div class="direct-copy">
-              <strong id="proxyPageDirectIp">尚未检测出口 IP</strong>
-              <span class="px-purity-inline" id="proxyPageDirectPurity" hidden></span>
-              <span class="direct-sub">未绑定代理的窗口默认跟随此出口</span>
+        <div class="proxy-net-chain" aria-label="网络链路">
+          <div class="proxy-direct-bar proxy-net-node" id="proxyPageDirectBar">
+            <div class="net-node-head">
+              <span class="net-node-icon" aria-hidden="true"><svg class="i"><use href="#i-globe"/></svg></span>
+              <span class="direct-pill" id="proxyPageDirectPill">系统网络</span>
+              <button class="btn small net-node-action" type="button" id="proxyPageRefreshDirect"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>检测本机 IP</button>
+            </div>
+            <div class="direct-main">
+              <div class="direct-copy">
+                <strong id="proxyPageDirectIp">尚未检测出口 IP</strong>
+                <span class="px-purity-inline" id="proxyPageDirectPurity" hidden></span>
+                <span class="direct-sub">未绑定代理的窗口默认跟随此出口</span>
+              </div>
             </div>
           </div>
-          <button class="btn small" type="button" id="proxyPageRefreshDirect"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>检测本机 IP</button>
-        </div>
-        <div class="proxy-direct-bar proxy-preproxy-bar" id="proxyPagePreproxyBar">
-          <div class="direct-main">
-            <span class="direct-pill is-preproxy" id="proxyPagePreproxyPill">前置代理</span>
-            <div class="direct-copy">
-              <strong id="proxyPagePreproxySummary">智能中转 · 读取中…</strong>
-              <span class="direct-sub" id="proxyPagePreproxySub">浏览器 → 前置代理（如 Clash 7897）→ 静态住宅 IP，免开 TUN 模式</span>
+          <span class="proxy-net-arrow" aria-hidden="true"><svg class="i"><use href="#i-right"/></svg></span>
+          <div class="proxy-direct-bar proxy-preproxy-bar proxy-net-node" id="proxyPagePreproxyBar">
+            <div class="net-node-head">
+              <span class="net-node-icon is-relay" aria-hidden="true"><svg class="i"><use href="#i-layers"/></svg></span>
+              <span class="direct-pill is-preproxy" id="proxyPagePreproxyPill">前置代理</span>
+              <div class="preproxy-bar-actions">
+                <button class="btn small" type="button" id="proxyPageTestPreproxyBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>测连通</button>
+                <button class="btn small primary" type="button" id="proxyPageConfigPreproxyBtn"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>配置前置代理</button>
+              </div>
             </div>
-          </div>
-          <div class="preproxy-bar-actions">
-            <button class="btn small" type="button" id="proxyPageTestPreproxyBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>测连通</button>
-            <button class="btn small primary" type="button" id="proxyPageConfigPreproxyBtn"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>配置前置代理</button>
+            <div class="direct-main">
+              <div class="direct-copy">
+                <strong id="proxyPagePreproxySummary">智能中转 · 读取中…</strong>
+                <span class="direct-sub" id="proxyPagePreproxySub">浏览器 → 前置代理（如 Clash 7897）→ 静态住宅 IP，免开 TUN 模式</span>
+              </div>
+            </div>
           </div>
         </div>
         <form class="proxy-form" id="proxyForm" aria-label="添加代理" hidden>

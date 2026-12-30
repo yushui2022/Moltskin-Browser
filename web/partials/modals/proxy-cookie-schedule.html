@@ -53,50 +53,80 @@
 
 <!-- 单条代理独立前置代理配置 -->
 <dialog class="mask" id="proxyItemRelayMask" aria-labelledby="proxyItemRelayTitle">
-  <div class="modal" style="width:540px;max-width:calc(100vw - 24px)">
+  <div class="modal pi-relay-modal">
     <div class="head">
-      <span id="proxyItemRelayTitle">单条代理前置配置</span>
+      <span class="pi-relay-head-icon" aria-hidden="true"><svg class="i"><use href="#i-sliders"/></svg></span>
+      <div class="pi-relay-head-copy">
+        <span id="proxyItemRelayTitle">单条代理前置配置</span>
+        <span class="pi-relay-endpoint" id="piRelayTargetInfo"></span>
+      </div>
       <button class="x" data-close="proxyItemRelayMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
-    <div class="body single" style="gap:12px">
-      <div class="hint" id="piRelayTargetInfo"></div>
-      <div class="field">
-        <label for="piRelayMode">前置中转策略</label>
-        <select class="select" id="piRelayMode">
+    <div class="body single pi-relay-body">
+      <section class="pi-relay-section">
+        <label class="pi-relay-label" for="piRelayMode">前置中转策略</label>
+        <select class="select pi-native-select" id="piRelayMode" tabindex="-1" aria-hidden="true">
           <option value="inherit">跟随全局前置设置（默认）</option>
           <option value="off">强制直连（跳过全局前置）</option>
           <option value="always">专属前置 · 始终经指定前置中转</option>
           <option value="auto">专属前置 · 直连不通时智能回退</option>
         </select>
-      </div>
-      <div class="field" id="piRelayCustomBox" hidden>
-        <label for="piRelaySource">专属前置来源</label>
-        <select class="select" id="piRelaySource">
-          <option value="url">手动指定前置地址 / 扫描本机端口（如 127.0.0.1:7898）</option>
-          <option value="node">选用代理池其他节点（自动复用已保存账密）</option>
-          <option value="global">复用全局前置地址（仅覆盖此代理中转策略）</option>
-        </select>
-        <div id="piRelayUrlWrap" style="display:grid;gap:8px;margin-top:8px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <label for="piRelayUrl" style="margin:0">专属前置地址</label>
-            <button type="button" class="btn small" id="piRelayScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
+        <div class="pi-mode-grid" role="radiogroup" aria-label="前置中转策略">
+          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="inherit">
+            <span class="pi-mode-dot is-inherit" aria-hidden="true"></span>
+            <span class="pi-mode-copy"><strong>跟随全局前置设置</strong><small>沿用顶部「前置代理」的全局配置</small></span>
+          </button>
+          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="off">
+            <span class="pi-mode-dot is-off" aria-hidden="true"></span>
+            <span class="pi-mode-copy"><strong>强制直连（跳过全局前置）</strong><small>不经任何前置，直接连接落地代理</small></span>
+          </button>
+          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="always">
+            <span class="pi-mode-dot is-always" aria-hidden="true"></span>
+            <span class="pi-mode-copy"><strong>专属前置（始终中转）</strong><small>始终经下方指定的前置代理中转</small></span>
+          </button>
+          <button type="button" class="pi-mode-card" role="radio" aria-checked="false" data-pi-mode="auto">
+            <span class="pi-mode-dot is-auto" aria-hidden="true"></span>
+            <span class="pi-mode-copy"><strong>专属前置（智能回退）</strong><small>优先直连，连不通时自动改走前置</small></span>
+          </button>
+        </div>
+      </section>
+      <section class="pi-relay-section pi-relay-custom" id="piRelayCustomBox" hidden>
+        <div class="pi-relay-row">
+          <label class="pi-relay-label" for="piRelaySource">专属前置来源</label>
+          <select class="select pi-native-select" id="piRelaySource" tabindex="-1" aria-hidden="true">
+            <option value="url">手动指定前置地址 / 扫描本机端口（如 127.0.0.1:7898）</option>
+            <option value="node">选用代理池其他节点（自动复用已保存账密）</option>
+            <option value="global">复用全局前置地址（仅覆盖此代理中转策略）</option>
+          </select>
+          <div class="pi-seg" role="tablist" aria-label="专属前置来源">
+            <button type="button" role="tab" aria-selected="false" data-pi-src="url">手动地址</button>
+            <button type="button" role="tab" aria-selected="false" data-pi-src="node">代理池节点</button>
+            <button type="button" role="tab" aria-selected="false" data-pi-src="global">沿用全局地址</button>
           </div>
-          <input class="input mono" id="piRelayUrl" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7898 或 socks5://user:pass@host:1080">
+        </div>
+        <div class="pi-relay-pane" id="piRelayUrlWrap">
+          <div class="pi-relay-input-row">
+            <input class="input mono" id="piRelayUrl" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7898 或 socks5://user:pass@host:1080" aria-label="专属前置地址">
+            <button type="button" class="btn" id="piRelayScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
+          </div>
           <div class="preproxy-chips" id="piRelayDetectedList" hidden></div>
           <div class="hint" id="piRelayAuthNote" hidden>已加密保存专属前置账密；如不修改主机与端口，留空密码将自动保留原凭据。</div>
         </div>
-        <div id="piRelayNodeWrap" style="display:grid;gap:6px;margin-top:8px" hidden>
-          <label for="piRelayNodeSelect" style="margin:0">前置代理池节点</label>
-          <select class="select" id="piRelayNodeSelect"></select>
+        <div class="pi-relay-pane" id="piRelayNodeWrap" hidden>
+          <select class="select" id="piRelayNodeSelect" aria-label="前置代理池节点"></select>
           <div class="hint">将经所选中转节点连接此落地代理，无需重复填写密码。</div>
         </div>
-      </div>
+      </section>
+      <section class="pi-relay-section">
+        <span class="pi-relay-label">链路预览</span>
+        <div class="pi-chain" id="piRelayChain" aria-live="polite"></div>
+      </section>
       <div class="proxy-check-pill" id="piRelayResult" hidden></div>
     </div>
     <div class="foot">
-      <button type="button" class="btn" data-close="proxyItemRelayMask">取消</button>
+      <button type="button" class="btn" data-close="proxyItemRelayMask" style="margin-right:auto">取消</button>
       <button type="button" class="btn" id="piRelaySaveBtn">仅保存</button>
-      <button type="button" class="btn primary" id="piRelaySaveAndCheckBtn">保存并检测</button>
+      <button type="button" class="btn primary" id="piRelaySaveAndCheckBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>保存并检测</button>
     </div>
   </div>
 </dialog>

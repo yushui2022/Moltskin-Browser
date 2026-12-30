@@ -1,19 +1,34 @@
 /* ---------------- 代理列表渲染与基础增删测速 ---------------- */
+function _shortRelayAddr(url) {
+  return String(url || "").replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "");
+}
+
 function renderProxyRelayBadgeHtml(p) {
   const rm = String(p?.relay_mode || "inherit").toLowerCase();
   if (rm === "inherit") return "";
+  const pid = esc(p.id);
   if (rm === "off") {
-    return `<button type="button" class="px-relay-tag is-direct" data-proxy-relay="${esc(p.id)}" title="此代理已设为强制直连，跳过全局前置代理（点击修改）">跳过前置 · 直连</button>`;
+    return `<button type="button" class="px-relay-tag is-direct" data-proxy-relay="${pid}" title="此代理已设为强制直连，跳过全局前置代理（点击修改）"><i class="px-relay-dot" aria-hidden="true"></i><span>跳过前置 · 直连</span></button>`;
   }
   const modeHint = rm === "always" ? "始终中转" : "智能回退";
   const cls = rm === "always" ? "is-custom" : "is-auto";
+  let target = "";
+  let tip = "";
+  let isAddr = false;
   if (p?.relay_proxy_name) {
-    return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${esc(p.id)}" title="专属前置节点（${modeHint}）：${esc(p.relay_proxy_name)}（点击修改）">前置: ${esc(p.relay_proxy_name)}</button>`;
+    target = p.relay_proxy_name;
+    tip = `专属前置节点（${modeHint}）：${p.relay_proxy_name}`;
+  } else if (p?.relay_url) {
+    target = _shortRelayAddr(p.relay_url);
+    isAddr = true;
+    tip = `专属前置代理（${modeHint}）：${p.relay_url}`;
+  } else {
+    tip = `覆盖中转策略：${modeHint}（沿用全局前置地址）`;
   }
-  if (p?.relay_url) {
-    return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${esc(p.id)}" title="专属前置代理（${modeHint}）：${esc(p.relay_url)}（点击修改）">前置: ${esc(p.relay_url)}</button>`;
-  }
-  return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${esc(p.id)}" title="覆盖中转策略：${modeHint}（沿用全局前置地址，点击修改）">前置: ${modeHint}</button>`;
+  const targetHtml = target
+    ? `<b class="px-relay-target${isAddr ? " is-addr" : ""}">${esc(target)}</b>`
+    : `<b class="px-relay-target"><span>${modeHint}</span></b>`;
+  return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${pid}" title="${esc(tip)}"><i class="px-relay-dot" aria-hidden="true"></i><span>前置</span>${targetHtml}</button>`;
 }
 
 function syncAddProxyRelayFields() {
@@ -98,10 +113,10 @@ function renderProxies() {
     <td class="proxy-use-cell" data-label="绑定环境"><span class="proxy-use-pill ${usedCnt ? "" : "zero"}">${usedCnt ? `${usedCnt} 窗口` : "0"}</span>${riskBadge}</td>
     <td class="proxy-time-cell mono" data-label="最近检测">${esc(fmtTime(p.last_checked_at))}</td>
     <td class="proxy-action-cell"><div class="action-cell">
-      ${p.refresh_url ? `<button class="btn small" data-proxy-refresh="${p.id}" title="请求刷新 URL 切换新出口 IP 并复测">刷新IP</button>` : ""}
-      <button class="btn small" data-proxy-relay="${p.id}" title="单独配置此代理的前置中转或跳过全局前置">前置</button>
       <button class="btn small" data-check="${p.id}">检测</button>
-      <button class="icon-btn danger" data-proxy-del="${p.id}" aria-label="删除代理">${icon("trash")}</button>
+      ${p.refresh_url ? `<button class="icon-btn" data-proxy-refresh="${p.id}" title="请求刷新 URL 切换新出口 IP 并复测" aria-label="请求刷新 URL 切换新出口 IP 并复测">${icon("refresh")}</button>` : ""}
+      <button class="icon-btn${(p.relay_mode && p.relay_mode !== "inherit") ? " is-on" : ""}" data-proxy-relay="${p.id}" title="单条代理前置配置" aria-label="单条代理前置配置">${icon("sliders")}</button>
+      <button class="icon-btn danger" data-proxy-del="${p.id}" title="删除代理" aria-label="删除代理">${icon("trash")}</button>
     </div></td>
   </tr>`;
   }).join("");
@@ -187,7 +202,8 @@ $("proxyRows").addEventListener("click", async (e) => {
   }
   if (refreshBtn) {
     refreshBtn.disabled = true;
-    refreshBtn.textContent = "刷新中…";
+    refreshBtn.classList.add("is-busy");
+    refreshBtn.setAttribute("aria-busy", "true");
     try {
       const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
       const r = await api(`/proxies/${encodeURIComponent(refreshBtn.dataset.proxyRefresh)}/refresh-ip?channel=${encodeURIComponent(ch)}`, { method: "POST" });
