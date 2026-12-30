@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from .. import db, proxy_settings
+from .google_geo import probe_google_geo
 from .intel import _enrich_with_local_geo, _parse_probe_response, _probe_urls_for_channel
 from .routing import _facade, _system_proxy_url
 
@@ -185,6 +186,7 @@ def check_direct_ip(
     parsed: dict[str, Any] | None = None
     last_error: str | None = None
     latency_ms: int | None = None
+    used_proxy: str | None = None
     proxy_candidates: list[str | None] = [sys_proxy, None] if sys_proxy else [None]
 
     for candidate_proxy in proxy_candidates:
@@ -196,7 +198,7 @@ def check_direct_ip(
             timeout=timeout,
         )
         if p_res is not None and p_lat is not None:
-            parsed, latency_ms = p_res, p_lat
+            parsed, latency_ms, used_proxy = p_res, p_lat, candidate_proxy
             break
         if p_err:
             last_error = p_err
@@ -218,6 +220,10 @@ def check_direct_ip(
         with _direct_cache_lock:
             _direct_cache[cache_key] = (time.monotonic(), dict(failed_result))
         return failed_result
+
+    if chan == "google":
+        google_fn = _facade("probe_google_geo", probe_google_geo)
+        parsed = {**parsed, "google_geo": google_fn(used_proxy, timeout=max(4.0, float(timeout)))}
 
     result = _facade("_enrich_with_local_geo", _enrich_with_local_geo)(
         parsed, latency_ms, allow_external_intel=(chan != "ipify")
@@ -267,6 +273,9 @@ def check_system_proxy(*, channel: str = "ipinfo", timeout: float = 5.0) -> dict
             "latency_ms": None,
             "error": last_error or f"无法通过系统代理（{redacted}）访问外网",
         }
+    if chan == "google":
+        google_fn = _facade("probe_google_geo", probe_google_geo)
+        parsed = {**parsed, "google_geo": google_fn(sys_proxy, timeout=max(4.0, float(timeout)))}
     result = _facade("_enrich_with_local_geo", _enrich_with_local_geo)(
         parsed,
         latency_ms,
@@ -340,6 +349,9 @@ def probe_preproxy(
             "latency_ms": None,
             "error": last_error or f"无法通过前置代理（{redacted}）访问外网",
         }
+    if chan == "google":
+        google_fn = _facade("probe_google_geo", probe_google_geo)
+        parsed = {**parsed, "google_geo": google_fn(target_url, timeout=max(4.0, float(timeout)))}
     result = _facade("_enrich_with_local_geo", _enrich_with_local_geo)(
         parsed,
         latency_ms,

@@ -11,6 +11,7 @@ from .. import db, geoip, proxy_settings
 from ..proxy_bridge import ProxyBridge
 from ..proxy_settings import normalize_host
 from ..secret_store import decrypt
+from .google_geo import probe_google_geo
 from .intel import _enrich_with_local_geo, _parse_probe_response, _probe_urls_for_channel
 from .routing import _facade, _proxy_url, _system_proxy_url
 
@@ -97,6 +98,7 @@ def _probe_via_direct_client(
     probe_urls: list[str],
     *,
     connect_timeout: float = 12.0,
+    include_google: bool = False,
 ) -> tuple[dict[str, Any] | None, int | None, str | None, bool, bool]:
     """Return ``(parsed, latency_ms, last_error, is_auth_err, is_connect_err)``."""
     httpx_mod = _facade("httpx", httpx)
@@ -135,6 +137,9 @@ def _probe_via_direct_client(
         last_error = str(exc)
         is_auth_err = _is_proxy_auth_error(exc)
         is_connect_err = (not is_auth_err) and _is_proxy_connect_error(exc)
+    if parsed is not None and include_google:
+        google_fn = _facade("probe_google_geo", probe_google_geo)
+        parsed = {**parsed, "google_geo": google_fn(proxy_url, timeout=6.0)}
     return parsed, latency_ms, last_error, is_auth_err, is_connect_err
 
 
@@ -143,6 +148,7 @@ def _probe_via_direct_bridge(
     probe_urls: list[str],
     *,
     connect_timeout: float = 12.0,
+    include_google: bool = False,
 ) -> tuple[dict[str, Any] | None, int | None, str | None, bool, bool]:
     """对 httpx 不原生支持的协议（如 socks5-tls）通过本地直连 ProxyBridge 执行探测。"""
     httpx_mod = _facade("httpx", httpx)
@@ -182,6 +188,9 @@ def _probe_via_direct_bridge(
                     if (bridge_err and "连接上游代理失败" in bridge_err) or _is_proxy_connect_error(exc):
                         is_connect_err = True
                         break
+        if parsed is not None and include_google:
+            google_fn = _facade("probe_google_geo", probe_google_geo)
+            parsed = {**parsed, "google_geo": google_fn(bridge.url, timeout=6.0)}
     except Exception as exc:  # noqa: BLE001
         last_error = bridge.last_error or str(exc)
         is_auth_err = _is_proxy_auth_error(last_error)
@@ -199,6 +208,7 @@ def _probe_via_relay_bridge(
     *,
     relay_url: str,
     allow_local_relay: bool = False,
+    include_google: bool = False,
 ) -> tuple[dict[str, Any] | None, int | None, str | None, bool]:
     """Probe target proxy chained through ``relay_url`` via an ephemeral ProxyBridge.
 
@@ -245,6 +255,9 @@ def _probe_via_relay_bridge(
                         bridge_err and ("系统代理拒绝" in bridge_err or "连接上游代理失败" in bridge_err)
                     ):
                         break
+        if parsed is not None and include_google:
+            google_fn = _facade("probe_google_geo", probe_google_geo)
+            parsed = {**parsed, "google_geo": google_fn(bridge.url, timeout=6.0)}
     except Exception as exc:  # noqa: BLE001
         last_error = bridge.last_error or str(exc)
         if last_error.startswith("连接系统代理"):
@@ -324,24 +337,39 @@ def check_proxy(
     }
 
     probe_urls = urls_fn(channel)
+    include_google = (channel or "").strip().lower() == "google"
     parsed: dict[str, Any] | None = None
     last_error: str | None = None
     latency_ms: int | None = None
     via_system_proxy = False
     tried_relay = False
 
+    def _call_direct(p_url: str, urls: list[str], *, c_timeout: float | None = None):
+        kw: dict[str, Any] = {}
+        if c_timeout is not None:
+            kw["connect_timeout"] = c_timeout
+        if include_google:
+            kw["include_google"] = True
+        return direct_fn(p_url, urls, **kw)
+
+    def _call_relay(p_cfg: dict[str, Any], urls: list[str], *, r_url: str, allow_loc: bool):
+        kw: dict[str, Any] = {"relay_url": r_url, "allow_local_relay": allow_loc}
+        if include_google:
+            kw["include_google"] = True
+        return relay_fn(p_cfg, urls, **kw)
+
     if eff_relay_mode == "always" and can_relay and sys_proxy:
         tried_relay = True
-        parsed, latency_ms, last_error, _ = relay_fn(
-            proxy_cfg, probe_urls, relay_url=sys_proxy, allow_local_relay=allow_local_relay
+        parsed, latency_ms, last_error, _ = _call_relay(
+            proxy_cfg, probe_urls, r_url=sys_proxy, allow_loc=allow_local_relay
         )
         if parsed is not None:
             via_system_proxy = True
             proxy_settings.mark_relay_hint(clean_host, int(port))
     elif eff_relay_mode == "auto" and can_relay and sys_proxy and proxy_settings.has_relay_hint(clean_host, int(port)):
         tried_relay = True
-        parsed, latency_ms, last_error, relay_hop_failed = relay_fn(
-            proxy_cfg, probe_urls, relay_url=sys_proxy, allow_local_relay=allow_local_relay
+        parsed, latency_ms, last_error, relay_hop_failed = _call_relay(
+            proxy_cfg, probe_urls, r_url=sys_proxy, allow_loc=allow_local_relay
         )
         if parsed is not None:
             via_system_proxy = True
@@ -351,23 +379,25 @@ def check_proxy(
             proxy_settings.clear_relay_hint(clean_host, int(port))
             tried_relay = False
             if scheme == "socks5-tls":
-                parsed, latency_ms, last_error, _, _ = _probe_via_direct_bridge(proxy_cfg, probe_urls)
+                parsed, latency_ms, last_error, _, _ = _probe_via_direct_bridge(
+                    proxy_cfg, probe_urls, include_google=include_google
+                )
             else:
-                parsed, latency_ms, last_error, _, _ = direct_fn(proxy_url, probe_urls)
+                parsed, latency_ms, last_error, _, _ = _call_direct(proxy_url, probe_urls)
     else:
         connect_timeout = 5.0 if (eff_relay_mode == "auto" and can_relay and sys_proxy) else 12.0
         if scheme == "socks5-tls":
             parsed, latency_ms, last_error, is_auth_err, is_connect_err = _probe_via_direct_bridge(
-                proxy_cfg, probe_urls, connect_timeout=connect_timeout
+                proxy_cfg, probe_urls, connect_timeout=connect_timeout, include_google=include_google
             )
         else:
-            parsed, latency_ms, last_error, is_auth_err, is_connect_err = direct_fn(
-                proxy_url, probe_urls, connect_timeout=connect_timeout
+            parsed, latency_ms, last_error, is_auth_err, is_connect_err = _call_direct(
+                proxy_url, probe_urls, c_timeout=connect_timeout
             )
         if parsed is None and eff_relay_mode == "auto" and can_relay and sys_proxy and not is_auth_err and is_connect_err:
             tried_relay = True
-            r_parsed, r_lat, r_err, relay_hop_failed = relay_fn(
-                proxy_cfg, probe_urls, relay_url=sys_proxy, allow_local_relay=allow_local_relay
+            r_parsed, r_lat, r_err, relay_hop_failed = _call_relay(
+                proxy_cfg, probe_urls, r_url=sys_proxy, allow_loc=allow_local_relay
             )
             if r_parsed is not None:
                 parsed, latency_ms = r_parsed, r_lat
@@ -423,27 +453,81 @@ def check_and_save(
         result["timezone"] = geoip.timezone_for_country(result.get("country")) or None
     language = geoip.locale_for_country(result.get("country"), result.get("locale"))
     if is_ok or save_on_failure:
+        has_google = "google_status" in result
+        prev_exit_ip = (proxy.get("exit_ip") or "").strip()
+        new_exit_ip = (result.get("exit_ip") or "").strip()
+        ip_rotated = bool(is_ok and prev_exit_ip and new_exit_ip and prev_exit_ip != new_exit_ip)
         with db.session() as conn:
-            conn.execute(
-                "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
-                "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, last_checked_at=?, updated_at=? WHERE id=?",
-                (
-                    result["status"],
-                    result["exit_ip"],
-                    result["country"],
-                    result["timezone"],
-                    result["latitude"],
-                    result["longitude"],
-                    result["latency_ms"],
-                    result.get("isp_org"),
-                    result.get("ip_type"),
-                    result.get("purity_score"),
-                    result.get("usage_label"),
-                    db.now(),
-                    db.now(),
-                    proxy["id"],
-                ),
-            )
+            if has_google:
+                raw_cap = result.get("google_captcha")
+                cap_int = None if raw_cap is None else (1 if raw_cap else 0)
+                conn.execute(
+                    "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
+                    "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, "
+                    "google_country=?, google_status=?, google_captcha=?, last_checked_at=?, updated_at=? WHERE id=?",
+                    (
+                        result["status"],
+                        result["exit_ip"],
+                        result["country"],
+                        result["timezone"],
+                        result["latitude"],
+                        result["longitude"],
+                        result["latency_ms"],
+                        result.get("isp_org"),
+                        result.get("ip_type"),
+                        result.get("purity_score"),
+                        result.get("usage_label"),
+                        result.get("google_country"),
+                        result.get("google_status"),
+                        cap_int,
+                        db.now(),
+                        db.now(),
+                        proxy["id"],
+                    ),
+                )
+            elif ip_rotated:
+                conn.execute(
+                    "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
+                    "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, "
+                    "google_country=NULL, google_status=NULL, google_captcha=NULL, last_checked_at=?, updated_at=? WHERE id=?",
+                    (
+                        result["status"],
+                        result["exit_ip"],
+                        result["country"],
+                        result["timezone"],
+                        result["latitude"],
+                        result["longitude"],
+                        result["latency_ms"],
+                        result.get("isp_org"),
+                        result.get("ip_type"),
+                        result.get("purity_score"),
+                        result.get("usage_label"),
+                        db.now(),
+                        db.now(),
+                        proxy["id"],
+                    ),
+                )
+            else:
+                conn.execute(
+                    "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
+                    "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, last_checked_at=?, updated_at=? WHERE id=?",
+                    (
+                        result["status"],
+                        result["exit_ip"],
+                        result["country"],
+                        result["timezone"],
+                        result["latitude"],
+                        result["longitude"],
+                        result["latency_ms"],
+                        result.get("isp_org"),
+                        result.get("ip_type"),
+                        result.get("purity_score"),
+                        result.get("usage_label"),
+                        db.now(),
+                        db.now(),
+                        proxy["id"],
+                    ),
+                )
             # Keep auto-following profiles (`locale_auto = 1`) synchronized whenever the proxy's
             # exit region changes (e.g. rotating residential or switched upstream node), while
             # preserving explicit operator overrides (`locale_auto = 0`) and avoiding mutating

@@ -107,9 +107,11 @@ $("proxyForm").addEventListener("submit", async (e) => {
     toast("已添加，正在检测…");
     await refreshProxies();
     try {
-      const r = await api(`/proxies/${created.id}/check`, { method: "POST" });
+      const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
+      const r = await api(`/proxies/${created.id}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
       const dupNote = exitIpUsageToastNote(r?.exit_ip_usage);
-      toast(r.status === "ok" ? `可用：${r.exit_ip} (${r.latency_ms}ms)${dupNote}` : `不可用：${r.error || r.status}`, r.status !== "ok");
+      const gNote = r?.google_label ? ` · ${r.google_label}` : "";
+      toast(r.status === "ok" || r.status === "slow" ? `可用：${r.exit_ip} (${r.latency_ms}ms)${gNote}${dupNote}` : `不可用：${r.error || r.status}`, r.status !== "ok" && r.status !== "slow");
     } catch (err) { toast(err.message, true); }
     await refreshProxies();
   } catch (err) { toast(err.message, true); }
@@ -123,11 +125,13 @@ $("proxyRows").addEventListener("click", async (e) => {
     refreshBtn.disabled = true;
     refreshBtn.textContent = "刷新中…";
     try {
-      const r = await api(`/proxies/${encodeURIComponent(refreshBtn.dataset.proxyRefresh)}/refresh-ip`, { method: "POST" });
+      const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
+      const r = await api(`/proxies/${encodeURIComponent(refreshBtn.dataset.proxyRefresh)}/refresh-ip?channel=${encodeURIComponent(ch)}`, { method: "POST" });
       const chk = r?.check;
       if (chk && (chk.status === "ok" || chk.status === "slow")) {
         const dupNote = exitIpUsageToastNote(chk.exit_ip_usage);
-        toast(`已刷新出口 IP：${chk.exit_ip} (${chk.latency_ms}ms)${dupNote}`);
+        const gNote = chk.google_label ? ` · ${chk.google_label}` : "";
+        toast(`已刷新出口 IP：${chk.exit_ip} (${chk.latency_ms}ms)${gNote}${dupNote}`);
       } else {
         toast("已发送刷新请求，请稍后复测出口 IP");
       }
@@ -142,9 +146,12 @@ $("proxyRows").addEventListener("click", async (e) => {
   if (check) {
     check.disabled = true; check.textContent = "检测中…";
     try {
-      const r = await api(`/proxies/${check.dataset.check}/check`, { method: "POST" });
+      const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
+      const r = await api(`/proxies/${check.dataset.check}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
       const dupNote = exitIpUsageToastNote(r?.exit_ip_usage);
-      toast(r.status === "ok" ? `可用：${r.exit_ip} (${r.latency_ms}ms)${dupNote}` : `不可用：${r.error || r.status}`, r.status !== "ok");
+      const gNote = r?.google_label ? ` · ${r.google_label}` : "";
+      const isOk = r.status === "ok" || r.status === "slow";
+      toast(isOk ? `可用：${r.exit_ip} (${r.latency_ms}ms)${gNote}${dupNote}` : `不可用：${r.error || r.status}`, !isOk);
     } catch (err) { toast(err.message, true); }
     finally { await refreshProxies(); }
   }
@@ -172,9 +179,12 @@ $("checkAllProxies").onclick = async (e) => {
   btn.setAttribute("aria-busy", "true");
   btn.querySelector("span").textContent = "检测中…";
   try {
-    const data = await api("/proxies/check-batch", { method: "POST", body: JSON.stringify({ ids: state.proxies.map((p) => p.id) }) });
-    const okCount = (data.results || data || []).filter((r) => r.status === "ok").length;
-    toast(`检测完成，可用 ${okCount} 个`);
+    const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
+    const data = await api("/proxies/check-batch", { method: "POST", body: JSON.stringify({ ids: state.proxies.map((p) => p.id), channel: ch }) });
+    const list = data.results || data || [];
+    const okCount = list.filter((r) => r.status === "ok" || r.status === "slow").length;
+    const cnCount = list.filter((r) => r.google_status === "send_to_cn").length;
+    toast(cnCount ? `检测完成，可用 ${okCount} 个（⚠ ${cnCount} 个疑似 Google 送中）` : `检测完成，可用 ${okCount} 个`);
     await refreshProxies();
   } catch (err) { toast(err.message, true); }
   finally {

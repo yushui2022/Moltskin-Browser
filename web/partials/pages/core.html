@@ -180,6 +180,7 @@
                 <label for="pCheckChannel" class="muted" style="font-size:12px">查询渠道</label>
                 <select class="select" id="pCheckChannel" style="height:28px;font-size:12px;width:auto;padding-inline:8px 26px">
                   <option value="ipinfo">IPinfo（推荐）</option>
+                  <option value="google">Google 视角（归属地 + 送中检测）</option>
                   <option value="decodo">Decodo / Smartproxy</option>
                   <option value="ipapi">IP-API</option>
                   <option value="ipify">ipify + 本地库</option>
@@ -237,6 +238,13 @@
             <button class="btn icon" id="refreshProxies" type="button" title="刷新列表" aria-label="刷新代理列表"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
             <div class="proxy-list-actions">
               <span id="proxyResultCount" role="status"></span>
+              <select class="select" id="proxyBatchChannel" aria-label="选择 IP 检测渠道" title="选择检测代理时使用的 IP 归属地渠道" style="height:32px;font-size:12px;width:auto;padding-inline:8px 26px">
+                <option value="ipinfo">IPinfo</option>
+                <option value="google">Google 视角（送中检测）</option>
+                <option value="decodo">Decodo</option>
+                <option value="ipapi">IP-API</option>
+                <option value="ipify">ipify + 本地库</option>
+              </select>
               <button class="btn" id="checkAllProxies" type="button" hidden disabled><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg><span>全部检测</span></button>
             </div>
           </div>

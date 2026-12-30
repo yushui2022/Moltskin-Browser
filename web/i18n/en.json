@@ -5985,7 +5985,18 @@
     "切换模型失败": "Failed to switch model",
     "正在暂停 AI…": "Pausing AI…",
     "暂停中…": "Pausing…",
-    "按住 Alt 双击可回退并重新编辑": "Hold Alt and double-click to rewind and re-edit"
+    "按住 Alt 双击可回退并重新编辑": "Hold Alt and double-click to rewind and re-edit",
+    "Google 视角（归属地 + 送中检测）": "Google Geo (Region + CN-drift check)",
+    "Google 视角（送中检测）": "Google Geo (CN-drift check)",
+    "选择 IP 检测渠道": "Select IP check channel",
+    "选择检测代理时使用的 IP 归属地渠道": "Choose the IP geolocation channel used when checking proxies",
+    "疑似 Google 送中": "Google CN-drifted",
+    "Google 归属漂移": "Google geo mismatch",
+    "Google 易弹验证码": "Google CAPTCHA risk",
+    "Google 一致": "Google matched",
+    "Google 不可达": "Google unreachable",
+    "Google 地域检测不可达（可能无法直连 Google 服务）": "Google region check unreachable (Google services may be blocked on this route)",
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ This exit IP triggered Google Search CAPTCHA (/sorry); elevated risk score"
   },
   "tpl": [
     [

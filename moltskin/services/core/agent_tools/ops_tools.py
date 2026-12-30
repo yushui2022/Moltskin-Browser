@@ -226,6 +226,7 @@ def _tool_check_proxy_purity(args: dict[str, Any]) -> dict[str, Any]:
     target = str(args.get("target") or "").strip().lower()
     proxy_id = str(args.get("proxy_id") or "").strip()
     profile_id = str(args.get("profile_id") or "").strip()
+    channel = str(args.get("channel") or "").strip().lower() or None
     if not proxy_id and profile_id:
         with db.session() as conn:
             row = conn.execute("SELECT proxy_id FROM profiles WHERE id=?", (profile_id,)).fetchone()
@@ -233,22 +234,40 @@ def _tool_check_proxy_purity(args: dict[str, Any]) -> dict[str, Any]:
             proxy_id = str(row["proxy_id"])
 
     if target == "direct" or not proxy_id:
-        res = proxy_checker.check_direct_ip(force_refresh=True)
+        res = (
+            proxy_checker.check_direct_ip(channel=channel, force_refresh=True)
+            if channel
+            else proxy_checker.check_direct_ip(force_refresh=True)
+        )
         lbl = res.get("ip_type_label") or "未知"
         sc = res.get("purity_score")
         usage = res.get("usage_label") or ""
-        summary = f"系统网络出口 {res.get('exit_ip') or '—'}（{res.get('country') or '—'}）· {lbl}" + (f" · {sc}分（{usage}）" if sc is not None else "")
+        g_lbl = res.get("google_label") or ""
+        summary = (
+            f"系统网络出口 {res.get('exit_ip') or '—'}（{res.get('country') or '—'}）· {lbl}"
+            + (f" · {sc}分（{usage}）" if sc is not None else "")
+            + (f" · {g_lbl}" if g_lbl else "")
+        )
         return {"result": res, "summary": summary, "preview_image": None, "card": None}
 
     with db.session() as conn:
         px = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
     if px is None:
         raise AgentError("指定的代理节点不存在")
-    res = proxy_checker.check_and_save(dict(px))
+    res = (
+        proxy_checker.check_and_save(dict(px), channel=channel)
+        if channel
+        else proxy_checker.check_and_save(dict(px))
+    )
     lbl = res.get("ip_type_label") or "未知"
     sc = res.get("purity_score")
     usage = res.get("usage_label") or ""
-    summary = f"代理「{px['name']}」出口 {res.get('exit_ip') or '—'}（{res.get('country') or '—'}）· {lbl}" + (f" · {sc}分（{usage}）" if sc is not None else "")
+    g_lbl = res.get("google_label") or ""
+    summary = (
+        f"代理「{px['name']}」出口 {res.get('exit_ip') or '—'}（{res.get('country') or '—'}）· {lbl}"
+        + (f" · {sc}分（{usage}）" if sc is not None else "")
+        + (f" · {g_lbl}" if g_lbl else "")
+    )
     return {"result": res, "summary": summary, "preview_image": None, "card": None}
 
 

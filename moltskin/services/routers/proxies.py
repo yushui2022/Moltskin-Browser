@@ -102,6 +102,11 @@ def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> di
     isp_org = row["isp_org"] if "isp_org" in row_keys else None
     purity_score = row["purity_score"] if "purity_score" in row_keys else None
     usage_label = row["usage_label"] if "usage_label" in row_keys else None
+    google_country = row["google_country"] if "google_country" in row_keys else None
+    google_status = row["google_status"] if "google_status" in row_keys else None
+    raw_google_captcha = row["google_captcha"] if "google_captcha" in row_keys else None
+    google_captcha = None if raw_google_captcha is None else bool(raw_google_captcha)
+    google_label = proxy_checker.format_google_geo_label(google_status, google_country, row["country"])
     return {
         "id": row["id"],
         "name": row["name"],
@@ -122,6 +127,10 @@ def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> di
         "ip_type_label": proxy_checker.IP_TYPE_LABELS.get(ip_type or "", "") if ip_type else None,
         "purity_score": purity_score,
         "usage_label": usage_label,
+        "google_country": google_country,
+        "google_status": google_status,
+        "google_captcha": google_captcha,
+        "google_label": google_label,
         "has_refresh_url": bool(proxy_checker.decrypt_refresh_url(row["refresh_url"] if "refresh_url" in row_keys else "")),
         "refresh_url": (
             proxy_checker.decrypt_refresh_url(row["refresh_url"] if "refresh_url" in row_keys else "")
@@ -976,6 +985,7 @@ def align_profile_proxy(profile_id: str):
 @router.post("/api/v1/proxies/check-batch")
 def check_proxies(payload: dict[str, Any]):
     ids = payload.get("ids") or []
+    channel = str(payload.get("channel") or "").strip().lower() or None
     workers = int(db.get_setting("batch_concurrency", 5))
 
     def run(proxy_id: str) -> dict:
@@ -983,7 +993,7 @@ def check_proxies(payload: dict[str, Any]):
             row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
         if row is None:
             return {"id": proxy_id, "status": "failed", "error": "not found"}
-        res = proxy_checker.check_and_save(dict(row))
+        res = proxy_checker.check_and_save(dict(row), channel=channel)
         return _attach_exit_ip_usage(res, exclude_proxy_id=proxy_id) or res
 
     if not ids:

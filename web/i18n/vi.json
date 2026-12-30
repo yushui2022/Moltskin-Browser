@@ -5982,7 +5982,18 @@
     "切换模型失败": "Chuyển đổi mô hình thất bại",
     "正在暂停 AI…": "Đang tạm dừng AI…",
     "暂停中…": "Đang tạm dừng…",
-    "按住 Alt 双击可回退并重新编辑": "Giữ Alt và nhấp đúp để quay lại và chỉnh sửa lại"
+    "按住 Alt 双击可回退并重新编辑": "Giữ Alt và nhấp đúp để quay lại và chỉnh sửa lại",
+    "Google 视角（归属地 + 送中检测）": "Google Geo (khu vực + kiểm tra lệch CN)",
+    "Google 视角（送中检测）": "Google Geo (kiểm tra lệch CN)",
+    "选择 IP 检测渠道": "Chọn kênh kiểm tra IP",
+    "选择检测代理时使用的 IP 归属地渠道": "Chọn kênh định vị IP dùng khi kiểm tra proxy",
+    "疑似 Google 送中": "Nghi Google định vị về CN",
+    "Google 归属漂移": "Lệch khu vực Google",
+    "Google 易弹验证码": "Nguy cơ CAPTCHA Google",
+    "Google 一致": "Khớp Google",
+    "Google 不可达": "Không thể kết nối Google",
+    "Google 地域检测不可达（可能无法直连 Google 服务）": "Không thể kiểm tra khu vực Google (tuyến này có thể không truy cập được Google)",
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ IP đầu ra này bị Google Search yêu cầu CAPTCHA (/sorry); rủi ro cao"
   },
   "tpl": [
     [

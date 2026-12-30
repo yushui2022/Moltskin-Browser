@@ -5982,7 +5982,18 @@
     "切换模型失败": "Gagal mengganti model",
     "正在暂停 AI…": "Menjeda AI…",
     "暂停中…": "Menjeda…",
-    "按住 Alt 双击可回退并重新编辑": "Tahan Alt dan klik dua kali untuk mundur dan mengedit ulang"
+    "按住 Alt 双击可回退并重新编辑": "Tahan Alt dan klik dua kali untuk mundur dan mengedit ulang",
+    "Google 视角（归属地 + 送中检测）": "Google Geo (wilayah + cek salah deteksi CN)",
+    "Google 视角（送中检测）": "Google Geo (cek CN)",
+    "选择 IP 检测渠道": "Pilih saluran pemeriksaan IP",
+    "选择检测代理时使用的 IP 归属地渠道": "Pilih saluran geolokasi IP yang digunakan saat memeriksa proxy",
+    "疑似 Google 送中": "Diduga Google deteksi CN",
+    "Google 归属漂移": "Ketidakcocokan wilayah Google",
+    "Google 易弹验证码": "Risiko CAPTCHA Google",
+    "Google 一致": "Cocok dengan Google",
+    "Google 不可达": "Google tidak terjangkau",
+    "Google 地域检测不可达（可能无法直连 Google 服务）": "Pemeriksaan wilayah Google tidak dapat dijangkau (layanan Google mungkin diblokir di rute ini)",
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ IP keluar ini memicu CAPTCHA Google Search (/sorry); risiko tinggi"
   },
   "tpl": [
     [

@@ -5982,7 +5982,18 @@
     "切换模型失败": "Nie udało się przełączyć modelu",
     "正在暂停 AI…": "Wstrzymywanie AI…",
     "暂停中…": "Wstrzymywanie…",
-    "按住 Alt 双击可回退并重新编辑": "Przytrzymaj Alt i kliknij dwukrotnie, aby cofnąć i edytować ponownie"
+    "按住 Alt 双击可回退并重新编辑": "Przytrzymaj Alt i kliknij dwukrotnie, aby cofnąć i edytować ponownie",
+    "Google 视角（归属地 + 送中检测）": "Google Geo (region + test dryfu CN)",
+    "Google 视角（送中检测）": "Google Geo (test CN)",
+    "选择 IP 检测渠道": "Wybierz kanał sprawdzania IP",
+    "选择检测代理时使用的 IP 归属地渠道": "Wybierz kanał geolokalizacji IP używany przy sprawdzaniu proxy",
+    "疑似 Google 送中": "Podejrzenie dryfu Google do CN",
+    "Google 归属漂移": "Niezgodność regionu Google",
+    "Google 易弹验证码": "Ryzyko CAPTCHA Google",
+    "Google 一致": "Zgodne z Google",
+    "Google 不可达": "Google nieosiągalny",
+    "Google 地域检测不可达（可能无法直连 Google 服务）": "Sprawdzanie regionu Google nieosiągalne (usługi Google mogą być zablokowane na tej trasie)",
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Ten adres IP wywołał CAPTCHA w wyszukiwarce Google (/sorry); wysokie ryzyko"
   },
   "tpl": [
     [

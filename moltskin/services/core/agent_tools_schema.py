@@ -811,13 +811,18 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "check_proxy_purity",
-            "description": "检测代理 IP 或本机系统网络的连通性、出口国家、网络类型（原生家宽/移动蜂窝/本土宽带/机房 IP）以及 0-100 真人/机器纯净度打分。",
+            "description": "检测代理 IP 或本机系统网络的连通性、出口国家、网络类型（原生家宽/移动蜂窝/本土宽带/机房 IP）以及 0-100 真人/机器纯净度打分；传入 channel='google' 时额外执行 Google 真实归属地、是否被送中（CN）与验证码风控双库交叉核验。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string", "description": "可选：检测指定窗口当前绑定的代理 IP"},
                     "proxy_id": {"type": "string", "description": "可选：检测代理池中指定代理节点 ID"},
                     "target": {"type": "string", "enum": ["proxy", "direct"], "description": "设为 direct 时直接检测本机系统网络公网出口 IP"},
+                    "channel": {
+                        "type": "string",
+                        "enum": ["ipinfo", "google", "decodo", "ipapi", "ipify"],
+                        "description": "可选：探测渠道；填 google 可交叉核验 Google 视角归属地、送中风险与人机验证码状态",
+                    },
                 },
             },
         },

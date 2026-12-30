@@ -182,6 +182,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
         finally:
             conn.execute("PRAGMA foreign_keys=ON")
 
+    proxy_columns_after = {row["name"] for row in conn.execute("PRAGMA table_info(proxies)")}
+    for name, ddl in (
+        ("google_country", "TEXT"),
+        ("google_status", "TEXT"),
+        ("google_captcha", "INTEGER"),
+    ):
+        if proxy_columns_after and name not in proxy_columns_after:
+            conn.execute(f"ALTER TABLE proxies ADD COLUMN {name} {ddl}")
+
     ext_columns = {row["name"] for row in conn.execute("PRAGMA table_info(extensions)")}
     if ext_columns and "auto_mount" not in ext_columns:
         conn.execute(

@@ -1,8 +1,54 @@
 /* ---------------- 代理纯净度 / 出口探测 / 编辑器与表单智能解析 ---------------- */
+function activeProxyCheckChannel() {
+  const val = $("proxyBatchChannel")?.value || $("pCheckChannel")?.value || localStorage.getItem("moltskin.proxy_channel") || "ipinfo";
+  return ["ipinfo", "google", "decodo", "ipapi", "ipify"].includes(val) ? val : "ipinfo";
+}
+
+function syncProxyPageChannel(nextVal) {
+  const ch = ["ipinfo", "google", "decodo", "ipapi", "ipify"].includes(nextVal) ? nextVal : "ipinfo";
+  if ($("proxyBatchChannel") && $("proxyBatchChannel").value !== ch) $("proxyBatchChannel").value = ch;
+  if ($("pCheckChannel") && $("pCheckChannel").value !== ch) $("pCheckChannel").value = ch;
+  try { localStorage.setItem("moltskin.proxy_channel", ch); } catch (_) {}
+}
+
+(() => {
+  const saved = localStorage.getItem("moltskin.proxy_channel");
+  if (saved) syncProxyPageChannel(saved);
+  $("proxyBatchChannel")?.addEventListener("change", (e) => syncProxyPageChannel(e.target.value));
+  $("pCheckChannel")?.addEventListener("change", (e) => syncProxyPageChannel(e.target.value));
+})();
+
+function renderGoogleGeoTagHtml(p) {
+  const st = String(p?.google_status || "").trim().toLowerCase();
+  if (!st) return "";
+  const gc = String(p?.google_country || "").trim().toUpperCase();
+  const rc = String(p?.geo_country || p?.country || "").trim().toUpperCase();
+  const label = p?.google_label || (
+    st === "send_to_cn" ? "疑似 Google 送中"
+      : st === "mismatch" ? (rc && gc ? `Google 漂移 (${rc}→${gc})` : "Google 归属漂移")
+      : st === "captcha" ? "Google 易弹验证码"
+      : st === "match" ? (gc ? `Google 一致 (${gc})` : "Google 一致")
+      : "Google 不可达"
+  );
+  const cls = st === "match" ? "is-good"
+    : (st === "mismatch" ? "is-warn" : (st === "send_to_cn" || st === "captcha" ? "is-bad" : "is-unk"));
+  const tip = st === "send_to_cn"
+    ? `常规库识别为 ${rc || "海外"}，但 Google 将此出口识别为中国大陆 (CN)，登录 Google / YouTube / Gemini 易受限`
+    : st === "mismatch"
+    ? `常规库识别为 ${rc || "未知"}，Google 实际识别为 ${gc || "未知"}（存在跨国漂移）`
+    : st === "captcha"
+    ? "访问 Google 搜索触发人机验证码 (/sorry)，风控风险较高"
+    : st === "match"
+    ? `Google 视角归属地与常规库一致 (${gc || rc})，未触发人机验证`
+    : "当前出口未能连通 Google 地域检测端点";
+  return `<span class="px-google-tag ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
+}
+
 function renderIpPurityBadgeHtml(p, { compact = false } = {}) {
   const score = p?.purity_score;
   const ipType = p?.ip_type || "";
-  if (score == null && !ipType) {
+  const googleTag = renderGoogleGeoTagHtml(p);
+  if (score == null && !ipType && !googleTag) {
     return compact ? "" : `<span class="dim" style="font-size:11.5px">点击检测评估</span>`;
   }
   const shortTypeLabel = ipType === "datacenter" ? "机房 IP"
@@ -22,20 +68,22 @@ function renderIpPurityBadgeHtml(p, { compact = false } = {}) {
       : ""
   );
   const orgTip = p.isp_org ? `运营商：${p.isp_org}` : "";
-  const tip = [typeLabel, Number.isFinite(numScore) ? `启发式估计 ${numScore}/100（仅供参考）` : "", usageLabel, orgTip, p.exit_ip ? "点击前往 Ping0 核验" : ""].filter(Boolean).join(" · ");
+  const tip = [typeLabel, Number.isFinite(numScore) ? `启发式估计 ${numScore}/100（仅供参考）` : "", usageLabel, p.google_label || "", orgTip, p.exit_ip ? "点击前往 Ping0 核验" : ""].filter(Boolean).join(" · ");
   const verifyHref = p.exit_ip ? `https://ping0.cc/ip/${encodeURIComponent(p.exit_ip)}` : "";
 
   if (compact) {
     const scorePart = Number.isFinite(numScore) ? `<span class="px-score-pill ${scoreCls}">${numScore}分</span>` : "";
     const usagePart = usageLabel ? `<span class="px-usage-tag ${scoreCls}">${esc(usageLabel)}</span>` : "";
+    const inner = `<span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>${scorePart}${googleTag}${usagePart}`;
     return verifyHref
-      ? `<a class="px-purity-link" href="${verifyHref}" target="_blank" rel="noopener" title="${esc(tip)}"><span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>${scorePart}${usagePart}</a>`
-      : `<span class="px-purity-link" title="${esc(tip)}"><span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>${scorePart}${usagePart}</span>`;
+      ? `<a class="px-purity-link" href="${verifyHref}" target="_blank" rel="noopener" title="${esc(tip)}">${inner}</a>`
+      : `<span class="px-purity-link" title="${esc(tip)}">${inner}</span>`;
   }
 
   const topHtml = `<div class="px-purity-top">
     <span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>
     ${Number.isFinite(numScore) ? `<span class="px-score-pill ${scoreCls}">${numScore}分</span>` : ""}
+    ${googleTag}
   </div>`;
   const subHtml = usageLabel ? `<span class="px-usage-line ${scoreCls}" title="${esc(tip)}">${esc(usageLabel)}</span>` : "";
   return verifyHref
@@ -53,12 +101,13 @@ function formatProbeSummary(res, isDirect = false) {
   const pur = res.ip_type_label && res.purity_score != null
     ? ` · ${res.ip_type_label} (${res.purity_score}分 · ${res.usage_label || ""})`
     : "";
+  const gTag = res.google_label ? ` · ${res.google_label}` : "";
   const relayTag = !isDirect && res.via_system_proxy
     ? (res.relay_source === "custom"
       ? ` · 经前置代理中转${res.system_proxy ? ` (${res.system_proxy})` : ""}`
       : " · 经系统代理中转")
     : "";
-  return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}${relayTag}`;
+  return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}${gTag}${relayTag}`;
 }
 
 function exitIpUsageToastNote(usage) {
@@ -75,6 +124,29 @@ function renderProbeResult(el, res, isDirect = false) {
   const line = document.createElement("div");
   line.textContent = formatProbeSummary(res, isDirect);
   el.appendChild(line);
+  if (ok && res?.google_status) {
+    const gNote = document.createElement("div");
+    const gst = String(res.google_status);
+    const gc = res.google_country || "";
+    const rc = res.geo_country || res.country || "";
+    if (gst === "send_to_cn") {
+      gNote.className = "proxy-ip-usage dup";
+      gNote.textContent = `⚠ Google 将该出口识别为 CN（疑似送中），常规库为 ${rc || "海外"}，建议使用更纯净的住宅 IP`;
+    } else if (gst === "mismatch") {
+      gNote.className = "proxy-ip-usage dup";
+      gNote.textContent = `⚠ Google 归属地漂移：常规库为 ${rc || "未知"}，Google 实际识别为 ${gc || "未知"}`;
+    } else if (gst === "captcha") {
+      gNote.className = "proxy-ip-usage dup";
+      gNote.textContent = "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高";
+    } else if (gst === "match") {
+      gNote.className = "proxy-ip-usage fresh";
+      gNote.textContent = `✓ Google 归属地一致（${gc || rc}），未触发搜索人机验证`;
+    } else {
+      gNote.className = "proxy-ip-usage";
+      gNote.textContent = "Google 地域检测不可达（可能无法直连 Google 服务）";
+    }
+    el.appendChild(gNote);
+  }
   const usage = !isDirect && ok ? res?.exit_ip_usage : null;
   if (!usage) return;
   const badge = document.createElement("div");
@@ -342,7 +414,7 @@ if ($("proxyPageRefreshDirect")) {
   $("proxyPageRefreshDirect").onclick = async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    await loadDirectIp($("pCheckChannel")?.value || "ipinfo");
+    await loadDirectIp(activeProxyCheckChannel());
     btn.disabled = false;
   };
 }

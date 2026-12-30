@@ -19,6 +19,12 @@ PROBE_CHANNELS: dict[str, tuple[str, ...]] = {
         "https://api64.ipify.org?format=json",
         "https://checkip.amazonaws.com",
     ),
+    "google": (
+        "https://ipinfo.io/json",
+        "https://ip.decodo.com/json?provider=IPinfo",
+        "https://api64.ipify.org?format=json",
+        "https://checkip.amazonaws.com",
+    ),
     "decodo": (
         "https://ip.decodo.com/json?provider=IPinfo",
         "https://ipinfo.io/json",

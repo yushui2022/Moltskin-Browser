@@ -5982,7 +5982,18 @@
     "切换模型失败": "Model değiştirilemedi",
     "正在暂停 AI…": "Yapay zeka duraklatılıyor…",
     "暂停中…": "Duraklatılıyor…",
-    "按住 Alt 双击可回退并重新编辑": "Geri almak ve yeniden düzenlemek için Alt tuşuna basılı tutup çift tıklayın"
+    "按住 Alt 双击可回退并重新编辑": "Geri almak ve yeniden düzenlemek için Alt tuşuna basılı tutup çift tıklayın",
+    "Google 视角（归属地 + 送中检测）": "Google Geo (bölge + CN sapma kontrolü)",
+    "Google 视角（送中检测）": "Google Geo (CN kontrolü)",
+    "选择 IP 检测渠道": "IP kontrol kanalını seçin",
+    "选择检测代理时使用的 IP 归属地渠道": "Proxy kontrolünde kullanılacak IP konum kanalını seçin",
+    "疑似 Google 送中": "Google CN sapması şüphesi",
+    "Google 归属漂移": "Google bölge uyuşmazlığı",
+    "Google 易弹验证码": "Google CAPTCHA riski",
+    "Google 一致": "Google uyumlu",
+    "Google 不可达": "Google erişilemez",
+    "Google 地域检测不可达（可能无法直连 Google 服务）": "Google bölge kontrolüne ulaşılamadı (bu rotada Google hizmetleri engelli olabilir)",
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Bu çıkış IP'si Google Arama'da CAPTCHA (/sorry) tetikledi; risk yüksek"
   },
   "tpl": [
     [

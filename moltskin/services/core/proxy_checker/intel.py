@@ -13,6 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from .. import db, geoip, workbench_location
+from .google_geo import evaluate_google_geo_consistency
 from .routing import PROBE_CHANNELS, _facade, _str_field, routed_proxy_url
 
 _DATACENTER_KEYWORDS: tuple[str, ...] = (
@@ -319,6 +320,13 @@ def _enrich_with_local_geo(
         if coords is None:
             coords = geoip.parse_loc_pair(local_geo.get("loc"))
 
+    geo_country = country
+    google_eval = evaluate_google_geo_consistency(geo_country, parsed.get("google_geo"))
+    if not country and google_eval.get("google_country"):
+        country = google_eval["google_country"]
+    if not timezone and country:
+        timezone = geoip.timezone_for_country(country) or None
+
     locale = geoip.locale_for_country(country) or None
     latitude = coords[0] if coords is not None else None
     longitude = coords[1] if coords is not None else None
@@ -346,8 +354,26 @@ def _enrich_with_local_geo(
         is_mobile=is_mobile,
         latency_ms=latency_ms,
     )
+    if google_eval:
+        g_status = google_eval.get("google_status")
+        penalty = 0
+        if g_status == "send_to_cn":
+            penalty += 20
+        elif g_status == "mismatch":
+            penalty += 8
+        if google_eval.get("google_captcha") is True:
+            penalty += 15
+        if penalty > 0:
+            adj_score = max(5, min(99, int(purity["purity_score"]) - penalty))
+            purity["purity_score"] = adj_score
+            if adj_score >= 80:
+                purity["usage_label"] = "真人使用为主"
+            elif adj_score >= 55:
+                purity["usage_label"] = "真人与代理混用"
+            else:
+                purity["usage_label"] = "机器 / 爬虫高频段"
 
-    return {
+    enriched = {
         "status": "slow" if latency_ms > 3000 else "ok",
         "exit_ip": exit_ip,
         "country": country,
@@ -369,3 +395,7 @@ def _enrich_with_local_geo(
         "is_mobile": purity["is_mobile"],
         "error": None,
     }
+    if google_eval:
+        enriched["geo_country"] = geo_country
+        enriched.update(google_eval)
+    return enriched
