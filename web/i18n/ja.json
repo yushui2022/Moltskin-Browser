@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "実行回数上限の保存に失敗しました",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "既定 40 回（5〜100 回対応）。連続失敗時は自動で保護停止します",
     "20 轮 · 轻量": "20 回 · 軽量",
-    "40 轮 · 默认": "40 回 · 既定"
+    "40 轮 · 默认": "40 回 · 既定",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Responses プロトコル",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "任意の OpenAI / Responses / Anthropic 互換ゲートウェイを手動設定",
+    "OpenAI Responses 中转": "OpenAI Responses 中継",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "OpenAI /v1/responses ネイティブ中継・GPT-5/6 専用回線"
   },
   "tpl": [
     [

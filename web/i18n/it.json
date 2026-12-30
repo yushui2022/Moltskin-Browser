@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "Impossibile salvare il limite di round",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "Predefinito 40 (supporta 5–100); gli errori consecutivi attivano comunque la protezione",
     "20 轮 · 轻量": "20 · Leggero",
-    "40 轮 · 默认": "40 · Predef."
+    "40 轮 · 默认": "40 · Predef.",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Protocollo Responses",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Configura manualmente qualsiasi gateway compatibile con OpenAI / Responses / Anthropic",
+    "OpenAI Responses 中转": "Relay OpenAI Responses",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Relay nativo OpenAI /v1/responses e canali GPT-5/6"
   },
   "tpl": [
     [

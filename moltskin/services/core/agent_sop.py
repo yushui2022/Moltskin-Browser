@@ -9,10 +9,12 @@ from typing import Any, Callable
 
 import httpx
 
+from . import agent_responses
 from .agent_memory import _advance_window_sop, get_window_memory
 from .agent_providers import (
     _anthropic_messages_url,
     _candidate_openai_chat_urls,
+    _candidate_responses_urls,
     _post_limited_openai_chat,
     _should_trust_env,
     resolve_model_target,
@@ -198,6 +200,27 @@ def distill_window_sop_via_llm(
                 return ""
             blocks = resp.json().get("content") or []
             text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+        elif target["protocol"] == "responses":
+            resp_payload: dict[str, Any] = {
+                "model": eff_model,
+                "instructions": SOP_DISTILL_SYSTEM_PROMPT,
+                "input": user_content,
+                "max_output_tokens": 420,
+                "stream": False,
+                "store": False,
+            }
+            resp = None
+            for cand_url in _candidate_responses_urls(target["base_url"]):
+                resp = client.post(
+                    cand_url,
+                    headers={"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"},
+                    json=resp_payload,
+                )
+                if resp.status_code not in (404, 405):
+                    break
+            if resp is None or resp.status_code >= 400:
+                return ""
+            text = agent_responses.extract_response_text(resp.json())
         else:
             payload: dict[str, Any] = {
                 "model": eff_model,

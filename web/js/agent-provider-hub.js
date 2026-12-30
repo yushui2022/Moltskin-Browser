@@ -17,7 +17,7 @@ const ProviderHub = (() => {
     deepseek: "deepseek", openai: "openai", anthropic: "claude", gemini: "gemini", qwen: "qwen",
     volcengine: "doubao", moonshot: "kimi", zhipu: "zhipu", xai: "grok", openrouter: "openrouter",
     siliconflow: "siliconcloud", aihubmix: "aihubmix", "302ai": "ai302", openai_relay: "newapi",
-    anthropic_relay: "claude", ollama: "ollama", lmstudio: "lmstudio", vllm: "vllm",
+    openai_responses_relay: "openai", anthropic_relay: "claude", ollama: "ollama", lmstudio: "lmstudio", vllm: "vllm",
   };
   const MONO_LOGOS = new Set(["openai", "grok", "ollama", "lmstudio"]);
   const HOST_LOGOS = [
@@ -34,7 +34,7 @@ const ProviderHub = (() => {
   function logoKeyFor(p) {
     if (!p) return "";
     const direct = PRESET_LOGOS[p.preset_id] || PRESET_LOGOS[p.id] || PRESET_LOGOS[p.builtin_id];
-    const isGenericRelay = !p.preset_id || p.preset_id === "openai_relay" || p.preset_id === "anthropic_relay" || p.id === "custom";
+    const isGenericRelay = !p.preset_id || p.preset_id === "openai_relay" || p.preset_id === "openai_responses_relay" || p.preset_id === "anthropic_relay" || p.id === "custom";
     if (direct && !(isGenericRelay && p.base_url !== undefined)) return direct;
     const url = String(p.base_url || p.default_base_url || "").toLowerCase();
     const hostHit = HOST_LOGOS.find(([needle]) => url.includes(needle));
@@ -91,11 +91,12 @@ const ProviderHub = (() => {
 
   function protoMeta(p) {
     const isAnthropic = p.protocol === "anthropic";
+    const isResponses = p.protocol === "responses";
     const isLocal = Boolean(p.is_local) || p.category === "local";
     return {
-      avatarCls: isAnthropic ? "proto-anthropic" : (isLocal ? "cat-local" : ""),
-      tagCls: isAnthropic ? "anthropic" : (isLocal ? "local" : ""),
-      tag: isAnthropic ? "Anthropic" : (isLocal ? "本地 OpenAI" : "OpenAI"),
+      avatarCls: isAnthropic ? "proto-anthropic" : (isResponses ? "proto-responses" : (isLocal ? "cat-local" : "")),
+      tagCls: isAnthropic ? "anthropic" : (isResponses ? "responses" : (isLocal ? "local" : "")),
+      tag: isAnthropic ? "Anthropic" : (isResponses ? "Responses" : (isLocal ? "本地 OpenAI" : "OpenAI")),
       isLocal,
     };
   }
@@ -456,9 +457,9 @@ const ProviderHub = (() => {
     ));
     const tiles = items.map((pr) => {
       const added = providers.some((p) => isUsable(p) && (p.preset_id === pr.id || p.id === pr.builtin_id));
-      const avatarCls = pr.protocol === "anthropic" ? "proto-anthropic" : (pr.category === "local" ? "cat-local" : "");
-      const tagCls = pr.protocol === "anthropic" ? "anthropic" : (pr.category === "local" ? "local" : "");
-      const tag = pr.protocol === "anthropic" ? "Anthropic" : (pr.category === "local" ? "Local" : "OpenAI");
+      const avatarCls = pr.protocol === "anthropic" ? "proto-anthropic" : (pr.protocol === "responses" ? "proto-responses" : (pr.category === "local" ? "cat-local" : ""));
+      const tagCls = pr.protocol === "anthropic" ? "anthropic" : (pr.protocol === "responses" ? "responses" : (pr.category === "local" ? "local" : ""));
+      const tag = pr.protocol === "anthropic" ? "Anthropic" : (pr.protocol === "responses" ? "Responses" : (pr.category === "local" ? "Local" : "OpenAI"));
       return `<button type="button" class="ai-preset-tile" data-preset-id="${esc(pr.id)}">
         ${avatarHtml(pr, avatarCls)}
         <span class="ai-preset-tile-body">
@@ -474,7 +475,7 @@ const ProviderHub = (() => {
       <span class="ai-pcard-avatar" aria-hidden="true">${icon("plus")}</span>
       <span class="ai-preset-tile-body">
         <span class="ai-preset-tile-top"><span class="ai-preset-tile-name">空白自定义接口</span></span>
-        <span class="ai-preset-tile-desc">手动填写任意 OpenAI / Anthropic 兼容网关</span>
+        <span class="ai-preset-tile-desc">手动填写任意 OpenAI / Responses / Anthropic 兼容网关</span>
       </span>
     </button>` : "";
     grid.innerHTML = tiles + blank || `<div class="ai-preset-none">没有匹配的预设，可直接在上方粘贴 Key 与接口地址自动识别</div>`;
@@ -544,7 +545,7 @@ const ProviderHub = (() => {
     chips.push(info.base_url
       ? `<span class="ai-chip ok">${icon("globe")}${esc(hostLabel(info.base_url))}</span>`
       : `<span class="ai-chip ${missingUrl ? "warn" : ""}">${missingUrl ? "需要接口地址" : "使用官方地址"}</span>`);
-    chips.push(`<span class="ai-chip">${info.protocol === "anthropic" ? "Anthropic 协议" : "OpenAI 兼容"}</span>`);
+    chips.push(`<span class="ai-chip">${info.protocol === "anthropic" ? "Anthropic 协议" : (info.protocol === "responses" ? "Responses 协议" : "OpenAI 兼容")}</span>`);
     if (info.preset_name) {
       chips.push(`<span class="ai-chip accent">${esc(info.is_generic_relay ? `${info.host || "自定义"} 中转` : info.preset_name)}</span>`);
     }

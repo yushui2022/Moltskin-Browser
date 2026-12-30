@@ -112,6 +112,7 @@ def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[s
         if proto not in VALID_PROTOCOLS:
             proto = "openai"
         is_anth = proto == "anthropic"
+        is_resp = proto == "responses"
         p_name = str(entry.get("name") or "").strip()[:48] or (preset["name"] if preset else "自定义兼容接口")
         raw_preset_models = entry.get("preset_models")
         if isinstance(raw_preset_models, list) and raw_preset_models:
@@ -126,7 +127,11 @@ def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[s
             default_models = (
                 [{"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4 (示例)"}]
                 if is_anth
-                else [{"id": "gpt-4o-mini", "label": "gpt-4o-mini (示例)"}]
+                else (
+                    [{"id": "gpt-5", "label": "GPT-5 (示例)"}]
+                    if is_resp
+                    else [{"id": "gpt-4o-mini", "label": "gpt-4o-mini (示例)"}]
+                )
             )
         if preset and "default_base_url" in preset:
             default_url = str(preset.get("default_base_url") or "")
@@ -430,7 +435,7 @@ def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, A
 
     proto = str(body.get("protocol") or (preset["protocol"] if preset else "openai")).strip().lower()
     if proto not in VALID_PROTOCOLS:
-        raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / anthropic）")
+        raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / responses / anthropic）")
 
     if "base_url" in body and body["base_url"] is not None:
         b_url = str(body.get("base_url") or "").strip()
@@ -619,7 +624,7 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
             proto = str(payload["protocol"]).strip().lower()
             if proto:
                 if proto not in VALID_PROTOCOLS:
-                    raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / anthropic）")
+                    raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / responses / anthropic）")
                 entry["protocol"] = proto
 
     if "base_url" in payload and payload["base_url"] is not None:

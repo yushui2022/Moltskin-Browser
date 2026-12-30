@@ -441,6 +441,28 @@ def _translate_llm(
                 payload = resp.json()
                 blocks = payload.get("content") or []
                 content = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))
+        elif protocol == "responses":
+            from .. import agent_responses
+            from ..agent_providers import _candidate_responses_urls
+
+            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            body = {
+                "model": model,
+                "instructions": sys_prompt,
+                "input": user_payload,
+                "stream": False,
+                "store": False,
+            }
+            with httpx_mod.Client(**llm_cli_kw) as cli:
+                resp = None
+                for cand_url in _candidate_responses_urls(base_url):
+                    resp = cli.post(cand_url, headers=headers, json=body)
+                    if resp.status_code not in (404, 405):
+                        break
+                assert resp is not None
+                if resp.status_code != 200:
+                    raise RuntimeError(f"LLM HTTP {resp.status_code}: {resp.text[:160]}")
+                content = agent_responses.extract_response_text(resp.json())
         else:
             url = f"{base_url}/chat/completions"
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}

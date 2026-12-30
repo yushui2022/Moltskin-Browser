@@ -5971,7 +5971,12 @@
     "保存轮次上限失败": "Failed to save max tool rounds",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "Default 40 rounds (5–100 supported); consecutive failures still trip the safety breaker",
     "20 轮 · 轻量": "20 · Light",
-    "40 轮 · 默认": "40 · Default"
+    "40 轮 · 默认": "40 · Default",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Responses protocol",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Manually configure any OpenAI / Responses / Anthropic compatible gateway",
+    "OpenAI Responses 中转": "OpenAI Responses Relay",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "OpenAI /v1/responses native protocol relay & GPT-5/6 channels"
   },
   "tpl": [
     [

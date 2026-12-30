@@ -710,12 +710,17 @@
   background: color-mix(in srgb, #d97706 13%, var(--panel)); color: #d97706;
   border-color: color-mix(in srgb, #d97706 25%, transparent);
 }
+.ai-pcard-avatar.proto-responses {
+  background: color-mix(in srgb, #6366f1 13%, var(--panel)); color: #6366f1;
+  border-color: color-mix(in srgb, #6366f1 25%, transparent);
+}
 .ai-pcard-avatar.cat-local {
   background: color-mix(in srgb, var(--ok) 13%, var(--panel)); color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 25%, transparent);
 }
 .ai-pcard-avatar.is-logo,
 .ai-pcard-avatar.is-logo.proto-anthropic,
+.ai-pcard-avatar.is-logo.proto-responses,
 .ai-pcard-avatar.is-logo.cat-local {
   background: color-mix(in srgb, var(--text) 4%, var(--panel)); border-color: transparent; box-shadow: none;
 }
@@ -733,6 +738,7 @@
   background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent);
 }
 .ai-proto-tag.anthropic { background: color-mix(in srgb, #d97706 12%, transparent); color: #d97706; }
+.ai-proto-tag.responses { background: color-mix(in srgb, #6366f1 12%, transparent); color: #6366f1; }
 .ai-proto-tag.local { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
 .ai-active-badge {
   display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;

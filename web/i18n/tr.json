@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "Tur sınırı kaydedilemedi",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "Varsayılan 40 (5–100 desteklenir); ardışık hatalar yine otomatik korumayı tetikler",
     "20 轮 · 轻量": "20 · Hafif",
-    "40 轮 · 默认": "40 · Varsayılan"
+    "40 轮 · 默认": "40 · Varsayılan",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Responses protokolü",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Herhangi bir OpenAI / Responses / Anthropic uyumlu ağ geçidini manuel olarak yapılandırın",
+    "OpenAI Responses 中转": "OpenAI Responses Rölesi",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Yerel OpenAI /v1/responses rölesi ve GPT-5/6 kanalları"
   },
   "tpl": [
     [

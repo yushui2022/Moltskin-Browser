@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "राउंड सीमा सहेजने में विफल",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "डिफ़ॉल्ट 40 राउंड (5–100 समर्थित); लगातार विफलता पर सुरक्षा रोक जारी रहेगी",
     "20 轮 · 轻量": "20 · हल्का",
-    "40 轮 · 默认": "40 · डिफ़ॉल्ट"
+    "40 轮 · 默认": "40 · डिफ़ॉल्ट",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Responses प्रोटोकॉल",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "कोई भी OpenAI / Responses / Anthropic संगत गेटवे मैन्युअल रूप से सेट करें",
+    "OpenAI Responses 中转": "OpenAI Responses रिले",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "नेटिव OpenAI /v1/responses रिले और GPT-5/6 चैनल"
   },
   "tpl": [
     [

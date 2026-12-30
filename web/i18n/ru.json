@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "Не удалось сохранить лимит раундов",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "По умолчанию 40 (от 5 до 100); при серии ошибок срабатывает автостоп",
     "20 轮 · 轻量": "20 · Лёгкие",
-    "40 轮 · 默认": "40 · По умолч."
+    "40 轮 · 默认": "40 · По умолч.",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Протокол Responses",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Настроить любой шлюз, совместимый с OpenAI / Responses / Anthropic",
+    "OpenAI Responses 中转": "Релей OpenAI Responses",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Нативный релей OpenAI /v1/responses и каналы GPT-5/6"
   },
   "tpl": [
     [

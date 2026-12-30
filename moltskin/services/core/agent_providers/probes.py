@@ -74,6 +74,33 @@ def _candidate_openai_chat_urls(base_url: str) -> list[str]:
     return urls
 
 
+def _candidate_responses_urls(base_url: str) -> list[str]:
+    raw = (base_url or "https://api.openai.com/v1").strip()
+    parts = urlsplit(raw)
+    orig_path = parts.path.rstrip("/")
+    explicit_responses = orig_path.lower().endswith("/responses")
+    clean_path = orig_path
+    for suffix in ("/chat/completions", "/completions", "/responses"):
+        if clean_path.lower().endswith(suffix):
+            clean_path = clean_path[: -len(suffix)].rstrip("/")
+            break
+    if not clean_path:
+        urls = [
+            parts._replace(path="/v1/responses").geturl(),
+            parts._replace(path="/responses").geturl(),
+        ]
+        return urls
+    primary = parts._replace(path=f"{clean_path}/responses").geturl()
+    urls = [primary]
+    if not explicit_responses and not clean_path.lower().endswith(
+        ("/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")
+    ):
+        fallback = parts._replace(path=f"{clean_path}/v1/responses").geturl()
+        if fallback not in urls:
+            urls.append(fallback)
+    return urls
+
+
 def _anthropic_messages_url(base_url: str) -> str:
     b = (base_url or "https://api.anthropic.com/v1").strip().rstrip("/")
     if b.endswith("/messages"):
@@ -85,13 +112,13 @@ def _anthropic_messages_url(base_url: str) -> str:
 
 def _candidate_models_urls(base_url: str) -> list[str]:
     b = (base_url or "").strip().rstrip("/")
-    for suffix in ("/chat/completions", "/messages", "/completions"):
+    for suffix in ("/chat/completions", "/responses", "/messages", "/completions"):
         if b.endswith(suffix):
             b = b[: -len(suffix)].rstrip("/")
     if b.endswith("/models"):
         return [b]
     urls = [f"{b}/models"]
-    if not b.endswith(("/v1", "/v3", "/openai", "/v1beta")):
+    if not b.endswith(("/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")):
         urls.append(f"{b}/v1/models")
     if any(h in b.lower() for h in ("//127.0.0.1", "//localhost", "//[::1]")):
         origin = re.sub(r"/v1$", "", b)
@@ -193,11 +220,13 @@ def _persist_fetched_models(
         entry["protocol"] = proto
     default_u = all_metas[prov_id]["default_base_url"]
     effective_base = (base_url_override or "").strip() or str(entry.get("base_url") or "").strip()
-    if effective_base and effective_proto == "openai":
+    if effective_base and effective_proto in ("openai", "responses"):
         stripped = effective_base.rstrip("/")
-        if matched_url.endswith("/v1/models") and not stripped.endswith(("/v1", "/v3", "/openai", "/chat/completions")):
+        if matched_url.endswith("/v1/models") and not stripped.endswith(
+            ("/v1", "/v2", "/v3", "/v4", "/openai", "/chat/completions", "/responses")
+        ):
             effective_base = f"{stripped}/v1"
-        elif matched_url.endswith("/api/tags") and not stripped.endswith(("/v1", "/chat/completions")):
+        elif matched_url.endswith("/api/tags") and not stripped.endswith(("/v1", "/chat/completions", "/responses")):
             effective_base = f"{re.sub(r'/api/tags$', '', stripped)}/v1"
     if effective_base:
         if _is_user_custom_provider_id(prov_id):
@@ -362,7 +391,7 @@ def transcribe_audio_base64(
     last_err = ""
     for cand in candidates:
         b = cand["base_url"].strip().rstrip("/")
-        for sfx in ("/chat/completions", "/completions"):
+        for sfx in ("/chat/completions", "/responses", "/completions"):
             if b.endswith(sfx):
                 b = b[: -len(sfx)].rstrip("/")
         url = f"{b}/audio/transcriptions" if b.endswith(("/v1", "/v3", "/openai")) else f"{b}/v1/audio/transcriptions"
@@ -434,6 +463,8 @@ def test_deepseek_connection(
     prov_id = target["provider"]
     proto = str(protocol_override or "").strip().lower()
     effective_proto = proto if proto in VALID_PROTOCOLS else target["protocol"]
+    if effective_proto == "openai" and urlsplit(target["base_url"]).path.rstrip("/").lower().endswith("/responses"):
+        effective_proto = "responses"
 
     # Only record card telemetry when testing the *saved* line (not unsaved editor overrides).
     base_ov = (base_url_override or "").strip().rstrip("/")
@@ -488,6 +519,29 @@ def test_deepseek_connection(
                         "messages": [{"role": "user", "content": "ping"}],
                     },
                 )
+            elif effective_proto == "responses":
+                hdrs = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+                if target["provider"] == "openrouter":
+                    hdrs["X-Title"] = "Moltskin Studio"
+                resp_urls = _candidate_responses_urls(target["base_url"])
+                for idx, resp_url in enumerate(resp_urls):
+                    resp = client.post(
+                        resp_url,
+                        headers=hdrs,
+                        json={
+                            "model": model,
+                            "input": "ping",
+                            "max_output_tokens": 16,
+                            "stream": False,
+                            "store": False,
+                        },
+                    )
+                    has_next = idx + 1 < len(resp_urls)
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    is_html = "text/html" in ctype or resp.text.lstrip().lower().startswith(("<!doctype", "<html"))
+                    if has_next and (resp.status_code in (404, 405) or is_html):
+                        continue
+                    break
             else:
                 hdrs = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
                 if target["provider"] == "openrouter":
@@ -551,6 +605,18 @@ def test_deepseek_connection(
     if effective_proto == "anthropic":
         if not isinstance(body.get("content"), list):
             msg = f"{prov_name} 接口响应缺少 content 字段，请检查 Anthropic 接口地址与模型名"
+            _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+            raise AgentError(msg)
+    elif effective_proto == "responses":
+        has_valid_output = (
+            isinstance(body.get("output"), list)
+            or isinstance(body.get("output_text"), str)
+            or body.get("status") in ("completed", "incomplete")
+        )
+        if not has_valid_output:
+            msg_hint = str(body.get("msg") or body.get("message") or "").strip()
+            extra = f"（{msg_hint}）" if msg_hint else "（响应缺少 output 字段，请检查 Responses 接口地址与模型名）"
+            msg = f"{prov_name} 接口未返回标准 Responses 结果{extra}"
             _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
             raise AgentError(msg)
     else:

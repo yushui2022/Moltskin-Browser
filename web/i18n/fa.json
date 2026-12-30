@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "ذخیره سقف دور ابزار ناموفق بود",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "پیش‌فرض ۴۰ دور (پشتیبانی از ۵ تا ۱۰۰)؛ خطاهای متوالی همچنان محافظت را فعال می‌کنند",
     "20 轮 · 轻量": "۲۰ · سبک",
-    "40 轮 · 默认": "۴۰ · پیش‌فرض"
+    "40 轮 · 默认": "۴۰ · پیش‌فرض",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "پروتکل Responses",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "تنظیم دستی هر درگاه سازگار با OpenAI / Responses / Anthropic",
+    "OpenAI Responses 中转": "رله OpenAI Responses",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "رله بومی پروتکل OpenAI /v1/responses و مسیرهای GPT-5/6"
   },
   "tpl": [
     [

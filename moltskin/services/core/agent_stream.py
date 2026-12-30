@@ -15,6 +15,7 @@ from .agent_providers import (
     AgentError,
     _anthropic_messages_url,
     _candidate_openai_chat_urls,
+    _candidate_responses_urls,
     _should_trust_env,
     resolve_model_target,
 )
@@ -491,8 +492,10 @@ def stream_deepseek_completion(
     tools = get_active_agent_tools()
     clean_messages = chat_messages(messages, target)
     chat_urls = _candidate_openai_chat_urls(target["base_url"])
-    responses_url = agent_responses.preferred_url(target, messages, chat_urls) if tools else ""
-    if responses_url:
+    is_responses_proto = target["protocol"] == "responses"
+    responses_url = agent_responses.preferred_url(target, messages, chat_urls) if (tools or is_responses_proto) else ""
+    responses_urls = _candidate_responses_urls(target["base_url"]) if is_responses_proto else ([responses_url] if responses_url else [])
+    if responses_urls:
         payload = agent_responses.build_payload(target, messages, tools)
     else:
         payload = {"model": eff_model, "messages": clean_messages, "tools": tools, "stream": True}
@@ -658,7 +661,7 @@ def stream_deepseek_completion(
         last_status = 0
         try:
             with httpx.Client(timeout=httpx.Timeout(90.0, connect=15.0), trust_env=_should_trust_env(target["base_url"])) as client:
-                urls = [responses_url] if responses_url else list(chat_urls)
+                urls = list(responses_urls) if responses_urls else list(chat_urls)
                 while urls:
                     if cancel_event.is_set():
                         raise AgentError("已手动停止当前 Agent 任务")
@@ -683,16 +686,21 @@ def stream_deepseek_completion(
                             except Exception:  # noqa: BLE001
                                 msg = raw_err[:240]
                             if (
-                                resp.status_code == 400 and tools and not responses_url
+                                resp.status_code == 400 and tools and not responses_urls
                                 and agent_responses.is_tool_reasoning_conflict(msg)
                             ):
                                 responses_url = agent_responses.responses_url(url)
+                                responses_urls = [responses_url]
                                 urls = [responses_url]
                                 payload = agent_responses.build_payload(target, messages, tools)
                                 continue
                             raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
 
-                        if responses_url:
+                        if responses_urls:
+                            r_ctype = (resp.headers.get("content-type") or "").lower()
+                            if has_fallback_url and "text/html" in r_ctype:
+                                resp.read()
+                                continue
                             for event in agent_responses.stream_response(resp, target, clean_messages, cancel_event):
                                 if event["type"] == "text":
                                     content_parts.append(event["delta"])

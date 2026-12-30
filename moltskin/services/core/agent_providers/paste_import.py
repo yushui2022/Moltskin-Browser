@@ -50,7 +50,7 @@ _KEY_PREFIX_PRESETS = (
 
 def _normalize_pasted_base_url(raw: str) -> str:
     url = (raw or "").strip().rstrip("/.,;")
-    for suffix in ("/chat/completions", "/completions", "/messages", "/models"):
+    for suffix in ("/chat/completions", "/responses", "/completions", "/messages", "/models"):
         if url.lower().endswith(suffix):
             url = url[: -len(suffix)].rstrip("/")
     return url[:300]
@@ -63,8 +63,16 @@ def _mask_for_preview(key: str) -> str:
 def parse_provider_paste(text: str) -> dict[str, Any]:
     """Detect API key, Base URL, protocol and the best matching preset from pasted free-form text."""
     raw = str(text or "")[:8000]
-    urls = [_normalize_pasted_base_url(u) for u in _PASTE_URL_RE.findall(raw)]
+    raw_urls = [u.strip().rstrip("/.,;") for u in _PASTE_URL_RE.findall(raw)]
+    urls = [_normalize_pasted_base_url(u) for u in raw_urls]
     base_url = next((u for u in urls if u), "")
+    raw_primary_url = next((u for u in raw_urls if u), "")
+    is_responses_url = False
+    if raw_primary_url:
+        try:
+            is_responses_url = urlsplit(raw_primary_url).path.rstrip("/").lower().endswith("/responses")
+        except ValueError:
+            is_responses_url = False
     scrubbed = _PASTE_URL_RE.sub(" ", raw)
 
     api_key = ""
@@ -108,13 +116,24 @@ def parse_provider_paste(text: str) -> dict[str, Any]:
     preset = _PRESET_BY_ID.get(preset_id)
     low = raw.lower()
     if preset:
-        protocol = preset["protocol"]
-    elif api_key.startswith("sk-ant-") or "anthropic" in low or "/anthropic" in path or "claude" in host:
+        protocol = "responses" if (is_responses_url and preset["protocol"] == "openai") else preset["protocol"]
+    elif is_responses_url:
+        protocol = "responses"
+    elif api_key.startswith("sk-ant-") or "/anthropic" in path or "claude" in host or "/messages" in path or (
+        "anthropic" in low and "/chat/completions" not in low and "/responses" not in low
+    ):
         protocol = "anthropic"
+    elif "/v1/responses" in low or re.search(r"\bresponses\s*(?:api|协议)\b", low):
+        protocol = "responses"
     else:
         protocol = "openai"
     if not preset_id and (base_url or api_key):
-        preset_id = "anthropic_relay" if protocol == "anthropic" else "openai_relay"
+        if protocol == "anthropic":
+            preset_id = "anthropic_relay"
+        elif protocol == "responses":
+            preset_id = "openai_responses_relay"
+        else:
+            preset_id = "openai_relay"
         preset = _PRESET_BY_ID.get(preset_id)
 
     builtin_id = str((preset or {}).get("builtin_id") or "")
@@ -128,7 +147,7 @@ def parse_provider_paste(text: str) -> dict[str, Any]:
         "preset_name": (preset or {}).get("name", ""),
         "builtin_id": builtin_id,
         "is_local": is_local,
-        "is_generic_relay": preset_id in ("openai_relay", "anthropic_relay"),
+        "is_generic_relay": preset_id in ("openai_relay", "openai_responses_relay", "anthropic_relay"),
     }
 
 

@@ -490,6 +490,29 @@ def _extract_with_ai_best_effort(
                     timeout=12.0,
                 )
                 raw_txt = resp.json()["content"][0]["text"]
+            elif protocol == "responses":
+                from .. import agent_responses
+                from ..agent_providers import _candidate_responses_urls
+
+                resp = None
+                for cand_url in _candidate_responses_urls(base_url):
+                    resp = httpx.post(
+                        cand_url,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            "model": model_id,
+                            "instructions": sys_msg,
+                            "input": user_msg,
+                            "max_output_tokens": 700,
+                            "stream": False,
+                            "store": False,
+                        },
+                        timeout=12.0,
+                    )
+                    if resp.status_code not in (404, 405):
+                        break
+                assert resp is not None
+                raw_txt = agent_responses.extract_response_text(resp.json())
             else:
                 resp = httpx.post(
                     f"{base_url}/chat/completions",

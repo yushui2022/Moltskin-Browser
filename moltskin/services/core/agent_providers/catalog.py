@@ -33,7 +33,7 @@ DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro")
 AGENT_MODES = ("confirm_account", "confirm_publish", "auto")
 AGENT_INPUT_MODES = ("auto", "fast", "human")
-VALID_PROTOCOLS = ("openai", "anthropic")
+VALID_PROTOCOLS = ("openai", "responses", "anthropic")
 DEFAULT_MAX_TOOL_ROUNDS = 40
 MIN_MAX_TOOL_ROUNDS = 5
 MAX_MAX_TOOL_ROUNDS = 100
@@ -418,6 +418,24 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         ],
     },
     {
+        "id": "openai_responses_relay",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "RS",
+        "name": "OpenAI Responses 中转",
+        "desc": "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路",
+        "protocol": "responses",
+        "default_base_url": "",
+        "base_url_placeholder": "https://your-relay.example.com/v1",
+        "key_placeholder": "sk-…",
+        "models": [
+            {"id": "gpt-5.4", "label": "GPT-5.4"},
+            {"id": "gpt-5", "label": "GPT-5"},
+            {"id": "gpt-4.1", "label": "GPT-4.1"},
+            {"id": "o4-mini", "label": "o4-mini"},
+        ],
+    },
+    {
         "id": "ollama",
         "builtin_id": "",
         "category": "local",
@@ -499,7 +517,11 @@ def _derive_badge(name: str, protocol: str = "openai") -> str:
         return ascii_alnum[:2].upper()
     if clean:
         return clean[:1].upper()
-    return "CC" if protocol == "anthropic" else "AI"
+    if protocol == "anthropic":
+        return "CC"
+    if protocol == "responses":
+        return "RS"
+    return "AI"
 
 
 def _is_local_url(url: str) -> bool:

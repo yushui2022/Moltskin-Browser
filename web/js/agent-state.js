@@ -151,6 +151,7 @@ const FALLBACK_AGENT_PRESETS = [
   { id: "302ai", builtin_id: "", category: "relay", badge: "302", name: "302.AI", desc: "按量聚合网关 · GPT / Claude / 视觉模型", protocol: "openai", default_base_url: "https://api.302.ai/v1" },
   { id: "openai_relay", builtin_id: "", category: "relay", badge: "API", name: "NewAPI / RightCode 中转", desc: "任意 OpenAI 兼容中转站（OneAPI / NewAPI / 自建网关）", protocol: "openai", default_base_url: "" },
   { id: "anthropic_relay", builtin_id: "", category: "relay", badge: "CC", name: "Claude Code 原生中转", desc: "Anthropic /v1/messages 原生协议镜像与专属线路", protocol: "anthropic", default_base_url: "" },
+  { id: "openai_responses_relay", builtin_id: "", category: "relay", badge: "RS", name: "OpenAI Responses 中转", desc: "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路", protocol: "responses", default_base_url: "" },
   { id: "ollama", builtin_id: "", category: "local", badge: "OL", name: "Ollama 本地模型", desc: "本机 11434 端口 · 支持免密钥拉取已装模型", protocol: "openai", default_base_url: "http://127.0.0.1:11434/v1" },
   { id: "lmstudio", builtin_id: "", category: "local", badge: "LM", name: "LM Studio 本地服务", desc: "本机 1234 端口 · OpenAI 兼容推理服务", protocol: "openai", default_base_url: "http://127.0.0.1:1234/v1" },
   { id: "vllm", builtin_id: "", category: "local", badge: "VL", name: "vLLM / SGLang 私有推理", desc: "私有 GPU 推理节点（默认 8000 端口）", protocol: "openai", default_base_url: "http://127.0.0.1:8000/v1" },
@@ -305,7 +306,9 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
     if (nameWrap) nameWrap.hidden = !isCustomProv;
     if (nameInput && isCustomProv) nameInput.value = prov.name || "";
     if (protoWrap) protoWrap.hidden = !isCustomProv;
-    if (protoSel && isCustomProv) protoSel.value = prov.protocol === "anthropic" ? "anthropic" : "openai";
+    if (protoSel && isCustomProv) {
+      protoSel.value = ["openai", "responses", "anthropic"].includes(prov.protocol) ? prov.protocol : "openai";
+    }
     if (delBtn) delBtn.hidden = true;
   }
   if (baseInput) {

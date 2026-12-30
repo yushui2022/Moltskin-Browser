@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "Không thể lưu giới hạn vòng",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "Mặc định 40 vòng (hỗ trợ 5–100); lỗi liên tiếp vẫn tự động ngắt bảo vệ",
     "20 轮 · 轻量": "20 · Nhẹ",
-    "40 轮 · 默认": "40 · Mặc định"
+    "40 轮 · 默认": "40 · Mặc định",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "Giao thức Responses",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "Cấu hình thủ công mọi cổng tương thích OpenAI / Responses / Anthropic",
+    "OpenAI Responses 中转": "Chuyển tiếp OpenAI Responses",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "Chuyển tiếp giao thức gốc OpenAI /v1/responses & tuyến GPT-5/6"
   },
   "tpl": [
     [

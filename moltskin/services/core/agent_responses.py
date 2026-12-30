@@ -23,6 +23,8 @@ def responses_url(base_url: str) -> str:
 
 
 def preferred_url(target: dict[str, str], messages: list[dict[str, Any]], chat_urls: list[str]) -> str:
+    if target.get("protocol") == "responses":
+        return responses_url(target["base_url"])
     url = urlsplit(target["base_url"])
     # GPT-6 tool turns need Responses to retain reasoning. Many third-party
     # relays also expose GPT-6 model names but only implement Chat Completions.
@@ -39,6 +41,26 @@ def preferred_url(target: dict[str, str], messages: list[dict[str, Any]], chat_u
                 if candidate == replay["url"]:
                     return candidate
     return ""
+
+
+def extract_response_text(body: Any) -> str:
+    """Extract plain assistant text from a non-streaming /v1/responses JSON payload."""
+    if not isinstance(body, dict):
+        return ""
+    direct = body.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    parts: list[str] = []
+    for item in body.get("output") or []:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for block in item.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            txt = block.get("text") or block.get("refusal")
+            if isinstance(txt, str) and txt:
+                parts.append(txt)
+    return "".join(parts).strip()
 
 
 def is_tool_reasoning_conflict(message: str) -> bool:
@@ -90,15 +112,17 @@ def build_payload(
                 }
             )
 
-    return {
+    payload: dict[str, Any] = {
         "model": target["model"],
         "input": items,
-        # Chat schemas have optional properties. Keep their non-strict default.
-        "tools": [{"type": "function", "strict": False, **tool["function"]} for tool in tools],
         "stream": True,
         "store": False,
         "include": ["reasoning.encrypted_content"],
     }
+    if tools:
+        # Chat schemas have optional properties. Keep their non-strict default.
+        payload["tools"] = [{"type": "function", "strict": False, **tool["function"]} for tool in tools]
+    return payload
 
 
 def _events(resp: httpx.Response, cancel_event: threading.Event) -> Iterator[dict[str, Any]]:

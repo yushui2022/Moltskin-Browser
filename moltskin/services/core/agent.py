@@ -65,6 +65,7 @@ from .agent_providers import (  # noqa: F401
     _anthropic_messages_url,
     _candidate_models_urls,
     _candidate_openai_chat_urls,
+    _candidate_responses_urls,
     _decrypt_safe,
     _extract_models_from_payload,
     _load_decrypted_api_key,

@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "儲存輪次上限失敗",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "預設 40 輪，支援 5–100 輪；連續失敗仍會自動熔斷保護",
     "20 轮 · 轻量": "20 輪 · 輕量",
-    "40 轮 · 默认": "40 輪 · 預設"
+    "40 轮 · 默认": "40 輪 · 預設",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses（/v1/responses）",
+    "Responses 协议": "Responses 協定",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "手動填寫任意 OpenAI / Responses / Anthropic 相容閘道",
+    "OpenAI Responses 中转": "OpenAI Responses 中轉",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "OpenAI /v1/responses 原生協定中轉與 GPT-5/6 專屬線路"
   },
   "tpl": [
     [

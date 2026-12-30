@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "บันทึกขีดจำกัดรอบไม่สำเร็จ",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "ค่าเริ่มต้น 40 รอบ (รองรับ 5–100 รอบ) หากล้มเหลวต่อเนื่องระบบยังตัดการทำงานอัตโนมัติ",
     "20 轮 · 轻量": "20 · เบา",
-    "40 轮 · 默认": "40 · ค่าเริ่มต้น"
+    "40 轮 · 默认": "40 · ค่าเริ่มต้น",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "โปรโตคอล Responses",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "ตั้งค่าเกตเวย์ที่รองรับ OpenAI / Responses / Anthropic ด้วยตนเอง",
+    "OpenAI Responses 中转": "รีเลย์ OpenAI Responses",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "รีเลย์โปรโตคอลเนทีฟ OpenAI /v1/responses และช่องทาง GPT-5/6"
   },
   "tpl": [
     [

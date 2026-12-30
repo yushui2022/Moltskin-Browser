@@ -317,3 +317,156 @@ def test_malformed_responses_do_not_dispatch_tools(endpoint, response):
     replies.append(_sse(response))
     with pytest.raises(agent.AgentError, match="Responses"):
         _run([{"role": "user", "content": "hello"}])
+
+
+def test_custom_responses_protocol_crud_and_paste_detection(data_dir):
+    db.init_db()
+    created = agent.create_custom_provider(
+        {
+            "preset_id": "openai_responses_relay",
+            "name": "My Responses Relay",
+            "base_url": "https://codex.relay.example/v1",
+            "api_key": "sk-test-responses-1234567890",
+            "model": "gpt-5.4",
+            "activate": True,
+        }
+    )
+    pid = created["id"]
+    assert created["provider"]["protocol"] == "responses"
+    assert created["provider"]["badge"] == "RS"
+    target = agent.resolve_model_target("", provider_override=pid)
+    assert target["protocol"] == "responses"
+    assert target["model"] == "gpt-5.4"
+
+    # Protocol can also be switched on existing custom provider.
+    updated = agent.update_agent_config({"provider": pid, "protocol": "openai"})
+    assert next(p for p in updated["providers"] if p["id"] == pid)["protocol"] == "openai"
+    updated = agent.update_agent_config({"provider": pid, "protocol": "responses"})
+    assert next(p for p in updated["providers"] if p["id"] == pid)["protocol"] == "responses"
+
+    # Smart paste auto-detects /v1/responses URLs.
+    parsed = agent.parse_provider_paste(
+        "Base URL: https://relay.codex.example/v1/responses\nAPI Key: sk-resp1234567890abcdef"
+    )
+    assert parsed["protocol"] == "responses"
+    assert parsed["preset_id"] == "openai_responses_relay"
+    assert parsed["base_url"] == "https://relay.codex.example/v1"
+    assert parsed["is_generic_relay"] is True
+
+
+def test_responses_protocol_probe_models_stream_and_sop(data_dir, monkeypatch):
+    db.init_db()
+    monkeypatch.setattr(agent, "_TRANSIENT_RETRY_DELAYS", ())
+    created = agent.create_custom_provider(
+        {
+            "name": "Relay RS",
+            "protocol": "responses",
+            "base_url": "https://rs.relay.example/gw",
+            "api_key": "sk-rs-key-1234567890",
+            "model": "gpt-5.4",
+            "activate": True,
+        }
+    )
+    pid = created["id"]
+    seen = []
+    original = httpx.Client
+
+    def handle(request):
+        body = json.loads(request.content) if request.content else None
+        seen.append((request.method, str(request.url), body))
+        if request.url.path == "/gw/models":
+            return httpx.Response(200, json={"data": [{"id": "gpt-5.4"}, {"id": "gpt-5"}]})
+        if request.url.path == "/gw/responses":
+            return httpx.Response(404, json={"error": {"message": "not found"}})
+        if request.url.path == "/gw/v1/responses":
+            if body.get("stream"):
+                return _sse(
+                    {"type": "response.output_text.delta", "delta": "hello from responses"},
+                    _completed(_message("hello from responses")),
+                )
+            if body.get("instructions"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "completed",
+                        "output_text": "常用入口：https://example.com\n标准步骤：1. 打开 -> 2. 点击",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={"id": "resp_1", "model": "gpt-5.4", "status": "completed", "output": [_message("pong")]},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+
+    # 1. Connection test falls back /gw/responses -> /gw/v1/responses with max_output_tokens=16
+    probe = agent.test_deepseek_connection(provider_override=pid)
+    assert probe["ok"] is True
+    assert [u for _, u, _ in seen] == [
+        "https://rs.relay.example/gw/responses",
+        "https://rs.relay.example/gw/v1/responses",
+    ]
+    assert seen[-1][2]["input"] == "ping"
+    assert seen[-1][2]["max_output_tokens"] == 16
+    assert seen[-1][2]["store"] is False
+
+    # 2. Fetch models strips /responses suffix cleanly
+    assert agent._candidate_models_urls("https://rs.relay.example/gw/responses")[0] == "https://rs.relay.example/gw/models"
+    fetched = agent.fetch_provider_models(provider_override=pid)
+    assert fetched["count"] == 2
+
+    # 3. Streaming with protocol='responses' works even with no active tools and falls back /v1/responses
+    seen.clear()
+    monkeypatch.setattr(agent_stream, "get_active_agent_tools", lambda: [])
+    evts = list(
+        agent.stream_deepseek_completion(
+            [{"role": "user", "content": "hi"}],
+            model=f"{pid}::gpt-5.4",
+            api_key="",
+            cancel_event=threading.Event(),
+        )
+    )
+    assert evts[-1]["message"]["content"] == "hello from responses"
+    assert [u for _, u, _ in seen] == [
+        "https://rs.relay.example/gw/responses",
+        "https://rs.relay.example/gw/v1/responses",
+    ]
+    assert "tools" not in seen[-1][2]
+
+    # 4. SOP distillation supports protocol='responses'
+    seen.clear()
+    sop = agent.distill_window_sop_via_llm(
+        profile={"seq": 1, "name": "Demo", "social_platform": "x"},
+        user_goal="测试发帖",
+        step_lines=["打开页面", "点击发布"],
+        existing_sop="",
+        api_key="sk-rs-key-1234567890",
+    )
+    assert "常用入口" in sop
+    assert seen[-1][1] == "https://rs.relay.example/gw/v1/responses"
+
+
+def test_openai_line_with_explicit_responses_url_probes_responses(data_dir, monkeypatch):
+    db.init_db()
+    agent.update_agent_config(
+        {
+            "provider": "openai",
+            "base_url": "https://relay.example/v1/responses",
+            "api_key": "sk-direct-rs-1234567890",
+            "model": "gpt-5.4",
+        }
+    )
+    seen = []
+    original = httpx.Client
+
+    def handle(request):
+        seen.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(200, json={"status": "completed", "output": [_message("ok")]})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    res = agent.test_deepseek_connection(provider_override="openai")
+    assert res["ok"] is True
+    assert seen[0][0] == "https://relay.example/v1/responses"
+    assert seen[0][1]["input"] == "ping"
+

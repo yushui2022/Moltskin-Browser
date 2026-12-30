@@ -5968,7 +5968,12 @@
     "保存轮次上限失败": "فشل حفظ حد الجولات",
     "默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护": "الافتراضي 40 جولة (يدعم 5–100)؛ الفشل المتكرر يظل يفعّل الحماية التلقائية",
     "20 轮 · 轻量": "20 · خفيف",
-    "40 轮 · 默认": "40 · افتراضي"
+    "40 轮 · 默认": "40 · افتراضي",
+    "OpenAI Responses（/v1/responses）": "OpenAI Responses (/v1/responses)",
+    "Responses 协议": "بروتوكول Responses",
+    "手动填写任意 OpenAI / Responses / Anthropic 兼容网关": "إعداد أي بوابة متوافقة مع OpenAI / Responses / Anthropic يدوياً",
+    "OpenAI Responses 中转": "وسيط OpenAI Responses",
+    "OpenAI /v1/responses 原生协议中转与 GPT-5/6 专属线路": "وسيط بروتوكول OpenAI /v1/responses الأصلي وقنوات GPT-5/6"
   },
   "tpl": [
     [
