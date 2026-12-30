@@ -1076,12 +1076,25 @@ function buildInteractiveConfirmCard(ev, botContainer) {
   const showPlanList = !(actionsArr.length === 1 && actionsArr[0].tool === "autofill_login");
   const planItemsHtml = showPlanList ? actionsArr.slice(0, 6).map((a, idx) => {
     const cleanTitle = String(a.title || a.chip || a.tool || "").replace(/\s*·\s*#\d+\s+.+$/, "");
-    const extra = a.url || a.selector || a.detail || "";
+    const hasFullArgs = typeof a.args_json === "string" && a.args_json.length > 0;
+    const extra = hasFullArgs ? "" : (a.url || a.selector || a.detail || "");
     const showExtra = extra && extra !== "Page.createIsolatedWorld" && !cleanTitle.includes(extra);
-    return `<li class="agent-plan-step">
-      ${actionsArr.length > 1 ? `<span class="agent-plan-idx">${idx + 1}</span>` : ""}
-      <span class="agent-plan-title">${esc(cleanTitle || a.chip || a.tool)}</span>
-      ${showExtra ? `<code class="agent-plan-detail" title="${esc(extra)}">${esc(extra)}</code>` : ""}
+    const totalChars = Number(a.args_total_chars || (a.args_json ? a.args_json.length : 0));
+    const truncNote = a.args_truncated ? "，已截断至 8192 字符" : "";
+    const isMcp = String(a.tool || "").startsWith("mcp__");
+    const argsBlockHtml = hasFullArgs
+      ? `<details class="agent-plan-args"${isMcp ? " open" : ""}>
+          <summary>完整参数（${totalChars} 字符${truncNote}）</summary>
+          <pre class="agent-plan-args-pre">${esc(a.args_json)}</pre>
+        </details>`
+      : "";
+    return `<li class="agent-plan-step${hasFullArgs ? " has-args" : ""}">
+      <div class="agent-plan-step-head">
+        ${actionsArr.length > 1 ? `<span class="agent-plan-idx">${idx + 1}</span>` : ""}
+        <span class="agent-plan-title">${esc(cleanTitle || a.chip || a.tool)}</span>
+        ${showExtra ? `<code class="agent-plan-detail" title="${esc(extra)}">${esc(extra)}</code>` : ""}
+      </div>
+      ${argsBlockHtml}
     </li>`;
   }).join("") : "";
   const moreStepsCount = showPlanList ? Math.max(0, actionsArr.length - 6) : 0;

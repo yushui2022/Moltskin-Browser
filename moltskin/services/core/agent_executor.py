@@ -27,6 +27,7 @@ from .agent_sop import maybe_schedule_post_turn_sop_distill
 from .agent_stream import stream_deepseek_completion
 from .agent_tools import (
     _capture_preview_jpeg,
+    _describe_tool_call_extra_args,
     _extract_editable_drafts,
     _extract_target_profile_ids,
     _needs_confirmation,
@@ -988,6 +989,9 @@ class _AgentExecutorMixin:
                             act_entry["url"] = str(r_args.get("url"))[:140]
                         elif r_name == "click_element" and r_args.get("selector"):
                             act_entry["selector"] = str(r_args.get("selector"))[:96]
+                        extra_args_meta = _describe_tool_call_extra_args(r_name, r_args)
+                        if extra_args_meta:
+                            act_entry.update(extra_args_meta)
                         actions_preview.append(act_entry)
 
                     editable_drafts = _extract_editable_drafts(remaining)

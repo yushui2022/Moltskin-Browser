@@ -32,6 +32,7 @@ from .common import (
 from .gates import (
     _apply_autofill_overrides,
     _apply_draft_overrides,
+    _describe_tool_call_extra_args,
     _extract_editable_drafts,
     _filter_calls_by_selected_profiles,
     _is_high_impact_or_publish,
@@ -103,6 +104,7 @@ __all__ = [
     "_apply_autofill_overrides",
     "_apply_draft_overrides",
     "_capture_preview_jpeg",
+    "_describe_tool_call_extra_args",
     "_extract_editable_drafts",
     "_extract_target_profile_ids",
     "_filter_calls_by_selected_profiles",

@@ -345,6 +345,72 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
     return (tool_name, json.dumps(args, ensure_ascii=False)[:80], prof)
 
 
+_CONFIRM_ARGS_MAX_CHARS = 8192
+
+
+def _format_confirm_args(args: dict[str, Any], *, max_chars: int = _CONFIRM_ARGS_MAX_CHARS) -> tuple[str, bool, int]:
+    """Serialize tool call arguments for full human review on confirmation cards."""
+    if not isinstance(args, dict) or not args:
+        return "", False, 0
+    full = json.dumps(args, ensure_ascii=False, indent=2)
+    total = len(full)
+    if total <= max_chars:
+        return full, False, total
+    return full[:max_chars], True, total
+
+
+def _describe_tool_call_extra_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Return full formatted argument preview fields for external MCP and generic tools."""
+    if not isinstance(args, dict) or not args:
+        return {}
+    if not (tool_name.startswith("mcp__") or tool_name not in _CURATED_DESCRIBE_TOOLS):
+        return {}
+    args_json, truncated, total = _format_confirm_args(args)
+    if not args_json:
+        return {}
+    return {
+        "args_json": args_json,
+        "args_truncated": truncated,
+        "args_total_chars": total,
+    }
+
+
+_CURATED_DESCRIBE_TOOLS = frozenset(
+    {
+        "list_profiles",
+        "create_profile",
+        "launch_profile",
+        "batch_launch_profiles",
+        "batch_dispatch_windows",
+        "stop_profile",
+        "arrange_windows",
+        "navigate_page",
+        "snapshot_page",
+        "screenshot_page",
+        "wait_for_page",
+        "autofill_login",
+        "get_profile_totp",
+        "type_text_human",
+        "click_element",
+        "scroll_page",
+        "press_key",
+        "assign_profile_proxy",
+        "warmup_profile",
+        "list_calendar_posts",
+        "schedule_calendar_post",
+        "manage_calendar_post",
+        "read_verification_code",
+        "check_proxy_purity",
+        "ai_window_manage",
+        "create_recurring_schedule",
+        "handle_dialog",
+        "upload_file",
+        "manage_tab",
+        "run_browser_steps",
+    }
+)
+
+
 _CREDENTIAL_TOOLS = frozenset({"autofill_login", "get_profile_totp", "read_verification_code"})
 
 

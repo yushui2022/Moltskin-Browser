@@ -364,14 +364,35 @@ def check_proxy(
             kw["include_google"] = True
         return relay_fn(p_cfg, urls, **kw)
 
-    if eff_relay_mode == "always" and can_relay and sys_proxy:
-        tried_relay = True
-        parsed, latency_ms, last_error, _ = _call_relay(
-            proxy_cfg, probe_urls, r_url=sys_proxy, allow_loc=allow_local_relay
-        )
-        if parsed is not None:
-            via_system_proxy = True
-            proxy_settings.mark_relay_hint(clean_host, int(port))
+    explicit_always = (
+        proxy_settings.normalize_per_proxy_relay_mode(relay_mode, default="inherit") == "always"
+    )
+    inherited_local_direct = (
+        eff_relay_mode == "always"
+        and not explicit_always
+        and relay_source not in ("proxy_node", "proxy_custom", "proxy_node_missing", "proxy_custom_invalid")
+        and proxy_settings.is_local_or_non_global_host(clean_host)
+        and not allow_local_relay
+    )
+
+    if eff_relay_mode == "always" and not inherited_local_direct:
+        if not (can_relay and sys_proxy):
+            if relay_source == "proxy_node_missing":
+                last_error = "专属前置代理节点不存在或无法解析（always 策略拒绝静默直连）"
+            elif relay_source == "proxy_custom_invalid":
+                last_error = "专属前置代理地址无效（always 策略拒绝静默直连）"
+            elif sys_proxy and not can_relay:
+                last_error = "目标代理无法经指定前置代理中转（可能指向回环/本地或与前置地址相同，always 策略拒绝静默直连）"
+            else:
+                last_error = "已配置始终经前置代理中转，但当前未检测到可用前置代理（always 策略拒绝静默直连）"
+        else:
+            tried_relay = True
+            parsed, latency_ms, last_error, _ = _call_relay(
+                proxy_cfg, probe_urls, r_url=sys_proxy, allow_loc=allow_local_relay
+            )
+            if parsed is not None:
+                via_system_proxy = True
+                proxy_settings.mark_relay_hint(clean_host, int(port))
     elif eff_relay_mode == "auto" and can_relay and sys_proxy and proxy_settings.has_relay_hint(clean_host, int(port)):
         tried_relay = True
         parsed, latency_ms, last_error, relay_hop_failed = _call_relay(

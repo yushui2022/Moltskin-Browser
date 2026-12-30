@@ -219,7 +219,10 @@ All flags below are implemented natively in C++ (`chromium/patches/0001`–`0010
 | `--moltskin-hardware-seed` | Unsigned 32-bit integer | Deterministic per-profile hardware seed for virtual `enumerateDevices` IDs, `navigator.connection` salting, and anti-correlation. |
 | `--moltskin-block-media-capture` | *(boolean switch)* | Rejects camera/microphone access and hides input devices. |
 
-### Deterministic Anti-Correlation Noise (Canvas, ClientRects, Audio)
+### Deterministic Anti-Correlation Noise (Canvas, ClientRects, Audio — Opt-In)
+
+> **Zero-Noise Default**: `moltskin kernel-args` and `build_kernel_args()` omit all noise flags by default (`high_sensitivity` mode) to match the desktop panel default and avoid ML anti-tamper flags. Pass `--canvas-noise`, `--audio-noise`, and/or `--client-rects-noise` (or `canvas_noise=True`, `audio_noise=True`, `client_rects_noise=True`) explicitly when you want deterministic per-profile noise.
+
 | Flag | Value / Format | Effect |
 | :--- | :--- | :--- |
 | `--moltskin-canvas-noise` | Unsigned 32-bit integer seed | Sparse `±1` edge-bounded noise on Canvas 2D (`getImageData`, `toDataURL`, `toBlob`, `OffscreenCanvas`) and WebGL `readPixels`, leaving solid fills and known-pixel probes byte-exact. |

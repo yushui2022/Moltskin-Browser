@@ -249,9 +249,14 @@ def _resume_session(row) -> None:
             upstream = dict(proxy)
             upstream["password"] = decrypt(proxy["password"])
             resume_relay_mode, resume_relay_url, resume_relay_src = proxy_settings.resolve_proxy_relay(upstream)
+            resume_per_mode = proxy_settings.normalize_per_proxy_relay_mode(upstream.get("relay_mode"), default="inherit")
+            if resume_per_mode == "inherit" and proxy_settings.is_local_or_non_global_host(str(upstream.get("host") or "")):
+                resume_relay_mode, resume_relay_url, resume_relay_src = "off", None, "none"
             bridge_kwargs: dict = {"bind_port": port, "relay_mode": resume_relay_mode}
             if resume_relay_src in ("proxy_custom", "proxy_node") and resume_relay_url:
                 bridge_kwargs["relay_url"] = resume_relay_url
+            elif resume_relay_src in ("proxy_node_missing", "proxy_custom_invalid"):
+                bridge_kwargs["relay_url"] = ""
             bridge = proxy_bridge_cls(upstream, **bridge_kwargs)
             bridge.bind_browser(row["pid"])
             _active_bridges[sid] = bridge.start()

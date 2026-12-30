@@ -3,6 +3,10 @@ const _HAS_INJECTED_TOKEN = Boolean(_META_INJECTED_TOKEN);
 const _LAN_TOKEN_STORAGE_KEY = "moltskin.api_token";
 let _lanTokenPrompting = false;
 
+function _clearLegacyLocalStorageLanToken() {
+  try { localStorage.removeItem(_LAN_TOKEN_STORAGE_KEY); } catch (_) { /* storage blocked */ }
+}
+
 function _promptLanApiToken(promptText) {
   if (_HAS_INJECTED_TOKEN || _lanTokenPrompting) return "";
   _lanTokenPrompting = true;
@@ -10,9 +14,10 @@ function _promptLanApiToken(promptText) {
     const entered = (window.prompt(promptText) || "").trim();
     TOKEN = entered;
     window.__MOLTSKIN_API_TOKEN__ = TOKEN;
+    _clearLegacyLocalStorageLanToken();
     try {
-      if (TOKEN) localStorage.setItem(_LAN_TOKEN_STORAGE_KEY, TOKEN);
-      else localStorage.removeItem(_LAN_TOKEN_STORAGE_KEY);
+      if (TOKEN) sessionStorage.setItem(_LAN_TOKEN_STORAGE_KEY, TOKEN);
+      else sessionStorage.removeItem(_LAN_TOKEN_STORAGE_KEY);
     } catch (_) { /* storage blocked */ }
     return TOKEN;
   } finally {
@@ -21,9 +26,10 @@ function _promptLanApiToken(promptText) {
 }
 
 let TOKEN = _META_INJECTED_TOKEN;
+_clearLegacyLocalStorageLanToken();
 if (!TOKEN) {
-  // LAN panel clients never receive an injected master token: ask once, remember locally.
-  try { TOKEN = (localStorage.getItem(_LAN_TOKEN_STORAGE_KEY) || "").trim(); } catch (_) { /* storage blocked */ }
+  // LAN panel clients never receive an injected master token: store only in sessionStorage so closing the tab clears it.
+  try { TOKEN = (sessionStorage.getItem(_LAN_TOKEN_STORAGE_KEY) || "").trim(); } catch (_) { /* storage blocked */ }
   if (!TOKEN) {
     _promptLanApiToken("Enter the Moltskin API token for this server:");
   }
@@ -519,6 +525,7 @@ async function authedFetch(path, options = {}, _retriedAuth = false) {
   });
   syncServerVersion(res.headers?.get?.("X-Moltskin-Version"));
   if (res.status === 401 && usedDefaultAuth && !_HAS_INJECTED_TOKEN && !_retriedAuth) {
+    try { sessionStorage.removeItem(_LAN_TOKEN_STORAGE_KEY); } catch (_) { /* storage blocked */ }
     try { localStorage.removeItem(_LAN_TOKEN_STORAGE_KEY); } catch (_) { /* storage blocked */ }
     TOKEN = "";
     window.__MOLTSKIN_API_TOKEN__ = "";

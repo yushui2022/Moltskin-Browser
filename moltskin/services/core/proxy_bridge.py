@@ -653,7 +653,11 @@ class ProxyBridge:
 
         relay = self._resolve_relay()
 
-        if self._relay_mode == "always" and relay is not None:
+        if self._relay_mode == "always":
+            if relay is None:
+                raise ProxyBridgeError(
+                    "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
+                )
             stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
             self.used_relay = True
             return stream

@@ -46,9 +46,10 @@ def test_build_kernel_args_is_deterministic_and_emits_coherent_windows_flags(tmp
     assert any(a.startswith("--moltskin-webgl-profile=windows-") for a in args)
     assert any(a.startswith("--moltskin-screen-metrics=") for a in args)
     assert any(a.startswith("--moltskin-hardware-seed=") for a in args)
-    assert any(a.startswith("--moltskin-canvas-noise=") for a in args)
-    assert any(a.startswith("--moltskin-client-rects-noise=") for a in args)
-    assert any(a.startswith("--moltskin-audio-noise=") for a in args)
+    # High-sensitivity zero-noise default (Issue #320): no noise flags unless explicitly opted in.
+    assert not any(a.startswith("--moltskin-canvas-noise=") for a in args)
+    assert not any(a.startswith("--moltskin-client-rects-noise=") for a in args)
+    assert not any(a.startswith("--moltskin-audio-noise=") for a in args)
     assert "--moltskin-font-filter=windows" in args
     assert "--moltskin-disable-local-font-access" in args
     assert "--moltskin-locale=en-US" in args
@@ -59,6 +60,17 @@ def test_build_kernel_args_is_deterministic_and_emits_coherent_windows_flags(tmp
     assert "--moltskin-geolocation=40.712800,-74.006000,30.0" in args
     assert "--moltskin-port-scan-protection=1" in args
     assert any(a.startswith("--user-data-dir=") for a in args)
+
+    noisy = build_kernel_args(
+        os_family="windows",
+        seed=1000,
+        canvas_noise=True,
+        audio_noise=True,
+        client_rects_noise=True,
+    )
+    assert any(a.startswith("--moltskin-canvas-noise=") for a in noisy["args"])
+    assert any(a.startswith("--moltskin-client-rects-noise=") for a in noisy["args"])
+    assert any(a.startswith("--moltskin-audio-noise=") for a in noisy["args"])
 
 
 def test_build_kernel_args_validates_bad_inputs():

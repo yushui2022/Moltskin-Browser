@@ -172,21 +172,37 @@ def _build_hardened_bundle(
         proxy_timezone=px_timezone,
         exclude_signatures=existing_hw or None,
     )
-    # Without a bound proxy: DeepSeek defaults to zh-CN/Asia/Shanghai; overseas AI defaults to clean en-US baseline
-    # while keeping `locale_auto=1` so binding any proxy auto-syncs locale & timezone at launch.
-    lang = str(preset.get("browser_language") or "en-US")
-    tz = str(preset.get("browser_timezone") or "America/Los_Angeles")
-    if not px_country:
-        if platform == "deepseek":
-            lang = "zh-CN"
-            tz = "Asia/Shanghai"
-        else:
-            lang = "en-US"
-            tz = "America/Los_Angeles"
-
     from .. import profile_defaults
 
     defs = profile_defaults.get_profile_defaults()
+    # Align locale & timezone honestly with `locale_auto`:
+    # - Bound proxy with known geo: preset already matched proxy geo -> locale_auto=1.
+    # - Bound proxy without probed geo yet: leave empty with locale_auto=1 so probe/launch auto-syncs.
+    # - Direct (no proxy): try real host exit IP geo first (locale_auto=1 if resolved);
+    #   if unavailable and falling back to a static default, explicitly mark locale_auto=0.
+    lang = str(preset.get("browser_language") or "").strip()
+    tz = str(preset.get("browser_timezone") or "").strip()
+    locale_auto = 1
+    if proxy_id:
+        if not px_country:
+            lang = ""
+            tz = ""
+            locale_auto = 1
+    else:
+        ip_lang, ip_tz = profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True)
+        if ip_lang and ip_tz:
+            lang = ip_lang
+            tz = ip_tz
+            locale_auto = 1
+        elif platform == "deepseek":
+            lang = "zh-CN"
+            tz = "Asia/Shanghai"
+            locale_auto = 0
+        else:
+            lang = "en-US"
+            tz = "America/Los_Angeles"
+            locale_auto = 0
+
     policies = profile_defaults.normalize_new_profile_policies(
         has_proxy=bool(proxy_id),
         defaults=defs,
@@ -202,7 +218,7 @@ def _build_hardened_bundle(
     preset["local_fonts"] = policies["local_fonts"]
     preset["webrtc_policy"] = policies["webrtc_policy"]
     preset["geolocation"] = "auto"
-    preset["locale_auto"] = 1
+    preset["locale_auto"] = locale_auto
     return preset, px_exit_ip
 
 

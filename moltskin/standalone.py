@@ -389,8 +389,9 @@ def build_kernel_args(
     webrtc_public_ip: str = "",
     geolocation: str = "",
     local_fonts: str = "restricted",
-    canvas_noise: bool = True,
-    audio_noise: bool = True,
+    canvas_noise: bool = False,
+    audio_noise: bool = False,
+    client_rects_noise: bool = False,
     headless: bool = False,
     profile_dir: str | Path | None = None,
     kernel_version: str = "",
@@ -436,7 +437,7 @@ def build_kernel_args(
         fp["browser_window_size"] = window_size.strip()
 
     canvas_seed = _deterministic_u32(str(effective_seed), "canvas") if canvas_noise else 0
-    rects_seed = _deterministic_u32(str(effective_seed), "rects") if (canvas_noise or audio_noise) else 0
+    rects_seed = _deterministic_u32(str(effective_seed), "rects") if client_rects_noise else 0
     audio_seed = _deterministic_u32(str(effective_seed), "audio") if audio_noise else 0
     hw_seed = _deterministic_u32(str(effective_seed), "hardware")
 

@@ -175,17 +175,40 @@ def _launch_impl(
             else:
                 eff_relay_mode, eff_relay_url, eff_relay_src = proxy_settings.resolve_proxy_relay(proxy)
         else:
+            per_mode = "inherit"
             eff_relay_mode, eff_relay_url, eff_relay_src = "off", None, "none"
-        explicit_relay = eff_relay_url if eff_relay_src in ("proxy_custom", "proxy_node") else None
+        target_is_local = bool(
+            proxy and proxy_settings.is_local_or_non_global_host(str(proxy.get("host") or ""))
+        )
+        # Global inherited relay never relays local/loopback proxy endpoints (avoids self-loops).
+        if proxy and per_mode == "inherit" and target_is_local:
+            eff_relay_mode, eff_relay_url, eff_relay_src = "off", None, "none"
+        explicit_relay: str | None = None
+        if eff_relay_src in ("proxy_custom", "proxy_node"):
+            explicit_relay = eff_relay_url
+        elif eff_relay_src in ("proxy_node_missing", "proxy_custom_invalid"):
+            explicit_relay = ""
+        if proxy and eff_relay_mode == "always":
+            can_relay_now = bool(
+                eff_relay_url
+                and proxy_settings.can_relay_target(
+                    str(proxy.get("host") or ""),
+                    int(proxy.get("port") or 0),
+                    eff_relay_url,
+                )
+            )
+            if not can_relay_now:
+                raise ProxyBridgeError(
+                    "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
+                )
         needs_relay_bridge = bool(
             proxy
             and eff_relay_mode != "off"
-            and not proxy_settings.is_local_or_non_global_host(str(proxy.get("host") or ""))
-            and (eff_relay_mode == "always" or eff_relay_url)
+            and (eff_relay_mode == "always" or (not target_is_local and eff_relay_url))
         )
         if proxy and (needs_auth_bridge or needs_protocol_bridge or needs_relay_bridge or preproxy_port is not None):
             bridge_kwargs: dict[str, Any] = {"relay_mode": eff_relay_mode}
-            if explicit_relay:
+            if explicit_relay is not None:
                 bridge_kwargs["relay_url"] = explicit_relay
             bridge = proxy_bridge_cls(proxy, **bridge_kwargs).start()
             _active_bridges[session_id] = bridge

@@ -165,8 +165,9 @@ def _cmd_kernel_args(args: argparse.Namespace) -> int:
         webrtc_public_ip=args.webrtc_public_ip,
         geolocation=args.geolocation,
         local_fonts=args.local_fonts,
-        canvas_noise=not args.no_canvas_noise,
-        audio_noise=not args.no_audio_noise,
+        canvas_noise=bool(args.canvas_noise),
+        audio_noise=bool(args.audio_noise),
+        client_rects_noise=bool(args.client_rects_noise),
         headless=args.headless,
         profile_dir=args.profile_dir or None,
         kernel_version=args.kernel,
@@ -252,8 +253,12 @@ def main(argv: list[str] | None = None) -> int:
     p_kargs.add_argument("--webrtc-public-ip", default="", help="Exit IPv4/IPv6 to synthesize in WebRTC proxy mode")
     p_kargs.add_argument("--geolocation", default="", help="'blocked' or 'lat,lon[,accuracy]' (e.g. '37.7749,-122.4194,25')")
     p_kargs.add_argument("--local-fonts", default="restricted", choices=("restricted", "standard"), help="Local font policy (default: restricted)")
-    p_kargs.add_argument("--no-canvas-noise", action="store_true", help="Disable deterministic Canvas/WebGL pixel noise flag")
-    p_kargs.add_argument("--no-audio-noise", action="store_true", help="Disable deterministic AudioContext noise flag")
+    p_kargs.add_argument("--canvas-noise", action="store_true", default=False, help="Opt in to deterministic Canvas/WebGL pixel noise flag (off by default)")
+    p_kargs.add_argument("--audio-noise", action="store_true", default=False, help="Opt in to deterministic AudioContext noise flag (off by default)")
+    p_kargs.add_argument("--client-rects-noise", action="store_true", default=False, help="Opt in to deterministic ClientRects layout noise flag (off by default)")
+    p_kargs.add_argument("--no-canvas-noise", dest="canvas_noise", action="store_false", help=argparse.SUPPRESS)
+    p_kargs.add_argument("--no-audio-noise", dest="audio_noise", action="store_false", help=argparse.SUPPRESS)
+    p_kargs.add_argument("--no-client-rects-noise", dest="client_rects_noise", action="store_false", help=argparse.SUPPRESS)
     p_kargs.add_argument("--profile-dir", default="", help="Optional --user-data-dir path to include in args")
     p_kargs.add_argument("--kernel", default="", help="Specific installed Chromium version")
     p_kargs.add_argument("--headless", action="store_true", help="Include --headless")

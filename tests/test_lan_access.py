@@ -102,10 +102,15 @@ def test_api_allow_lan_strict_boolean_coercion_and_fail_closed():
         assert client.get("/", headers=_headers(LAN_HOST)).status_code == 200
 
 
-def test_core_js_clears_stored_lan_token_on_401():
+def test_core_js_uses_session_storage_and_clears_lan_token_on_401():
     from pathlib import Path
 
     core_js = (Path(__file__).resolve().parents[1] / "web/js/core.js").read_text(encoding="utf-8")
-    assert 'localStorage.removeItem(_LAN_TOKEN_STORAGE_KEY)' in core_js
-    assert 'res.status === 401' in core_js
+    assert "localStorage.setItem(_LAN_TOKEN_STORAGE_KEY" not in core_js
+    assert "localStorage.getItem(_LAN_TOKEN_STORAGE_KEY" not in core_js
+    assert "sessionStorage.setItem(_LAN_TOKEN_STORAGE_KEY" in core_js
+    assert "sessionStorage.getItem(_LAN_TOKEN_STORAGE_KEY" in core_js
+    assert "sessionStorage.removeItem(_LAN_TOKEN_STORAGE_KEY)" in core_js
+    assert "localStorage.removeItem(_LAN_TOKEN_STORAGE_KEY)" in core_js
+    assert "res.status === 401" in core_js
 

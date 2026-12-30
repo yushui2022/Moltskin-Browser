@@ -260,11 +260,12 @@ def apply_defaults_to_new_profile(
     explicit = set(getattr(payload, "model_fields_set", set()) or set()) | set(skip_fields or ())
     updates: dict[str, Any] = {}
 
-    # Fixed browser language applies only when user configured language_mode == "fixed"
-    if defs.get("language_mode") == "fixed" and defs.get("browser_language") and "browser_language" not in explicit:
-        updates["browser_language"] = defs["browser_language"]
-    if defs.get("browser_timezone") and "browser_timezone" not in explicit:
-        updates["browser_timezone"] = defs["browser_timezone"]
+    # Fixed browser language & timezone apply only when user configured language_mode == "fixed"
+    if defs.get("language_mode") == "fixed":
+        if defs.get("browser_language") and "browser_language" not in explicit:
+            updates["browser_language"] = defs["browser_language"]
+        if defs.get("browser_timezone") and "browser_timezone" not in explicit:
+            updates["browser_timezone"] = defs["browser_timezone"]
 
     copy_fields = (
         "startup_page",

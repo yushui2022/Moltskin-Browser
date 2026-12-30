@@ -7,7 +7,7 @@
 ### Per-Proxy Pre-Proxy Chaining & UI Redesign, Google IP Geo/CN-Drift Cross-Check, Side Agent Reliability Overhaul, Multi-Platform Warmup, Proxy-Timezone Scheduling & macOS Intel Support (`PRs #205–#316`)
 
 - **Per-Proxy Pre-Proxy Chaining, Proxy UI Redesign & Google IP Intelligence (`Issues #314`, `PRs #295, #306, #315, #316`)**:
-  - **Per-Proxy Custom Pre-Proxy & Global Bypass (`#314`, `#315`)**: Added per-proxy relay overrides (`inherit`, `off`, `always`, `smart`) with encrypted custom relay URLs or proxy-pool node binding (`relay_proxy_id`), 16-hop cycle protection, `409` delete-in-use guard, non-mutating probe testing, and credential retention across mode switches.
+  - **Per-Proxy Custom Pre-Proxy & Global Bypass (`#314`, `#315`)**: Added per-proxy relay overrides (`inherit`, `off`, `always`, `smart`) with encrypted custom relay URLs or proxy-pool node binding (`relay_proxy_id`), 16-step relay-chain cycle protection, `409` delete-in-use guard, non-mutating probe testing, and credential retention across mode switches.
   - **Refined Proxy Page & Pre-Proxy Modals (`#316`)**: Unified the top network/pre-proxy route header into a single hairline-split card, rebuilt both global and per-proxy relay modals with live 4-node route previews, hairline strategy lists, segmented source switchers, dark-mode parity, and full 19-language i18n coverage.
   - **Zero-Cost Google IP Geo & CN-Drift Channel (`#306`)**: Added free Google Search geolocation, CN-drift ("送中") detection, and CAPTCHA cross-check alongside IPinfo/Scamalytics.
   - **SOCKS5-over-TLS (`socks5-tls://`) & `#remark` Parsing (`#295`)**: Added `socks5-tls` proxy support and trailing `#remark` preservation across imports and runtime bridges.

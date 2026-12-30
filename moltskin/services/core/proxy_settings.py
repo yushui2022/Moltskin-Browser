@@ -384,10 +384,12 @@ def resolve_proxy_relay(
             node_url, _ = resolve_proxy_node_relay(node_id, exclude_proxy_id=px_id)
             if node_url:
                 return per_mode, node_url, "proxy_node"
+            return per_mode, None, "proxy_node_missing"
         if raw_custom:
             dec = decrypt_relay_url(raw_custom)
             if dec and parse_relay_url(dec):
                 return per_mode, dec, "proxy_custom"
+            return per_mode, None, "proxy_custom_invalid"
         g_url, g_src = effective_relay_url(system_proxy_override=system_proxy_override)
         return per_mode, g_url, g_src
 
@@ -399,10 +401,12 @@ def resolve_proxy_relay(
         node_url, _ = resolve_proxy_node_relay(node_id, exclude_proxy_id=px_id)
         if node_url:
             return g_mode, node_url, "proxy_node"
+        return g_mode, None, "proxy_node_missing"
     if relay_url_override is not None and raw_custom:
         dec = decrypt_relay_url(raw_custom)
         if dec and parse_relay_url(dec):
             return g_mode, dec, "proxy_custom"
+        return g_mode, None, "proxy_custom_invalid"
     g_url, g_src = effective_relay_url(system_proxy_override=system_proxy_override)
     return g_mode, g_url, g_src
 

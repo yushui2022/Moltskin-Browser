@@ -217,7 +217,10 @@ TZ="America/New_York" /path/to/chrome \
 | `--moltskin-hardware-seed` | 32 位无符号整数种子 | 驱动确定性虚拟 `enumerateDevices` ID、`navigator.connection` 加盐等硬件防关联。 |
 | `--moltskin-block-media-capture` | *(开关)* | 拦截摄像头/麦克风访问并隐藏输入设备。 |
 
-### 确定性微扰噪声（Canvas / ClientRects / Audio）
+### 确定性微扰噪声（Canvas / ClientRects / Audio · 默认关闭、按需显式开启）
+
+> **默认无噪声策略**：与桌面面板高敏默认一致，`moltskin kernel-args` 与 `build_kernel_args()` 默认不注入任何噪声参数，避免触发 ML 篡改检测；如需多账号微扰噪声，请显式传入 `--canvas-noise`、`--audio-noise`、`--client-rects-noise`（或 Python 参数 `canvas_noise=True`、`audio_noise=True`、`client_rects_noise=True`）。
+
 | 参数 | 取值格式 | 作用说明 |
 | :--- | :--- | :--- |
 | `--moltskin-canvas-noise` | 32 位无符号整数种子 | 对 Canvas 2D（`getImageData`/`toDataURL`/`toBlob`/`OffscreenCanvas`）和 WebGL `readPixels` 抗锯齿边缘施加 `±1` 有界微扰，纯色填充和已知像素探针保持字节精确。 |
