@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import inspect
 import json
 import queue
 import re
@@ -17,14 +18,18 @@ from .agent_context import _sanitize_tool_call_history, build_scoped_llm_message
 from .agent_memory import _ordered_profiles_with_seq, _profile_brief, _strip_dir
 from .agent_providers import (
     DEFAULT_MAX_TOOL_ROUNDS,
+    DEFAULT_REASONING_EFFORT,
     SETTING_MAX_TOOL_ROUNDS,
+    SETTING_REASONING_EFFORT,
     AgentError,
     normalize_max_tool_rounds,
+    normalize_reasoning_effort,
     resolve_model_target,
 )
 from .agent_session import AgentSession, PendingConfirmation, _sse
 from .agent_sop import maybe_schedule_post_turn_sop_distill
 from .agent_stream import stream_deepseek_completion
+from .agent_tool_context import LIVE_FIELDS
 from .agent_tools import (
     _capture_preview_jpeg,
     _describe_tool_call_extra_args,
@@ -249,6 +254,69 @@ def _ensure_unique_tool_call_ids(
                 item["call_id"] = renamed[item["call_id"]]
 
 
+_MAX_IN_TURN_UI_EVENTS = 120
+_LIVE_REPLAY_KEEP_TAIL = 16
+
+
+def _slim_ui_event_for_ram(ev: dict[str, Any]) -> dict[str, Any]:
+    """Strip heavy base64 screenshots/raw scrape blobs from in-memory ui_events during long runs."""
+    copy_ev = {k: v for k, v in ev.items() if k not in ("preview_image", "window_frames")}
+    if isinstance(copy_ev.get("card"), dict):
+        card_copy = {ck: cv for ck, cv in copy_ev["card"].items() if ck not in ("screenshot", "raw")}
+        if "items" in card_copy and isinstance(card_copy["items"], list):
+            card_copy["items"] = [
+                {ik: iv for ik, iv in it.items() if ik != "preview_image"}
+                if isinstance(it, dict)
+                else it
+                for it in card_copy["items"]
+            ]
+        if "rows" in card_copy and isinstance(card_copy["rows"], list) and len(card_copy["rows"]) > 25:
+            card_copy["rows"] = card_copy["rows"][:25]
+            card_copy["rows_truncated_in_history"] = True
+        copy_ev["card"] = card_copy
+    return copy_ev
+
+
+def _append_bounded_ui_event(sess: AgentSession, ev: dict[str, Any]) -> None:
+    sess.ui_events.append(_slim_ui_event_for_ram(ev))
+    if len(sess.ui_events) > _MAX_IN_TURN_UI_EVENTS:
+        del sess.ui_events[: len(sess.ui_events) - _MAX_IN_TURN_UI_EVENTS]
+
+
+def _prune_old_live_fields(messages: list[dict[str, Any]]) -> None:
+    """Drop multi-MB provider replay blobs from older messages in RAM during long runs."""
+    cutoff = len(messages) - _LIVE_REPLAY_KEEP_TAIL
+    if cutoff <= 0:
+        return
+    for msg in messages[:cutoff]:
+        if isinstance(msg, dict):
+            for k in LIVE_FIELDS:
+                msg.pop(k, None)
+
+
+def _invoke_completion_fn(
+    completion_fn: Callable[..., Iterator[dict[str, Any]]],
+    messages: list[dict[str, Any]],
+    *,
+    model: str,
+    api_key: str,
+    cancel_event: threading.Event,
+    reasoning_effort: str,
+) -> Iterator[dict[str, Any]]:
+    """Invoke completion_fn passing reasoning_effort only when its signature accepts it."""
+    kwargs: dict[str, Any] = {"model": model, "api_key": api_key, "cancel_event": cancel_event}
+    try:
+        sig = inspect.signature(completion_fn)
+        accepts_effort = "reasoning_effort" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_effort = False
+    if accepts_effort:
+        kwargs["reasoning_effort"] = reasoning_effort
+    return completion_fn(messages, **kwargs)
+
+
 _PROFILE_STATE_MUTATING_TOOLS = frozenset({
     "launch_profile",
     "batch_launch_profiles",
@@ -285,6 +353,12 @@ class _AgentExecutorMixin:
             )
         )
         max_rounds = normalize_max_tool_rounds(raw_rounds, default=DEFAULT_MAX_TOOL_ROUNDS)
+        raw_effort = (
+            sess.reasoning_effort
+            if sess.reasoning_effort is not None
+            else db.get_setting(SETTING_REASONING_EFFORT, DEFAULT_REASONING_EFFORT)
+        )
+        reasoning_effort = normalize_reasoning_effort(raw_effort, default=DEFAULT_REASONING_EFFORT)
         eff_start_round = max(0, int(start_round or 0))
         target_info = resolve_model_target(model, fallback_api_key=api_key)
         vision_support = agent_vision.model_vision_support(target_info["provider"], target_info["model"])
@@ -297,12 +371,15 @@ class _AgentExecutorMixin:
         cached_sys_msg: dict[str, Any] | None = None
         cached_touched_snapshot: frozenset[str] = frozenset(sess.touched_profile_ids)
         recent_fail_window: deque[tuple[str, str]] = deque(maxlen=12)
-        exhausted_rounds = True
+        last_stall_sig = ""
+        stall_streak = 0
+        exhausted_rounds = max_rounds > 0
         is_cloud_turn = not is_local_llm_url(target_info["base_url"])
         started_msg_count = len(sess.messages)
         appended_assistant_in_turn = False
         try:
-            for round_idx in range(eff_start_round, max_rounds):
+            round_idx = eff_start_round
+            while max_rounds == 0 or round_idx < max_rounds:
                 if sess.pause_event.is_set():
                     sess.pause_event.clear()
                     tk_ev = self._build_takeover_confirm_event(
@@ -314,6 +391,9 @@ class _AgentExecutorMixin:
                     return
                 if ev_flag.is_set():
                     raise AgentError("已停止当前任务")
+
+                if len(sess.messages) > 24:
+                    _prune_old_live_fields(sess.messages)
 
                 cur_touched = frozenset(sess.touched_profile_ids)
                 if cur_touched != cached_touched_snapshot:
@@ -377,8 +457,13 @@ class _AgentExecutorMixin:
                 emitted_committed = False
                 round_reasoning: list[str] = []
                 try:
-                    for ev in completion_fn(
-                        wire_msgs, model=model, api_key=api_key, cancel_event=ev_flag
+                    for ev in _invoke_completion_fn(
+                        completion_fn,
+                        wire_msgs,
+                        model=model,
+                        api_key=api_key,
+                        cancel_event=ev_flag,
+                        reasoning_effort=reasoning_effort,
                     ):
                         if ev["type"] == "_assistant_done":
                             assistant_msg = ev["message"]
@@ -414,7 +499,7 @@ class _AgentExecutorMixin:
                                     target_info["model"], target_info["provider_name"], source=notice_source
                                 ),
                             }
-                            sess.ui_events.append(notice_ev)
+                            _append_bounded_ui_event(sess, notice_ev)
                             yield _sse(notice_ev)
                             vision_notice_sent = True
                         fallback_msgs, _ = agent_vision.hydrate_messages_for_wire(
@@ -423,8 +508,13 @@ class _AgentExecutorMixin:
                             model_label=vision_model_label,
                             tool_images=sess.tool_vision_images,
                         )
-                        for ev in completion_fn(
-                            fallback_msgs, model=model, api_key=api_key, cancel_event=ev_flag
+                        for ev in _invoke_completion_fn(
+                            completion_fn,
+                            fallback_msgs,
+                            model=model,
+                            api_key=api_key,
+                            cancel_event=ev_flag,
+                            reasoning_effort=reasoning_effort,
                         ):
                             if ev["type"] == "_assistant_done":
                                 assistant_msg = ev["message"]
@@ -463,9 +553,9 @@ class _AgentExecutorMixin:
                 if round_reasoning:
                     r_txt = "".join(round_reasoning).strip()
                     if r_txt:
-                        sess.ui_events.append({"type": "reasoning", "text": r_txt[:6000]})
+                        _append_bounded_ui_event(sess, {"type": "reasoning", "text": r_txt[:6000]})
                 if assistant_msg.get("content"):
-                    sess.ui_events.append({
+                    _append_bounded_ui_event(sess, {
                         "type": "bot_text",
                         "text": assistant_msg["content"],
                         "ts": db.now(),
@@ -545,21 +635,62 @@ class _AgentExecutorMixin:
                 elif any_action_succeeded:
                     recent_fail_window.clear()
 
-            if exhausted_rounds:
+                # Consecutive identical no-progress stall guard (protects unlimited-rounds mode from
+                # spinning forever when a model repeatedly calls the exact same tool with unchanged output).
+                if not all_failed and new_tool_msgs:
+                    stall_parts: list[str] = []
+                    for tc, tm in zip(tool_calls, new_tool_msgs):
+                        fn = tc.get("function") or {}
+                        fn_name = str(fn.get("name") or "")
+                        res_raw = str(tm.get("content") or "")
+                        res_hash = hashlib.sha1(res_raw.encode("utf-8", errors="replace")).hexdigest()[:12]
+                        stall_parts.append(f"{_failure_signature(fn_name, fn.get('arguments'))}={res_hash}")
+                    stall_sig = "|".join(stall_parts)
+                    if stall_sig and stall_sig == last_stall_sig:
+                        stall_streak += 1
+                    else:
+                        last_stall_sig = stall_sig
+                        stall_streak = 1
+                    if stall_streak == 4:
+                        try:
+                            last_obj = json.loads(str(sess.messages[-1]["content"]))
+                            if isinstance(last_obj, dict):
+                                last_obj["_loop_hint"] = (
+                                    "检测到连续 4 次执行完全相同的工具调用且返回结果没有任何变化，请勿原地重复，请更换操作策略或总结当前结果回复用户。"
+                                )
+                                sess.messages[-1]["content"] = json.dumps(last_obj, ensure_ascii=False)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    elif stall_streak >= 6:
+                        exhausted_rounds = False
+                        stop_txt = "检测到连续多次重复执行完全相同的操作且页面/结果无任何变化，已自动中止死循环保护。请查看上方步骤或补充指令后继续。"
+                        sess.messages.append({"role": "assistant", "content": stop_txt})
+                        _append_bounded_ui_event(sess, {"type": "bot_text", "text": stop_txt})
+                        yield _sse({"type": "text", "delta": stop_txt})
+                        break
+                else:
+                    last_stall_sig = ""
+                    stall_streak = 0
+
+                round_idx += 1
+
+            if exhausted_rounds and max_rounds > 0:
                 cap_txt = f"本轮已达到最大工具执行轮次（{max_rounds} 轮），已暂停继续自动执行。如需接着完成剩余步骤，请点击下方「继续执行」或回复「继续」。"
                 sess.messages.append({"role": "assistant", "content": cap_txt})
-                sess.ui_events.append({"type": "bot_text", "text": cap_txt})
+                _append_bounded_ui_event(sess, {"type": "bot_text", "text": cap_txt})
                 yield _sse({"type": "text", "delta": cap_txt})
                 limit_notice = {
                     "type": "notice",
                     "code": "MAX_ROUNDS_REACHED",
                     "level": "warn",
                     "max_rounds": max_rounds,
-                    "message": f"已达单轮工具上限（{max_rounds} 轮），可直接一键继续或调高轮次上限。",
+                    "message": f"已达单轮工具上限（{max_rounds} 轮），可直接一键继续或在设置中调高/改为无限轮。",
                 }
-                sess.ui_events.append(limit_notice)
+                _append_bounded_ui_event(sess, limit_notice)
                 yield _sse(limit_notice)
 
+            if len(sess.messages) > 24:
+                _prune_old_live_fields(sess.messages)
             self._persist_session(sess)
             yield _sse({"type": "done", "awaiting_confirm": False})
             if completion_fn is stream_deepseek_completion and api_key:
@@ -743,7 +874,8 @@ class _AgentExecutorMixin:
                 }
             )
             answered_ids.add(cid)
-            sess.ui_events.append(
+            _append_bounded_ui_event(
+                sess,
                 {
                     "type": "step",
                     "tool": m["tool"],
@@ -751,7 +883,7 @@ class _AgentExecutorMixin:
                     "title": m["title"],
                     "summary": out_i["summary"],
                     "card": out_i["card"],
-                }
+                },
             )
             db.log("agent.tool", m["prof"]["id"] if m["prof"] else None, {"tool": m["tool"], "ok": out_i["ok"]})
 

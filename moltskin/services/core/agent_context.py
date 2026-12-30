@@ -11,7 +11,149 @@ from .agent_memory import (
     infer_platforms_from_signals,
     probe_running_tabs_for_rows,
 )
+from .agent_tool_context import LIVE_FIELDS
 from .agent_tools.common import _hook
+
+_MAX_LIVE_REPLAY_TAIL_MSGS = 16
+_MAX_SCOPED_MSGS_BEFORE_ROLLUP = 56
+_ROLLUP_KEEP_TAIL_MSGS = 28
+_SOFT_CHAR_BUDGET = 120_000
+_HARD_CHAR_TARGET = 92_000
+
+
+def _estimate_message_chars(msg: dict[str, Any]) -> int:
+    total = len(str(msg.get("content") or ""))
+    for tc in msg.get("tool_calls") or ():
+        if isinstance(tc, dict):
+            fn = tc.get("function") or {}
+            total += len(str(fn.get("name") or "")) + len(str(fn.get("arguments") or "")) + 24
+    for live_key in LIVE_FIELDS:
+        if live_key in msg:
+            try:
+                total += len(json.dumps(msg[live_key], ensure_ascii=False))
+            except Exception:  # noqa: BLE001
+                total += 2000
+    return total
+
+
+def _group_atomic_messages(msgs: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Group sanitized messages into atomic units so rolling compaction never splits tool_calls from tool replies."""
+    groups: list[list[dict[str, Any]]] = []
+    i = 0
+    n = len(msgs)
+    while i < n:
+        cur = msgs[i]
+        if cur.get("role") == "assistant" and cur.get("tool_calls"):
+            grp = [cur]
+            j = i + 1
+            while j < n and msgs[j].get("role") == "tool":
+                grp.append(msgs[j])
+                j += 1
+            groups.append(grp)
+            i = j
+        else:
+            groups.append([cur])
+            i += 1
+    return groups
+
+
+def _summarize_dropped_groups(groups: list[list[dict[str, Any]]]) -> str:
+    """Build a compact plain-text digest of earlier tool rounds folded to keep long runs OOM-free."""
+    tool_counts: dict[str, int] = {}
+    recent_steps: list[str] = []
+    rounds_folded = 0
+    for grp in groups:
+        head = grp[0]
+        if head.get("role") == "assistant" and head.get("tool_calls"):
+            rounds_folded += 1
+            for tc in head.get("tool_calls") or ():
+                if not isinstance(tc, dict):
+                    continue
+                name = str((tc.get("function") or {}).get("name") or "tool")
+                tool_counts[name] = tool_counts.get(name, 0) + 1
+                recent_steps.append(name)
+    if not rounds_folded and not tool_counts:
+        return f"[上下文自动压缩：已归档前 {len(groups)} 条历史消息以防止内存与上下文溢出，请基于下方最新上下文继续。]"
+    top_tools = "、".join(
+        f"{k}×{v}" for k, v in sorted(tool_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+    )
+    tail_seq = " → ".join(recent_steps[-6:])
+    return (
+        f"[上下文自动压缩：本轮此前已完成 {rounds_folded} 轮工具调用（{top_tools}；"
+        f"最近归档动作：{tail_seq}），更早的中间结果已折叠以防止长任务 OOM / 上下文溢出。"
+        f"请勿重复已完成的步骤，基于下方最新状态继续执行。]"
+    )
+
+
+def _append_summary_to_user_msg(user_msg: dict[str, Any], summary: str) -> dict[str, Any]:
+    out = dict(user_msg)
+    content = out.get("content")
+    if isinstance(content, list):
+        out["content"] = [*content, {"type": "text", "text": f"\n\n{summary}"}]
+    else:
+        base = str(content or "").strip()
+        out["content"] = f"{base}\n\n{summary}" if base else summary
+    return out
+
+
+def _rollup_long_conversation(compacted: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep system + anchor user prompt + recent atomic groups within safe message & char budgets."""
+    if len(compacted) <= 2:
+        return compacted
+    sys_msg = compacted[0]
+    body = compacted[1:]
+    groups = _group_atomic_messages(body)
+    if len(groups) <= 4:
+        return compacted
+
+    # Select trailing atomic groups within both message-count and character budgets.
+    kept_tail_groups: list[list[dict[str, Any]]] = []
+    tail_msg_count = 0
+    tail_chars = _estimate_message_chars(sys_msg)
+    for grp in reversed(groups):
+        grp_chars = sum(_estimate_message_chars(m) for m in grp)
+        if kept_tail_groups and (
+            tail_msg_count + len(grp) > _ROLLUP_KEEP_TAIL_MSGS
+            or tail_chars + grp_chars > _HARD_CHAR_TARGET
+        ):
+            break
+        kept_tail_groups.append(grp)
+        tail_msg_count += len(grp)
+        tail_chars += grp_chars
+    kept_tail_groups.reverse()
+
+    drop_count = len(groups) - len(kept_tail_groups)
+    if drop_count <= 0:
+        return compacted
+
+    dropped_groups = groups[:drop_count]
+    tail_starts_with_user = bool(kept_tail_groups and kept_tail_groups[0][0].get("role") == "user")
+
+    if tail_starts_with_user:
+        # Tail already begins cleanly at a user turn: attach digest to that user message.
+        digest = _summarize_dropped_groups(dropped_groups)
+        first_tail_grp = list(kept_tail_groups[0])
+        first_tail_grp[0] = _append_summary_to_user_msg(first_tail_grp[0], digest)
+        kept_tail_groups[0] = first_tail_grp
+        flat_tail = [m for grp in kept_tail_groups for m in grp]
+        return [sys_msg, *flat_tail]
+
+    # Single long tool-execution turn (tail starts with assistant): preserve the latest dropped user prompt
+    # as anchor so strict user -> assistant -> tool alternation stays 100% valid on every provider.
+    anchor_idx = max(
+        (idx for idx, grp in enumerate(dropped_groups) if grp[0].get("role") == "user"),
+        default=-1,
+    )
+    if anchor_idx >= 0:
+        anchor_user = dropped_groups[anchor_idx][0]
+        folded_groups = [g for idx, g in enumerate(dropped_groups) if idx != anchor_idx]
+        digest = _summarize_dropped_groups(folded_groups)
+        anchored = _append_summary_to_user_msg(anchor_user, digest)
+        flat_tail = [m for grp in kept_tail_groups for m in grp]
+        return [sys_msg, anchored, *flat_tail]
+
+    flat_tail = [m for grp in kept_tail_groups for m in grp]
+    return [sys_msg, *flat_tail]
 
 BASE_SYSTEM_PROMPT = """你是内嵌于 Moltskin 指纹浏览器控制台的 **多窗口中控助手**，负责协助用户查询、记忆并无痕操控本地多个独立的指纹浏览器窗口（底层默认启用拟人鼠标轨迹、二维高斯热区、双字母组逐字输入与零 Runtime.enable 隔离保护）。
 
@@ -226,13 +368,23 @@ def build_scoped_llm_messages(
             and '"found": true' in raw
         )
 
+    # Strip bulky provider-specific replay envelopes (`_responses`, `_anthropic_context`,
+    # `_chat_context`) beyond the active tail so 100+ round sessions never accumulate multi-MB
+    # encrypted reasoning blobs in outgoing requests or cause local/cloud OOM.
+    live_keep_from = max(0, len(non_sys) - _MAX_LIVE_REPLAY_TAIL_MSGS)
+
     compacted: list[dict[str, Any]] = [system_msg]
     protected_indices: set[int] = set()
     for idx, msg in enumerate(non_sys):
-        content_raw = msg.get("content")
+        base_msg = (
+            {k: v for k, v in msg.items() if k not in LIVE_FIELDS}
+            if idx < live_keep_from
+            else dict(msg)
+        )
+        content_raw = base_msg.get("content")
         if _is_current_turn_skill_doc(idx, content_raw):
             protected_indices.add(len(compacted))
-            compacted.append(dict(msg))
+            compacted.append(base_msg)
             continue
         if idx in stale_tool_set and isinstance(content_raw, str):
             if '"elements"' in content_raw or '"last_snapshot"' in content_raw:
@@ -255,18 +407,18 @@ def build_scoped_llm_messages(
                                 page["text_excerpt"] = str(excerpt)[:260]
                             modified = True
                         if modified:
-                            compacted.append({**msg, "content": json.dumps(data, ensure_ascii=False)})
+                            compacted.append({**base_msg, "content": json.dumps(data, ensure_ascii=False)})
                             continue
                 except Exception:  # noqa: BLE001
                     pass
             elif len(content_raw) > 4000:
-                compacted.append({**msg, "content": content_raw[:1600] + f"\n…(历史工具输出已折叠，原长 {len(content_raw)} 字符)"})
+                compacted.append({**base_msg, "content": content_raw[:1600] + f"\n…(历史工具输出已折叠，原长 {len(content_raw)} 字符)"})
                 continue
-        compacted.append(dict(msg))
+        compacted.append(base_msg)
 
     # Soft character budget (~120K chars) to prevent context overflows on 32K-64K models.
-    total_chars = sum(len(str(m.get("content") or "")) for m in compacted)
-    if total_chars > 120_000:
+    total_chars = sum(_estimate_message_chars(m) for m in compacted)
+    if total_chars > _SOFT_CHAR_BUDGET:
         for i in range(1, max(1, len(compacted) - 6)):
             if total_chars <= 100_000:
                 break
@@ -278,6 +430,11 @@ def build_scoped_llm_messages(
                 trimmed = c[:900] + f"\n…(按上下文预算折叠，原长 {len(c)} 字符)"
                 total_chars -= len(c) - len(trimmed)
                 compacted[i] = {**m, "content": trimmed}
+
+    # Hard rolling-window compaction for 50–1000+ round turns: guarantees both message count and
+    # serialized request size remain strictly bounded so neither local models nor WebViews OOM.
+    if len(compacted) > _MAX_SCOPED_MSGS_BEFORE_ROLLUP or total_chars > _SOFT_CHAR_BUDGET:
+        compacted = _rollup_long_conversation(compacted)
 
     return compacted
 

@@ -84,7 +84,11 @@ def _input_content(content: Any) -> Any:
 
 
 def build_payload(
-    target: dict[str, str], messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    target: dict[str, str],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    reasoning_effort: str = "auto",
 ) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     for msg in messages:
@@ -119,6 +123,11 @@ def build_payload(
         "store": False,
         "include": ["reasoning.encrypted_content"],
     }
+    eff = (reasoning_effort or "auto").strip().lower()
+    if eff == "off":
+        payload["reasoning"] = {"effort": "none"}
+    elif eff in ("low", "medium", "high", "xhigh"):
+        payload["reasoning"] = {"effort": eff}
     if tools:
         # Chat schemas have optional properties. Keep their non-strict default.
         payload["tools"] = [{"type": "function", "strict": False, **tool["function"]} for tool in tools]

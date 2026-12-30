@@ -720,36 +720,95 @@ if ($("agentInputModeSelect")) {
     },
   ];
 
-  const ROUNDS_OPTIONS = [
-    {
-      value: "20",
-      icon: "#i-layers",
-      title: "20 轮",
-      badge: "",
-      desc: "适合常规浏览、查询与单步操作，稳健省 Token",
-    },
-    {
-      value: "40",
-      icon: "#i-layers",
-      title: "40 轮",
-      badge: "默认",
-      desc: "适合多页面跳转、批量填表与完整发帖流程",
-    },
-    {
-      value: "60",
-      icon: "#i-layers",
-      title: "60 轮",
-      badge: "",
-      desc: "适合长链路运营、多窗口协同与连续素材处理",
-    },
-    {
-      value: "100",
-      icon: "#i-bolt",
-      title: "100 轮",
-      badge: "",
-      desc: "深度长任务托管上限，连续失败仍会自动熔断保护",
-    },
+  const REASONING_STOPS = [
+    { value: "off", label: "关闭", title: "关闭", desc: "关闭深度思考 · 响应最快" },
+    { value: "low", label: "低", title: "低", desc: "轻量推理 · 兼顾速度与省 Token" },
+    { value: "medium", label: "中", title: "中", desc: "均衡推理 · 日常复杂任务推荐" },
+    { value: "high", label: "高", title: "高", desc: "深度推理 · 多步规划与排错" },
+    { value: "xhigh", label: "极高", title: "极高", desc: "极限推理预算 · 攻克疑难任务" },
   ];
+
+  function reasoningStopIndex(effort) {
+    const idx = REASONING_STOPS.findIndex((s) => s.value === effort);
+    return idx >= 0 ? idx : 2; // neutral visual center when `auto`
+  }
+
+  function buildReasoningSliderHtml() {
+    const cur = String(agentState.reasoningEffort || "auto");
+    const isAuto = cur === "auto";
+    const idx = reasoningStopIndex(cur);
+    const stop = REASONING_STOPS[idx];
+    const title = isAuto ? "自动" : stop.title;
+    const sub = isAuto ? "跟随模型原生默认" : stop.desc;
+    const modelShort = String(agentState.modelLabel || agentState.model || "").trim();
+    const frac = idx / (REASONING_STOPS.length - 1);
+    const dotsHtml = REASONING_STOPS.map((s, i) => {
+      const filled = !isAuto && i < idx;
+      const active = !isAuto && i === idx;
+      const near = !isAuto && i === idx + 1;
+      return `<span class="ag-rs-dot${filled ? " is-filled" : ""}${active ? " is-active" : ""}${near ? " is-near" : ""}" style="left:${(i / (REASONING_STOPS.length - 1)) * 100}%" aria-hidden="true"></span>`;
+    }).join("");
+    const ticksHtml = REASONING_STOPS.map((s, i) => {
+      const active = !isAuto && i === idx;
+      return `<button type="button" class="ag-rs-tick${active ? " is-active" : ""}" data-rs-stop="${esc(s.value)}" aria-pressed="${active}">${esc(s.label)}</button>`;
+    }).join("");
+
+    return `
+      <div class="ag-rs-card${isAuto ? " is-auto" : ""}" id="agentReasoningCard" data-idx="${idx}" data-effort="${esc(cur)}">
+        <div class="ag-rs-top">
+          <span class="ag-rs-top-spacer" aria-hidden="true"></span>
+          <div class="ag-rs-heading">
+            <strong class="ag-rs-title" id="agentRsTitle">${esc(title)}</strong>
+            <span class="ag-rs-sub" id="agentRsSub" title="${esc(modelShort)}">${esc(sub)}</span>
+          </div>
+          <button type="button" class="ag-rs-reset" data-rs-reset="1"${isAuto ? " hidden" : ""} title="恢复模型默认推理强度">重置</button>
+        </div>
+        <div class="ag-rs-track-wrap" id="agentRsTrack" style="--rs-frac:${frac}">
+          <div class="ag-rs-track">
+            <div class="ag-rs-fill" id="agentRsFill"></div>
+            <div class="ag-rs-dots" id="agentRsDots">${dotsHtml}</div>
+            <div class="ag-rs-thumb" id="agentRsThumb" aria-hidden="true"></div>
+          </div>
+          <input type="range" class="ag-rs-range" id="agentRsRange" min="0" max="${REASONING_STOPS.length - 1}" step="1" value="${idx}" aria-label="推理强度" aria-valuetext="${esc(title)}">
+        </div>
+        <div class="ag-rs-ticks">${ticksHtml}</div>
+      </div>`;
+  }
+
+  function updateReasoningPopoverVisual(effort) {
+    const card = $("agentReasoningCard");
+    if (!card) return;
+    const isAuto = effort === "auto";
+    const idx = reasoningStopIndex(effort);
+    const stop = REASONING_STOPS[idx];
+    const frac = idx / (REASONING_STOPS.length - 1);
+    card.classList.toggle("is-auto", isAuto);
+    card.dataset.idx = String(idx);
+    card.dataset.effort = effort;
+    const titleEl = $("agentRsTitle");
+    if (titleEl) titleEl.textContent = isAuto ? "自动" : stop.title;
+    const subEl = $("agentRsSub");
+    if (subEl) subEl.textContent = isAuto ? "跟随模型原生默认" : stop.desc;
+    const resetBtn = card.querySelector("[data-rs-reset]");
+    if (resetBtn) resetBtn.hidden = isAuto;
+    const trackWrap = $("agentRsTrack");
+    if (trackWrap) trackWrap.style.setProperty("--rs-frac", String(frac));
+    const rangeEl = $("agentRsRange");
+    if (rangeEl) {
+      rangeEl.value = String(idx);
+      rangeEl.setAttribute("aria-valuetext", isAuto ? "自动" : stop.title);
+    }
+    card.querySelectorAll(".ag-rs-dot").forEach((dot, i) => {
+      dot.classList.toggle("is-filled", !isAuto && i < idx);
+      dot.classList.toggle("is-active", !isAuto && i === idx);
+      dot.classList.toggle("is-near", !isAuto && i === idx + 1);
+    });
+    card.querySelectorAll(".ag-rs-tick").forEach((btn, i) => {
+      const on = !isAuto && i === idx;
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+  }
 
   function closeComposerPop() {
     if (!openKind && pop.hidden) return;
@@ -837,16 +896,6 @@ if ($("agentInputModeSelect")) {
     return `<div class="ag-cpop-head">${esc(headerTitle)}</div><div class="ag-cpop-opts">${items}</div>`;
   }
 
-  function buildMaxRoundsMenuHtml() {
-    const cur = String(agentState.maxToolRounds || 40);
-    return buildRichModeMenuHtml("单轮最大工具执行轮次", ROUNDS_OPTIONS, cur, "data-cpop-rounds")
-      + `<div class="ag-cpop-foot ag-cpop-rounds-foot">
-           <span class="ag-cpop-custom-lbl">自定义 (5–100)</span>
-           <input type="number" class="ag-cpop-custom-input" id="agentRoundsCustomInput" min="5" max="100" step="1" value="${esc(cur)}" aria-label="自定义轮次上限">
-           <button type="button" class="btn small primary" data-cpop-rounds-apply="1">应用</button>
-         </div>`;
-  }
-
   function openComposerPop(kind, triggerBtn) {
     if (openKind === kind && !pop.hidden) {
       closeComposerPop();
@@ -863,8 +912,8 @@ if ($("agentInputModeSelect")) {
     } else if (kind === "execMode") {
       const cur = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
       pop.innerHTML = buildRichModeMenuHtml("安全执行权限", EXEC_OPTIONS, cur, "data-cpop-exec");
-    } else if (kind === "maxRounds") {
-      pop.innerHTML = buildMaxRoundsMenuHtml();
+    } else if (kind === "reasoning") {
+      pop.innerHTML = buildReasoningSliderHtml();
     }
     pop.hidden = false;
 
@@ -874,6 +923,11 @@ if ($("agentInputModeSelect")) {
     const popW = pop.offsetWidth || 268;
     if (kind === "model") {
       pop.style.left = "8px";
+      pop.style.right = "auto";
+    } else if (kind === "reasoning") {
+      const idealLeft = btnRect.left - boxRect.left + btnRect.width / 2 - popW / 2;
+      const clampedLeft = Math.max(8, Math.min(boxRect.width - popW - 8, idealLeft));
+      pop.style.left = `${Math.round(clampedLeft)}px`;
       pop.style.right = "auto";
     } else {
       const idealLeft = btnRect.right - boxRect.left - popW;
@@ -936,46 +990,44 @@ if ($("agentInputModeSelect")) {
       }
       return;
     }
-    const roundsBtn = e.target.closest("[data-cpop-rounds]");
-    if (roundsBtn) {
-      const val = roundsBtn.dataset.cpopRounds;
-      closeComposerPop();
-      window.saveAgentMaxToolRounds?.(val);
+    const rsStopBtn = e.target.closest("[data-rs-stop]");
+    if (rsStopBtn) {
+      const val = rsStopBtn.dataset.rsStop;
+      updateReasoningPopoverVisual(val);
+      window.saveAgentReasoningEffort?.(val, { silent: true });
       return;
     }
-    const roundsApply = e.target.closest("[data-cpop-rounds-apply]");
-    if (roundsApply) {
-      const inp = $("agentRoundsCustomInput");
-      if (inp) {
-        Promise.resolve(window.saveAgentMaxToolRounds?.(inp.value)).then((ok) => {
-          if (ok) closeComposerPop();
-        });
-      }
+    const rsResetBtn = e.target.closest("[data-rs-reset]");
+    if (rsResetBtn) {
+      updateReasoningPopoverVisual("auto");
+      window.saveAgentReasoningEffort?.("auto", { silent: true });
+      return;
     }
   });
 
-  pop.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && e.target && e.target.id === "agentRoundsCustomInput") {
-      e.preventDefault();
-      Promise.resolve(window.saveAgentMaxToolRounds?.(e.target.value)).then((ok) => {
-        if (ok) closeComposerPop();
-      });
+  pop.addEventListener("input", (e) => {
+    if (e.target && e.target.id === "agentRsRange") {
+      const idx = Math.max(0, Math.min(REASONING_STOPS.length - 1, Number(e.target.value) || 0));
+      const val = REASONING_STOPS[idx].value;
+      updateReasoningPopoverVisual(val);
     }
   });
 
-  window.openAgentRoundsPopover = () => {
-    const btn = $("agentRoundsBtn");
+  pop.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "agentRsRange") {
+      const idx = Math.max(0, Math.min(REASONING_STOPS.length - 1, Number(e.target.value) || 0));
+      const val = REASONING_STOPS[idx].value;
+      updateReasoningPopoverVisual(val);
+      window.saveAgentReasoningEffort?.(val, { silent: true });
+    }
+  });
+
+  window.openAgentReasoningPopover = () => {
+    const btn = $("agentReasoningBtn");
     if (!btn) return;
-    if (openKind !== "maxRounds" || pop.hidden) {
-      openComposerPop("maxRounds", btn);
+    if (openKind !== "reasoning" || pop.hidden) {
+      openComposerPop("reasoning", btn);
     }
-    setTimeout(() => {
-      const inp = $("agentRoundsCustomInput");
-      if (inp) {
-        inp.focus();
-        inp.select();
-      }
-    }, 30);
   };
 
   document.addEventListener("click", (e) => {

@@ -34,10 +34,13 @@ DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro")
 AGENT_MODES = ("confirm_account", "confirm_publish", "auto")
 AGENT_INPUT_MODES = ("auto", "fast", "human")
+AGENT_REASONING_EFFORTS = ("auto", "off", "low", "medium", "high", "xhigh")
+DEFAULT_REASONING_EFFORT = "auto"
 VALID_PROTOCOLS = ("openai", "responses", "anthropic")
-DEFAULT_MAX_TOOL_ROUNDS = 40
+# 0 means unlimited tool rounds per turn (protected by loop/stall circuit breakers & rolling compaction).
+DEFAULT_MAX_TOOL_ROUNDS = 0
 MIN_MAX_TOOL_ROUNDS = 5
-MAX_MAX_TOOL_ROUNDS = 100
+MAX_MAX_TOOL_ROUNDS = 500
 _CUSTOM_PROVIDER_ID_RE = re.compile(r"^custom_[a-z0-9]{6,16}$")
 _MAX_CUSTOM_PROVIDERS = 30
 
@@ -46,8 +49,39 @@ SETTING_MODEL = "agent_deepseek_model"
 SETTING_MODE = "agent_default_mode"
 SETTING_INPUT_MODE = "agent_default_input_mode"
 SETTING_MAX_TOOL_ROUNDS = "agent_max_tool_rounds"
+SETTING_REASONING_EFFORT = "agent_reasoning_effort"
 SETTING_PROVIDER = "agent_active_provider"
 SETTING_PROVIDER_VAULT = "agent_provider_profiles"
+
+_UNLIMITED_ROUND_ALIASES = frozenset({"0", "unlimited", "infinite", "inf", "none", "off", "无限", "不限"})
+_REASONING_EFFORT_ALIASES: dict[str, str] = {
+    "": "auto",
+    "auto": "auto",
+    "default": "auto",
+    "自动": "auto",
+    "默认": "auto",
+    "off": "off",
+    "none": "off",
+    "disabled": "off",
+    "disable": "off",
+    "关闭": "off",
+    "low": "low",
+    "minimal": "low",
+    "低": "low",
+    "medium": "medium",
+    "med": "medium",
+    "mid": "medium",
+    "normal": "medium",
+    "中": "medium",
+    "high": "high",
+    "高": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh",
+    "very_high": "xhigh",
+    "very-high": "xhigh",
+    "extreme": "xhigh",
+    "极高": "xhigh",
+}
 
 
 def normalize_max_tool_rounds(
@@ -56,28 +90,59 @@ def normalize_max_tool_rounds(
     default: int = DEFAULT_MAX_TOOL_ROUNDS,
     strict: bool = False,
 ) -> int:
-    """Validate or clamp Side Agent max tool rounds per turn (5..100, default 40)."""
+    """Validate or clamp Side Agent max tool rounds per turn (0 = unlimited, or 5..500; default 0)."""
+    err_msg = f"单轮最大工具执行轮次需为 0（无限轮）或 {MIN_MAX_TOOL_ROUNDS}–{MAX_MAX_TOOL_ROUNDS} 之间的整数"
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         if strict:
-            raise ValueError(f"单轮最大工具执行轮次需为 {MIN_MAX_TOOL_ROUNDS}–{MAX_MAX_TOOL_ROUNDS} 之间的整数")
+            raise ValueError(err_msg)
         return default
     if isinstance(raw, bool):
         if strict:
-            raise ValueError(f"单轮最大工具执行轮次需为 {MIN_MAX_TOOL_ROUNDS}–{MAX_MAX_TOOL_ROUNDS} 之间的整数")
+            raise ValueError(err_msg)
         return default
+    if isinstance(raw, str) and raw.strip().lower() in _UNLIMITED_ROUND_ALIASES:
+        return 0
     try:
         if isinstance(raw, float) and not raw.is_integer():
             raise ValueError("non-integer")
         val = int(str(raw).strip()) if isinstance(raw, str) else int(raw)
     except (TypeError, ValueError) as exc:
         if strict:
-            raise ValueError(f"单轮最大工具执行轮次需为 {MIN_MAX_TOOL_ROUNDS}–{MAX_MAX_TOOL_ROUNDS} 之间的整数") from exc
+            raise ValueError(err_msg) from exc
         return default
+    if val == 0:
+        return 0
     if val < MIN_MAX_TOOL_ROUNDS or val > MAX_MAX_TOOL_ROUNDS:
         if strict:
-            raise ValueError(f"单轮最大工具执行轮次需在 {MIN_MAX_TOOL_ROUNDS}–{MAX_MAX_TOOL_ROUNDS} 轮之间")
+            raise ValueError(f"单轮最大工具执行轮次需为 0（无限轮）或 {MIN_MAX_TOOL_ROUNDS}–{MAX_MAX_TOOL_ROUNDS} 轮之间")
+        if val < 0:
+            return default
         return max(MIN_MAX_TOOL_ROUNDS, min(MAX_MAX_TOOL_ROUNDS, val))
     return val
+
+
+def normalize_reasoning_effort(
+    raw: Any,
+    *,
+    default: str = DEFAULT_REASONING_EFFORT,
+    strict: bool = False,
+) -> str:
+    """Validate or normalize Side Agent reasoning effort (`auto` | `off` | `low` | `medium` | `high` | `xhigh`)."""
+    if raw is None:
+        if strict:
+            raise ValueError("不支持的推理强度档位，可选：auto / off / low / medium / high / xhigh")
+        return default
+    if isinstance(raw, bool):
+        if strict:
+            raise ValueError("不支持的推理强度档位，可选：auto / off / low / medium / high / xhigh")
+        return default
+    key = str(raw).strip().lower()
+    mapped = _REASONING_EFFORT_ALIASES.get(key)
+    if mapped in AGENT_REASONING_EFFORTS:
+        return mapped
+    if strict:
+        raise ValueError(f"不支持的推理强度档位：{raw!r}（可选：auto / off / low / medium / high / xhigh）")
+    return default
 
 AGENT_PROVIDERS: dict[str, dict[str, Any]] = {
     "deepseek": {

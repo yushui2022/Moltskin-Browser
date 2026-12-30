@@ -323,6 +323,14 @@ def chat_side_agent_stream(payload: dict[str, Any]):
             max_tool_rounds = normalize_max_tool_rounds(payload["max_tool_rounds"], strict=True)
         except ValueError as exc:
             raise HTTPException(422, detail={"code": "INVALID_MAX_TOOL_ROUNDS", "message": str(exc)}) from exc
+    reasoning_effort: str | None = None
+    if "reasoning_effort" in payload and payload["reasoning_effort"] is not None:
+        from ..core.agent_providers import normalize_reasoning_effort
+
+        try:
+            reasoning_effort = normalize_reasoning_effort(payload["reasoning_effort"], strict=True)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_REASONING_EFFORT", "message": str(exc)}) from exc
     return StreamingResponse(
         side_agent.orchestrator.stream_user_turn(
             user_message=message,
@@ -331,6 +339,7 @@ def chat_side_agent_stream(payload: dict[str, Any]):
             input_mode=input_mode,
             model=model,
             max_tool_rounds=max_tool_rounds,
+            reasoning_effort=reasoning_effort,
             pinned_profile_ids=pinned,
             attached_endpoints=attached_endpoints,
             attached_media=attached_media,

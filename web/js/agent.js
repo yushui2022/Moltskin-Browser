@@ -197,7 +197,13 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
           reasoningEl.innerHTML = `<summary>思考中…</summary><pre></pre>`;
           botContainer.appendChild(reasoningEl);
         }
-        reasoningEl.querySelector("pre").textContent += ev.delta || "";
+        const preEl = reasoningEl.querySelector("pre");
+        if (preEl) {
+          const nextTxt = (preEl.textContent || "") + (ev.delta || "");
+          preEl.textContent = nextTxt.length > 32000
+            ? `…(前序思考内容已折叠以防内存溢出)\n${nextTxt.slice(-28000)}`
+            : nextTxt;
+        }
         resetTextSegment();
       } else if (ev.type === "text") {
         hasVisibleOutput = true;
@@ -219,8 +225,10 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
         markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
         const step = document.createElement("div");
         step.className = "agent-step";
-        const roundBadge = Number(ev.round) > 0 && Number(ev.max_rounds) > 0
-          ? `<span class="agent-step-round">R${Number(ev.round)}/${Number(ev.max_rounds)}</span>`
+        const rNum = Number(ev.round);
+        const rMax = Number(ev.max_rounds);
+        const roundBadge = rNum > 0
+          ? `<span class="agent-step-round">${rMax > 0 ? `R${rNum}/${rMax}` : `R${rNum}`}</span>`
           : "";
         step.innerHTML = `
           <span class="agent-step-ico"><svg class="agent-spin-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.8"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
@@ -243,6 +251,7 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
         committed = true;
         markAiStepDone(ev.call_id);
         const step = stepEls.get(ev.call_id);
+        stepEls.delete(ev.call_id);
         if (step) {
           step.classList.add(ev.ok ? "ok" : "err");
           step.querySelector(".agent-step-ico").innerHTML = agentStepIcon(ev.ok ? "ok" : "err");
@@ -586,6 +595,7 @@ async function sendAgentPrompt(customText, turnOpts = null) {
     input_mode: agentState.inputMode,
     model: `${agentState.provider}::${agentState.model}`,
     max_tool_rounds: agentState.maxToolRounds,
+    reasoning_effort: agentState.reasoningEffort,
     pinned_profile_ids: sentPinned,
     attached_endpoints: sentEndpoints,
     attached_media: sentMedia,

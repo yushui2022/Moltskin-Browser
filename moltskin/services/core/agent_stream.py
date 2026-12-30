@@ -203,8 +203,102 @@ def _anthropic_max_tokens_for(model: str) -> int:
     return 16384
 
 
+_THINKING_BUDGET_BY_EFFORT: dict[str, int] = {
+    "low": 2048,
+    "medium": 6144,
+    "high": 12288,
+    "xhigh": 24576,
+}
+_REASONING_PAYLOAD_KEYS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
+_REASONING_ERR_TOKENS = (
+    "reasoning",
+    "thinking",
+    "effort",
+    "budget",
+    "xhigh",
+    "unknown",
+    "unrecognized",
+    "extra",
+    "unsupported",
+    "not allowed",
+    "not supported",
+    "invalid",
+)
+
+
+def _apply_anthropic_reasoning_effort(payload: dict[str, Any], reasoning_effort: str) -> None:
+    eff = (reasoning_effort or "auto").strip().lower()
+    if eff == "auto":
+        return
+    if eff == "off":
+        payload["thinking"] = {"type": "disabled"}
+        return
+    budget = _THINKING_BUDGET_BY_EFFORT.get(eff)
+    if budget:
+        payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
+        cur_max = int(payload.get("max_tokens") or 16384)
+        if cur_max <= budget:
+            payload["max_tokens"] = budget + 4096
+        payload.pop("temperature", None)
+
+
+def _apply_openai_reasoning_effort(
+    payload: dict[str, Any],
+    reasoning_effort: str,
+    *,
+    provider: str,
+    base_url: str,
+    model: str,
+) -> None:
+    eff = (reasoning_effort or "auto").strip().lower()
+    if eff == "auto":
+        return
+    prov = (provider or "").strip().lower()
+    low_url = (base_url or "").strip().lower()
+    low_model = (model or "").strip().lower()
+
+    if prov == "qwen" or "dashscope.aliyuncs.com" in low_url:
+        if eff == "off":
+            payload["enable_thinking"] = False
+        else:
+            payload["enable_thinking"] = True
+            if eff in _THINKING_BUDGET_BY_EFFORT:
+                payload["thinking_budget"] = _THINKING_BUDGET_BY_EFFORT[eff]
+        return
+
+    if prov == "volcengine" or "volces.com" in low_url:
+        if eff == "off":
+            payload["thinking"] = {"type": "disabled"}
+        else:
+            payload["thinking"] = {"type": "enabled"}
+            payload["reasoning_effort"] = "high" if eff == "xhigh" else eff
+        return
+
+    if prov == "zhipu" or "bigmodel.cn" in low_url:
+        payload["thinking"] = {"type": "disabled" if eff == "off" else "enabled"}
+        return
+
+    if prov == "deepseek" or "api.deepseek.com" in low_url:
+        if eff == "off":
+            if "reasoner" not in low_model:
+                payload["thinking"] = {"type": "disabled"}
+        else:
+            payload["reasoning_effort"] = "high" if eff == "xhigh" else eff
+        return
+
+    # OpenAI / Gemini OpenAI-compat / OpenRouter / Moonshot / Ollama / Custom
+    if eff == "off":
+        payload["reasoning_effort"] = "none"
+    elif eff in ("low", "medium", "high", "xhigh"):
+        payload["reasoning_effort"] = eff
+
+
 def _build_anthropic_request_payload(
-    messages: list[dict[str, Any]], model: str, *, source: tuple[str, str, str] | None = None
+    messages: list[dict[str, Any]],
+    model: str,
+    *,
+    source: tuple[str, str, str] | None = None,
+    reasoning_effort: str = "auto",
 ) -> dict[str, Any]:
     sys_parts: list[str] = []
     conv: list[dict[str, Any]] = []
@@ -305,6 +399,7 @@ def _build_anthropic_request_payload(
             ]
         else:
             out["system"] = joined_sys
+    _apply_anthropic_reasoning_effort(out, reasoning_effort)
     return out
 
 
@@ -426,9 +521,13 @@ def _stream_anthropic_messages(
     api_key: str,
     cancel_event: threading.Event,
     provider_id: str = "anthropic",
+    reasoning_effort: str = "auto",
 ) -> Iterator[dict[str, Any]]:
     source = (provider_id, base_url, model)
-    payload = _build_anthropic_request_payload(messages, model, source=source)
+    payload = _build_anthropic_request_payload(
+        messages, model, source=source, reasoning_effort=reasoning_effort
+    )
+    stripped_anthropic_thinking = False
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_map: dict[int, dict[str, str]] = {}
@@ -485,94 +584,112 @@ def _stream_anthropic_messages(
         retry_after_sec = 0.0
         stop_reason = ""
         try:
-            with httpx.Client(
-                timeout=httpx.Timeout(240.0, connect=15.0, write=30.0, pool=15.0),
-                trust_env=_should_trust_env(base_url),
-            ) as client:
-                with client.stream(
-                    "POST",
-                    _anthropic_messages_url(base_url),
-                    headers={
-                        "x-api-key": api_key,
-                        "anthropic-version": "2023-06-01",
-                        "content-type": "application/json",
-                    },
-                    json=payload,
-                ) as resp:
-                    last_status = resp.status_code
-                    retry_after_sec = _parse_retry_after(resp)
-                    if 300 <= resp.status_code < 400:
-                        loc = resp.headers.get("location") or ""
-                        raise AgentError(f"{provider_name} 接口发生重定向 (HTTP {resp.status_code})，请更新 Base URL 为：{loc or '目标地址'}")
-                    if resp.status_code >= 400:
-                        raw_err = resp.read().decode("utf-8", errors="replace")
-                        msg = _parse_http_error_detail(raw_err)
-                        raise AgentError(f"{provider_name} API 错误 (HTTP {resp.status_code})：{msg}")
+            while True:
+                retry_stripped_thinking = False
+                with httpx.Client(
+                    timeout=httpx.Timeout(240.0, connect=15.0, write=30.0, pool=15.0),
+                    trust_env=_should_trust_env(base_url),
+                ) as client:
+                    with client.stream(
+                        "POST",
+                        _anthropic_messages_url(base_url),
+                        headers={
+                            "x-api-key": api_key,
+                            "anthropic-version": "2023-06-01",
+                            "content-type": "application/json",
+                        },
+                        json=payload,
+                    ) as resp:
+                        last_status = resp.status_code
+                        retry_after_sec = _parse_retry_after(resp)
+                        if 300 <= resp.status_code < 400:
+                            loc = resp.headers.get("location") or ""
+                            raise AgentError(f"{provider_name} 接口发生重定向 (HTTP {resp.status_code})，请更新 Base URL 为：{loc or '目标地址'}")
+                        if resp.status_code >= 400:
+                            raw_err = resp.read().decode("utf-8", errors="replace")
+                            msg = _parse_http_error_detail(raw_err)
+                            low_msg = msg.lower()
+                            if (
+                                resp.status_code == 400
+                                and "thinking" in payload
+                                and not stripped_anthropic_thinking
+                                and any(tok in low_msg for tok in ("thinking", "budget", "max_tokens", "unsupported", "invalid"))
+                            ):
+                                stripped_anthropic_thinking = True
+                                payload.pop("thinking", None)
+                                payload["max_tokens"] = _anthropic_max_tokens_for(model)
+                                retry_stripped_thinking = True
+                            else:
+                                raise AgentError(f"{provider_name} API 错误 (HTTP {resp.status_code})：{msg}")
 
-                    ctype = (resp.headers.get("content-type") or "").lower()
-                    if "application/json" in ctype:
-                        raw_body = resp.read().decode("utf-8", errors="replace").strip()
-                        try:
-                            parsed_body = json.loads(raw_body)
-                        except ValueError as exc:
-                            raise AgentError(f"{provider_name} 返回了非 JSON 响应：{raw_body[:180]}") from exc
-                        if isinstance(parsed_body, dict):
-                            stop_reason = str(parsed_body.get("stop_reason") or "")
-                        yield from _consume_anthropic_json(parsed_body)
-                    else:
-                        for data_str in _iter_sse_data_frames(resp.iter_lines(), cancel_event=cancel_event, non_sse_lines=non_sse_lines):
-                            if data_str == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(data_str)
-                            except json.JSONDecodeError:
-                                continue
-                            err_msg = _extract_api_error_message(chunk)
-                            if err_msg:
-                                raise AgentError(f"{provider_name} 接口流式错误：{err_msg}")
-                            ev_type = chunk.get("type")
-                            if ev_type == "message_start":
-                                u = (chunk.get("message") or {}).get("usage") or {}
-                                if u.get("input_tokens"):
-                                    usage_in = _safe_int(u["input_tokens"], usage_in)
-                            elif ev_type == "message_delta":
-                                u = chunk.get("usage") or {}
-                                if u.get("output_tokens"):
-                                    usage_out = _safe_int(u["output_tokens"], usage_out)
-                                d_sr = (chunk.get("delta") or {}).get("stop_reason")
-                                if d_sr:
-                                    stop_reason = str(d_sr)
-                            elif ev_type == "content_block_start":
-                                idx = _safe_int(chunk.get("index"), len(context.blocks))
-                                cb = chunk.get("content_block") or {}
-                                context.blocks[idx] = dict(cb)
-                                if cb.get("type") == "tool_use":
-                                    has_seed = bool(cb.get("input"))
-                                    tool_map[idx] = {
-                                        "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
-                                        "name": str(cb.get("name") or ""),
-                                        "arguments": json.dumps(cb["input"], ensure_ascii=False) if has_seed else "",
-                                    }
-                                    if has_seed:
-                                        seeded_tool_args.add(idx)
-                            elif ev_type == "content_block_delta":
-                                idx = _safe_int(chunk.get("index"), 0)
-                                delta = chunk.get("delta") or {}
-                                context.add_delta(idx, delta)
-                                dtype = delta.get("type")
-                                if dtype == "text_delta" and delta.get("text"):
-                                    content_parts.append(delta["text"])
-                                    yield {"type": "text", "delta": delta["text"]}
-                                elif dtype == "thinking_delta" and delta.get("thinking"):
-                                    reasoning_parts.append(delta["thinking"])
-                                    yield {"type": "reasoning", "delta": delta["thinking"]}
-                                elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
-                                    if idx in seeded_tool_args:
-                                        tool_map[idx]["arguments"] = ""
-                                        seeded_tool_args.discard(idx)
-                                    tool_map[idx]["arguments"] += delta["partial_json"]
-                            elif ev_type == "message_stop":
-                                break
+                        if not retry_stripped_thinking:
+                            ctype = (resp.headers.get("content-type") or "").lower()
+                            if "application/json" in ctype:
+                                raw_body = resp.read().decode("utf-8", errors="replace").strip()
+                                try:
+                                    parsed_body = json.loads(raw_body)
+                                except ValueError as exc:
+                                    raise AgentError(f"{provider_name} 返回了非 JSON 响应：{raw_body[:180]}") from exc
+                                if isinstance(parsed_body, dict):
+                                    stop_reason = str(parsed_body.get("stop_reason") or "")
+                                yield from _consume_anthropic_json(parsed_body)
+                            else:
+                                for data_str in _iter_sse_data_frames(resp.iter_lines(), cancel_event=cancel_event, non_sse_lines=non_sse_lines):
+                                    if data_str == "[DONE]":
+                                        break
+                                    try:
+                                        chunk = json.loads(data_str)
+                                    except json.JSONDecodeError:
+                                        continue
+                                    err_msg = _extract_api_error_message(chunk)
+                                    if err_msg:
+                                        raise AgentError(f"{provider_name} 接口流式错误：{err_msg}")
+                                    ev_type = chunk.get("type")
+                                    if ev_type == "message_start":
+                                        u = (chunk.get("message") or {}).get("usage") or {}
+                                        if u.get("input_tokens"):
+                                            usage_in = _safe_int(u["input_tokens"], usage_in)
+                                    elif ev_type == "message_delta":
+                                        u = chunk.get("usage") or {}
+                                        if u.get("output_tokens"):
+                                            usage_out = _safe_int(u["output_tokens"], usage_out)
+                                        d_sr = (chunk.get("delta") or {}).get("stop_reason")
+                                        if d_sr:
+                                            stop_reason = str(d_sr)
+                                    elif ev_type == "content_block_start":
+                                        idx = _safe_int(chunk.get("index"), len(context.blocks))
+                                        cb = chunk.get("content_block") or {}
+                                        context.blocks[idx] = dict(cb)
+                                        if cb.get("type") == "tool_use":
+                                            has_seed = bool(cb.get("input"))
+                                            tool_map[idx] = {
+                                                "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
+                                                "name": str(cb.get("name") or ""),
+                                                "arguments": json.dumps(cb["input"], ensure_ascii=False) if has_seed else "",
+                                            }
+                                            if has_seed:
+                                                seeded_tool_args.add(idx)
+                                    elif ev_type == "content_block_delta":
+                                        idx = _safe_int(chunk.get("index"), 0)
+                                        delta = chunk.get("delta") or {}
+                                        context.add_delta(idx, delta)
+                                        dtype = delta.get("type")
+                                        if dtype == "text_delta" and delta.get("text"):
+                                            content_parts.append(delta["text"])
+                                            yield {"type": "text", "delta": delta["text"]}
+                                        elif dtype == "thinking_delta" and delta.get("thinking"):
+                                            reasoning_parts.append(delta["thinking"])
+                                            yield {"type": "reasoning", "delta": delta["thinking"]}
+                                        elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
+                                            if idx in seeded_tool_args:
+                                                tool_map[idx]["arguments"] = ""
+                                                seeded_tool_args.discard(idx)
+                                            tool_map[idx]["arguments"] += delta["partial_json"]
+                                    elif ev_type == "message_stop":
+                                        break
+                if retry_stripped_thinking:
+                    continue
+                break
             if not content_parts and not reasoning_parts and not tool_map and non_sse_lines:
                 raw_fallback = "\n".join(non_sse_lines).strip()
                 try:
@@ -665,6 +782,7 @@ def stream_deepseek_completion(
     model: str,
     api_key: str,
     cancel_event: threading.Event,
+    reasoning_effort: str = "auto",
 ) -> Iterator[dict[str, Any]]:
     """Unified streaming completion client supporting DeepSeek, OpenAI, Claude, Gemini, Qwen, Doubao, Kimi, OpenRouter & Custom endpoints."""
     target = resolve_model_target(model, fallback_api_key=api_key)
@@ -681,6 +799,7 @@ def stream_deepseek_completion(
             model=eff_model,
             api_key=eff_key,
             cancel_event=cancel_event,
+            reasoning_effort=reasoning_effort,
         )
         return
 
@@ -692,13 +811,22 @@ def stream_deepseek_completion(
     responses_url = agent_responses.preferred_url(target, messages, chat_urls) if (tools or is_responses_proto) else ""
     responses_urls = _candidate_responses_urls(target["base_url"]) if is_responses_proto else ([responses_url] if responses_url else [])
     if responses_urls:
-        payload = agent_responses.build_payload(target, messages, tools)
+        payload = agent_responses.build_payload(
+            target, messages, tools, reasoning_effort=reasoning_effort
+        )
     else:
         payload = {"model": eff_model, "messages": clean_messages, "tools": tools, "stream": True}
         if target["provider"] in ("deepseek", "openai", "openrouter", "qwen", "moonshot", "gemini"):
             payload["stream_options"] = {"include_usage": True}
         if not _omits_sampling_temperature(eff_model):
             payload["temperature"] = 0.2
+        _apply_openai_reasoning_effort(
+            payload,
+            reasoning_effort,
+            provider=target["provider"],
+            base_url=target["base_url"],
+            model=eff_model,
+        )
 
     headers = {"Authorization": f"Bearer {eff_key or 'local'}", "Content-Type": "application/json"}
     if target["provider"] == "openrouter":
@@ -932,7 +1060,38 @@ def stream_deepseek_completion(
                                 responses_url = agent_responses.responses_url(url)
                                 responses_urls = [responses_url]
                                 urls = [responses_url]
-                                payload = agent_responses.build_payload(target, messages, tools)
+                                payload = agent_responses.build_payload(
+                                    target, messages, tools, reasoning_effort=reasoning_effort
+                                )
+                                continue
+                            # Graceful downgrade: xhigh -> high when upstream only accepts up to high
+                            if (
+                                resp.status_code == 400
+                                and "_downgraded_xhigh" not in stripped_compat_keys
+                                and (
+                                    payload.get("reasoning_effort") == "xhigh"
+                                    or (isinstance(payload.get("reasoning"), dict) and payload["reasoning"].get("effort") == "xhigh")
+                                )
+                                and any(tok in low_msg for tok in _REASONING_ERR_TOKENS)
+                            ):
+                                stripped_compat_keys.add("_downgraded_xhigh")
+                                if payload.get("reasoning_effort") == "xhigh":
+                                    payload["reasoning_effort"] = "high"
+                                if isinstance(payload.get("reasoning"), dict) and payload["reasoning"].get("effort") == "xhigh":
+                                    payload["reasoning"] = {**payload["reasoning"], "effort": "high"}
+                                urls.insert(0, url)
+                                continue
+                            # Graceful strip: non-reasoning models/relays reject reasoning params with HTTP 400
+                            if (
+                                resp.status_code == 400
+                                and "_reasoning" not in stripped_compat_keys
+                                and any(k in payload for k in _REASONING_PAYLOAD_KEYS)
+                                and any(tok in low_msg for tok in _REASONING_ERR_TOKENS)
+                            ):
+                                stripped_compat_keys.add("_reasoning")
+                                for rk in _REASONING_PAYLOAD_KEYS:
+                                    payload.pop(rk, None)
+                                urls.insert(0, url)
                                 continue
                             raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
 

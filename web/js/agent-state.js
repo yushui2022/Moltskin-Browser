@@ -30,6 +30,15 @@ const AGENT_EXEC_MODE_LABELS = {
   confirm_publish: "自动",
   auto: "Solo",
 };
+const AGENT_REASONING_STOPS = ["off", "low", "medium", "high", "xhigh"];
+const AGENT_REASONING_META = {
+  auto: { label: "推理", title: "自动", desc: "跟随模型原生默认推理强度" },
+  off: { label: "关闭", title: "关闭", desc: "关闭深度思考，响应最快最省 Token" },
+  low: { label: "低", title: "低", desc: "轻量思考，兼顾速度与准确度" },
+  medium: { label: "中", title: "中", desc: "均衡推理深度，适合日常多步任务" },
+  high: { label: "高", title: "高", desc: "深度推理，适合复杂网页与长链路规划" },
+  xhigh: { label: "极高", title: "极高", desc: "最大推理预算，攻克疑难与复杂编排" },
+};
 
 const AGENT_PLATFORMS = {
   x: ["x", "#09090b"],
@@ -168,7 +177,8 @@ const agentState = {
   title: "新对话",
   mode: "confirm_account",
   inputMode: "auto",
-  maxToolRounds: 40,
+  maxToolRounds: 0,
+  reasoningEffort: "auto",
   provider: "deepseek",
   providerName: "DeepSeek",
   baseUrl: "https://api.deepseek.com",
@@ -380,8 +390,12 @@ function applyAgentConfigPayload(cfg) {
   agentState.mode = cfg.mode || "confirm_account";
   agentState.inputMode = cfg.input_mode || "auto";
   const parsedRounds = Number(cfg.max_tool_rounds);
-  if (Number.isInteger(parsedRounds) && parsedRounds >= 5 && parsedRounds <= 100) {
+  if (Number.isInteger(parsedRounds) && (parsedRounds === 0 || (parsedRounds >= 5 && parsedRounds <= 500))) {
     agentState.maxToolRounds = parsedRounds;
+  }
+  const rawEffort = String(cfg.reasoning_effort || "").trim().toLowerCase();
+  if (rawEffort && AGENT_REASONING_META[rawEffort]) {
+    agentState.reasoningEffort = rawEffort;
   }
 
   const editingStillExists = Boolean(agentState.editingProviderId)
@@ -473,22 +487,31 @@ function syncAgentModeUI() {
   if ($("agentInputModeLabel")) {
     $("agentInputModeLabel").textContent = AGENT_INPUT_MODE_LABELS[inMode] || "智能操控";
   }
-  const maxRounds = Number.isInteger(Number(agentState.maxToolRounds))
-    ? Math.max(5, Math.min(100, Number(agentState.maxToolRounds)))
-    : 40;
+  const rawRoundsNum = Number(agentState.maxToolRounds);
+  const maxRounds = Number.isInteger(rawRoundsNum) && (rawRoundsNum === 0 || (rawRoundsNum >= 5 && rawRoundsNum <= 500))
+    ? rawRoundsNum
+    : 0;
   agentState.maxToolRounds = maxRounds;
-  if ($("agentRoundsLabel")) {
-    $("agentRoundsLabel").textContent = `${maxRounds}轮`;
-  }
-  if ($("agentRoundsBtn")) {
-    $("agentRoundsBtn").dataset.highRounds = maxRounds > 40 ? "true" : "false";
-    $("agentRoundsBtn").title = `单轮工具上限：${maxRounds} 轮（点击调整）`;
-  }
   if ($("sAgentMaxRoundsInput") && document.activeElement !== $("sAgentMaxRoundsInput")) {
     $("sAgentMaxRoundsInput").value = String(maxRounds);
   }
   document.querySelectorAll("#sAgentRoundsChips [data-ai-rounds]").forEach((btn) => {
     const on = Number(btn.dataset.aiRounds) === maxRounds;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  const effort = AGENT_REASONING_META[agentState.reasoningEffort] ? agentState.reasoningEffort : "auto";
+  agentState.reasoningEffort = effort;
+  const effortMeta = AGENT_REASONING_META[effort];
+  if ($("agentReasoningLabel")) {
+    $("agentReasoningLabel").textContent = effortMeta.label;
+  }
+  if ($("agentReasoningBtn")) {
+    $("agentReasoningBtn").dataset.reasoning = effort;
+    $("agentReasoningBtn").title = `推理强度：${effortMeta.title}（${effortMeta.desc}）`;
+  }
+  document.querySelectorAll("#sAgentReasoningChips [data-ai-reasoning]").forEach((btn) => {
+    const on = btn.dataset.aiReasoning === effort;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-checked", on ? "true" : "false");
   });
@@ -562,8 +585,8 @@ function renderAgentUserMediaHtml(mediaList) {
 async function saveAgentMaxToolRounds(rawVal, { silent = false } = {}) {
   const s = String(rawVal ?? "").trim();
   const n = /^\d+$/.test(s) ? Number.parseInt(s, 10) : NaN;
-  if (!Number.isInteger(n) || n < 5 || n > 100) {
-    if (!silent) toast("单轮最大工具执行轮次需为 5–100 之间的整数", true);
+  if (!Number.isInteger(n) || (n !== 0 && (n < 5 || n > 500))) {
+    if (!silent) toast("单轮最大工具执行轮次需为 0（无限轮）或 5–500 之间的整数", true);
     return false;
   }
   try {
@@ -572,7 +595,7 @@ async function saveAgentMaxToolRounds(rawVal, { silent = false } = {}) {
       body: JSON.stringify({ max_tool_rounds: n }),
     });
     applyAgentConfigPayload(cfg);
-    if (!silent) toast(`已将单轮最大工具执行轮次调整为 ${n} 轮`);
+    if (!silent) toast(n === 0 ? "已设为单轮无限工具执行（带自动压缩与防死循环熔断）" : `已将单轮最大工具执行轮次调整为 ${n} 轮`);
     return true;
   } catch (err) {
     if (!silent) toast(err?.message || "保存轮次上限失败", true);
@@ -580,6 +603,33 @@ async function saveAgentMaxToolRounds(rawVal, { silent = false } = {}) {
   }
 }
 window.saveAgentMaxToolRounds = saveAgentMaxToolRounds;
+
+async function saveAgentReasoningEffort(rawEffort, { silent = false } = {}) {
+  const effort = String(rawEffort ?? "").trim().toLowerCase();
+  if (!AGENT_REASONING_META[effort]) {
+    if (!silent) toast("不支持的推理强度档位", true);
+    return false;
+  }
+  // Optimistic UI update so slider feels instantaneous
+  agentState.reasoningEffort = effort;
+  syncAgentModeUI();
+  try {
+    const cfg = await api("/agent/config", {
+      method: "PUT",
+      body: JSON.stringify({ reasoning_effort: effort }),
+    });
+    applyAgentConfigPayload(cfg);
+    if (!silent) {
+      const m = AGENT_REASONING_META[effort];
+      toast(effort === "auto" ? "已重置为自动推理强度" : `推理强度已设为「${m.title}」`);
+    }
+    return true;
+  } catch (err) {
+    if (!silent) toast(err?.message || "保存推理强度失败", true);
+    return false;
+  }
+}
+window.saveAgentReasoningEffort = saveAgentReasoningEffort;
 
 function renderAgentNoticeEl(ev) {
   const box = document.createElement("div");
@@ -618,16 +668,12 @@ function renderAgentNoticeEl(ev) {
     const tuneBtn = document.createElement("button");
     tuneBtn.type = "button";
     tuneBtn.className = "btn small";
-    tuneBtn.textContent = "调高轮次上限";
+    tuneBtn.textContent = "前往设置调整轮次";
     tuneBtn.onclick = (e) => {
       e.stopPropagation();
-      if (typeof window.openAgentRoundsPopover === "function" && $("agentRoundsBtn")) {
-        window.openAgentRoundsPopover();
-      } else {
-        go("settings");
-        window.openSettingsSection?.("ai");
-        setTimeout(() => $("sAgentMaxRoundsInput")?.focus(), 120);
-      }
+      go("settings");
+      window.openSettingsSection?.("ai");
+      setTimeout(() => $("sAgentMaxRoundsInput")?.focus(), 120);
     };
 
     actions.appendChild(contBtn);

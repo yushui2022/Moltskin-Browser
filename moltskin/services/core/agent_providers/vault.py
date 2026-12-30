@@ -14,6 +14,7 @@ from .catalog import (
     AGENT_PROVIDERS,
     DEEPSEEK_MODELS,
     DEFAULT_MAX_TOOL_ROUNDS,
+    DEFAULT_REASONING_EFFORT,
     PROVIDER_PRESETS,
     SETTING_API_KEY,
     SETTING_INPUT_MODE,
@@ -22,6 +23,7 @@ from .catalog import (
     SETTING_MODEL,
     SETTING_PROVIDER,
     SETTING_PROVIDER_VAULT,
+    SETTING_REASONING_EFFORT,
     VALID_PROTOCOLS,
     _BUILTIN_BADGES,
     _MAX_CUSTOM_PROVIDERS,
@@ -35,6 +37,7 @@ from .catalog import (
     _mask_secret,
     _vault_locked,
     normalize_max_tool_rounds,
+    normalize_reasoning_effort,
 )
 
 
@@ -223,6 +226,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
     settings = db.get_settings({
         SETTING_PROVIDER_VAULT: {}, SETTING_PROVIDER: "deepseek", SETTING_MODE: "confirm_account",
         SETTING_INPUT_MODE: "auto", SETTING_MAX_TOOL_ROUNDS: DEFAULT_MAX_TOOL_ROUNDS,
+        SETTING_REASONING_EFFORT: DEFAULT_REASONING_EFFORT,
         SETTING_MODEL: "deepseek-chat", SETTING_API_KEY: "",
     })
     provider_id, vault = _active_provider(settings)
@@ -234,6 +238,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
     if input_mode not in AGENT_INPUT_MODES:
         input_mode = "auto"
     max_tool_rounds = normalize_max_tool_rounds(settings.get(SETTING_MAX_TOOL_ROUNDS), default=DEFAULT_MAX_TOOL_ROUNDS)
+    reasoning_effort = normalize_reasoning_effort(settings.get(SETTING_REASONING_EFFORT), default=DEFAULT_REASONING_EFFORT)
 
     providers_out: list[dict[str, Any]] = []
     keys: dict[str, str] = {}
@@ -324,6 +329,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         "mode": mode,
         "input_mode": input_mode,
         "max_tool_rounds": max_tool_rounds,
+        "reasoning_effort": reasoning_effort,
         "providers": providers_out,
         "presets": PROVIDER_PRESETS,
     }, keys
@@ -679,4 +685,7 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
     if "max_tool_rounds" in payload and payload["max_tool_rounds"] is not None:
         rounds = normalize_max_tool_rounds(payload["max_tool_rounds"], strict=True)
         db.set_setting(SETTING_MAX_TOOL_ROUNDS, rounds)
+    if "reasoning_effort" in payload and payload["reasoning_effort"] is not None:
+        effort = normalize_reasoning_effort(payload["reasoning_effort"], strict=True)
+        db.set_setting(SETTING_REASONING_EFFORT, effort)
     return get_agent_config()

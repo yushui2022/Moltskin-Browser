@@ -1005,19 +1005,36 @@
                 <div class="ai-mode-sec ai-rounds-sec">
                   <div class="ai-rounds-head">
                     <span class="ai-cfg-label">单轮最大工具执行轮次</span>
-                    <span class="ai-rounds-hint">默认 40 轮，支持 5–100 轮；连续失败仍会自动熔断保护</span>
+                    <span class="ai-rounds-hint">默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限</span>
                   </div>
                   <div class="ai-rounds-bar" id="sAgentRoundsBar">
                     <div class="pref-seg ai-rounds-seg" id="sAgentRoundsChips" role="radiogroup" aria-label="单轮最大工具执行轮次">
-                      <button type="button" data-ai-rounds="20" role="radio" aria-checked="false">20 轮 · 轻量</button>
-                      <button type="button" class="active" data-ai-rounds="40" role="radio" aria-checked="true">40 轮 · 默认</button>
-                      <button type="button" data-ai-rounds="60" role="radio" aria-checked="false">60 轮 · 长链路</button>
-                      <button type="button" data-ai-rounds="100" role="radio" aria-checked="false">100 轮 · 深度托管</button>
+                      <button type="button" class="active" data-ai-rounds="0" role="radio" aria-checked="true">无限轮 · 默认</button>
+                      <button type="button" data-ai-rounds="40" role="radio" aria-checked="false">40 轮</button>
+                      <button type="button" data-ai-rounds="100" role="radio" aria-checked="false">100 轮</button>
+                      <button type="button" data-ai-rounds="200" role="radio" aria-checked="false">200 轮</button>
                     </div>
                     <div class="ai-rounds-custom">
-                      <span class="ai-rounds-custom-lbl">自定义</span>
-                      <input type="number" class="ai-rounds-input" id="sAgentMaxRoundsInput" min="5" max="100" step="1" value="40" aria-label="自定义轮次上限">
+                      <span class="ai-rounds-custom-lbl">自定义 (0=无限)</span>
+                      <input type="number" class="ai-rounds-input" id="sAgentMaxRoundsInput" min="0" max="500" step="1" value="0" aria-label="自定义轮次上限（0 表示无限轮）">
                       <button type="button" class="btn small" id="sAgentMaxRoundsApply">应用</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ai-mode-sec ai-rounds-sec">
+                  <div class="ai-rounds-head">
+                    <span class="ai-cfg-label">默认推理强度</span>
+                    <span class="ai-rounds-hint">控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节</span>
+                  </div>
+                  <div class="ai-rounds-bar" id="sAgentReasoningBar">
+                    <div class="pref-seg ai-rounds-seg" id="sAgentReasoningChips" role="radiogroup" aria-label="默认推理强度">
+                      <button type="button" class="active" data-ai-reasoning="auto" role="radio" aria-checked="true">自动 · 默认</button>
+                      <button type="button" data-ai-reasoning="off" role="radio" aria-checked="false">关闭</button>
+                      <button type="button" data-ai-reasoning="low" role="radio" aria-checked="false">低</button>
+                      <button type="button" data-ai-reasoning="medium" role="radio" aria-checked="false">中</button>
+                      <button type="button" data-ai-reasoning="high" role="radio" aria-checked="false">高</button>
+                      <button type="button" data-ai-reasoning="xhigh" role="radio" aria-checked="false">极高</button>
                     </div>
                   </div>
                 </div>

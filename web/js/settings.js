@@ -51,6 +51,14 @@ document.addEventListener("click", (ev) => {
     }
     return;
   }
+  const reasoningChip = ev.target && ev.target.closest && ev.target.closest("#sAgentReasoningChips [data-ai-reasoning]");
+  if (reasoningChip) {
+    const val = reasoningChip.getAttribute("data-ai-reasoning");
+    if (val && typeof window.saveAgentReasoningEffort === "function") {
+      window.saveAgentReasoningEffort(val);
+    }
+    return;
+  }
   const eyeBtn = ev.target && ev.target.closest && ev.target.closest("#sDeepseekKeyToggle");
   if (eyeBtn) {
     const inp = $("sDeepseekKey");
