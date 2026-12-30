@@ -5993,7 +5993,13 @@
     "Google 一致": "Khớp Google",
     "Google 不可达": "Không thể kết nối Google",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Không thể kiểm tra khu vực Google (tuyến này có thể không truy cập được Google)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ IP đầu ra này bị Google Search yêu cầu CAPTCHA (/sorry); rủi ro cao"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ IP đầu ra này bị Google Search yêu cầu CAPTCHA (/sorry); rủi ro cao",
+    "触发时区": "Múi giờ kích hoạt",
+    "本机电脑时区": "Múi giờ máy tính cục bộ",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Theo múi giờ proxy / hồ sơ (tự động điều chỉnh giờ mùa hè)",
+    "指定固定时区": "Múi giờ cố định",
+    "指定 IANA 时区": "Múi giờ IANA",
+    "跟随代理时区": "Múi giờ proxy"
   },
   "tpl": [
     [

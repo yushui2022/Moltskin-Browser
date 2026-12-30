@@ -5993,7 +5993,13 @@
     "Google 一致": "Zgodne z Google",
     "Google 不可达": "Google nieosiągalny",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Sprawdzanie regionu Google nieosiągalne (usługi Google mogą być zablokowane na tej trasie)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Ten adres IP wywołał CAPTCHA w wyszukiwarce Google (/sorry); wysokie ryzyko"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Ten adres IP wywołał CAPTCHA w wyszukiwarce Google (/sorry); wysokie ryzyko",
+    "触发时区": "Strefa czasowa wyzwalania",
+    "本机电脑时区": "Lokalna strefa czasowa komputera",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Zgodnie ze strefą proxy / profilu (automatyczny czas letni)",
+    "指定固定时区": "Stała strefa czasowa",
+    "指定 IANA 时区": "Strefa czasowa IANA",
+    "跟随代理时区": "Strefa proxy"
   },
   "tpl": [
     [

@@ -5993,7 +5993,13 @@
     "Google 一致": "Google uyumlu",
     "Google 不可达": "Google erişilemez",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Google bölge kontrolüne ulaşılamadı (bu rotada Google hizmetleri engelli olabilir)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Bu çıkış IP'si Google Arama'da CAPTCHA (/sorry) tetikledi; risk yüksek"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Bu çıkış IP'si Google Arama'da CAPTCHA (/sorry) tetikledi; risk yüksek",
+    "触发时区": "Tetikleme saat dilimi",
+    "本机电脑时区": "Yerel bilgisayar saat dilimi",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Profil proxy / ortam saat dilimini izle (DST uyumlu)",
+    "指定固定时区": "Sabit saat dilimi belirt",
+    "指定 IANA 时区": "IANA saat dilimi",
+    "跟随代理时区": "Proxy saat dilimi"
   },
   "tpl": [
     [

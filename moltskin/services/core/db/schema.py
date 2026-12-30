@@ -280,6 +280,13 @@ CREATE TABLE IF NOT EXISTS schedules (
   updated_at       TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS schedule_profile_runs (
+  schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  profile_id  TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  last_run_at TEXT NOT NULL,
+  PRIMARY KEY (schedule_id, profile_id)
+);
+
 CREATE TABLE IF NOT EXISTS bookmarks (
   id          TEXT PRIMARY KEY,
   title       TEXT NOT NULL,
@@ -667,7 +674,7 @@ class DatabaseCorruptionError(RuntimeError):
 
 
 _log = logging.getLogger(__name__)
-_MIGRATION_REVISION = "2026-12-30-multi-platform-warmup"
+_MIGRATION_REVISION = "2026-12-30-schedule-proxy-timezone"
 _SCHEMA_SIGNATURE_KEY = "_db_schema_signature"
 
 

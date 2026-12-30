@@ -5993,7 +5993,13 @@
     "Google 一致": "Google übereinstimmend",
     "Google 不可达": "Google nicht erreichbar",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Google-Regionsprüfung nicht erreichbar (Google-Dienste sind über diese Route evtl. blockiert)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Diese Exit-IP hat Google-Search-CAPTCHA (/sorry) ausgelöst; erhöhtes Risiko"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Diese Exit-IP hat Google-Search-CAPTCHA (/sorry) ausgelöst; erhöhtes Risiko",
+    "触发时区": "Auslöse-Zeitzone",
+    "本机电脑时区": "Lokale Computer-Zeitzone",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Proxy-/Profil-Zeitzone folgen (automatische Sommerzeit)",
+    "指定固定时区": "Feste Zeitzone angeben",
+    "指定 IANA 时区": "IANA-Zeitzone",
+    "跟随代理时区": "Proxy-Zeitzone"
   },
   "tpl": [
     [

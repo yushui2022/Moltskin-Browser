@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -77,6 +78,18 @@ def _validate_schedule(fields: dict[str, Any]) -> None:
             for hm in rt_list:
                 if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hm):
                     raise HTTPException(422, detail={"code": "INVALID_RUN_TIMES", "message": f"多时段格式错误：{hm}（应为 HH:MM）"})
+        if cfg.get("timezone_mode") is not None:
+            tz_mode = str(cfg.get("timezone_mode") or "local").strip().lower()
+            if tz_mode not in scheduler.SCHEDULE_TIMEZONE_MODES:
+                raise HTTPException(422, detail={"code": "INVALID_TIMEZONE_MODE", "message": "无效的触发时区模式"})
+            if tz_mode == "custom":
+                tz_name = str(cfg.get("timezone") or "").strip()
+                if not tz_name:
+                    raise HTTPException(422, detail={"code": "MISSING_TIMEZONE", "message": "请选择目标时区"})
+                try:
+                    ZoneInfo(tz_name)
+                except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+                    raise HTTPException(422, detail={"code": "INVALID_TIMEZONE", "message": f"无效的 IANA 时区：{tz_name}"}) from exc
         if act == "ai_agent" and not str(cfg.get("agent_prompt") or "").strip():
             raise HTTPException(422, detail={"code": "MISSING_AGENT_PROMPT", "message": "请填写 AI 智能体定时指令内容"})
         if act == "custom_flow":

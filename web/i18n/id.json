@@ -5993,7 +5993,13 @@
     "Google 一致": "Cocok dengan Google",
     "Google 不可达": "Google tidak terjangkau",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Pemeriksaan wilayah Google tidak dapat dijangkau (layanan Google mungkin diblokir di rute ini)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ IP keluar ini memicu CAPTCHA Google Search (/sorry); risiko tinggi"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ IP keluar ini memicu CAPTCHA Google Search (/sorry); risiko tinggi",
+    "触发时区": "Zona waktu pemicu",
+    "本机电脑时区": "Zona waktu komputer lokal",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Ikuti zona waktu proxy / profil (otomatis DST)",
+    "指定固定时区": "Zona waktu tetap",
+    "指定 IANA 时区": "Zona waktu IANA",
+    "跟随代理时区": "Zona proxy"
   },
   "tpl": [
     [

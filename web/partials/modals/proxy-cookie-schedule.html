@@ -253,6 +253,33 @@
         <input class="input" id="scOnceAt" type="datetime-local">
       </div>
 
+      <div class="field" id="scTzModeWrap">
+        <label for="scTimezoneMode">触发时区</label>
+        <select class="select" id="scTimezoneMode">
+          <option value="local">本机电脑时区</option>
+          <option value="proxy">跟随窗口代理 / 环境时区（自动适配夏令时）</option>
+          <option value="custom">指定固定时区</option>
+        </select>
+      </div>
+      <div class="field" id="scCustomTzWrap" style="display:none">
+        <label for="scCustomTz">指定 IANA 时区</label>
+        <select class="select" id="scCustomTz" dir="ltr">
+          <option value="America/Los_Angeles">America/Los_Angeles (PT)</option>
+          <option value="America/New_York">America/New_York (ET)</option>
+          <option value="America/Chicago">America/Chicago (CT)</option>
+          <option value="Europe/London">Europe/London (UK)</option>
+          <option value="Europe/Berlin">Europe/Berlin (CET)</option>
+          <option value="Europe/Paris">Europe/Paris (CET)</option>
+          <option value="Asia/Tokyo">Asia/Tokyo (JST)</option>
+          <option value="Asia/Seoul">Asia/Seoul (KST)</option>
+          <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
+          <option value="Asia/Hong_Kong">Asia/Hong_Kong (HKT)</option>
+          <option value="Asia/Shanghai">Asia/Shanghai (CST)</option>
+          <option value="Australia/Sydney">Australia/Sydney (AET)</option>
+          <option value="UTC">UTC</option>
+        </select>
+      </div>
+
       <div class="field full" id="scWeekWrap">
         <label>生效星期</label>
         <div class="weekdays" id="scWeekdays">

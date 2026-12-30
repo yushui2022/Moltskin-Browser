@@ -5993,7 +5993,13 @@
     "Google 一致": "Cohérent Google",
     "Google 不可达": "Google inaccessible",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Vérification régionale Google inaccessible (les services Google sont peut-être bloqués sur cette route)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Cette IP de sortie a déclenché un CAPTCHA Google Search (/sorry) ; risque élevé"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ Cette IP de sortie a déclenché un CAPTCHA Google Search (/sorry) ; risque élevé",
+    "触发时区": "Fuseau horaire de déclenchement",
+    "本机电脑时区": "Fuseau horaire de l'ordinateur local",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Suivre le fuseau horaire du proxy / profil (heure d'été auto)",
+    "指定固定时区": "Fuseau horaire fixe",
+    "指定 IANA 时区": "Fuseau horaire IANA",
+    "跟随代理时区": "Fuseau proxy"
   },
   "tpl": [
     [

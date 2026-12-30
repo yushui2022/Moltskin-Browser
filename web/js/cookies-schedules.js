@@ -306,6 +306,9 @@ function renderSchedules() {
     else if (s.mode === "multi_time") triggerMain = (cfg.run_times && cfg.run_times.length) ? cfg.run_times.join(", ") : s.time_of_day;
     else if (s.mode === "once") triggerMain = (cfg.run_at || "").replace("T", " ") || "单次";
     else if (cfg.jitter_minutes > 0) triggerMain = `${s.time_of_day} ±${cfg.jitter_minutes}m`;
+    const tzBadge = s.mode !== "interval"
+      ? (cfg.timezone_mode === "proxy" ? " · 跟随代理时区" : (cfg.timezone_mode === "custom" && cfg.timezone ? ` · ${cfg.timezone}` : ""))
+      : "";
 
     const resSummary = s.last_result?.summary ? ` · ${s.last_result.summary.slice(0, 26)}` : "";
     const result = s.running ? "执行中" : s.last_result
@@ -342,7 +345,7 @@ function renderSchedules() {
       <td><div class="proxy-lines"><button type="button" class="group-name-btn" data-sch-edit="${s.id}" title="${esc(s.name)}">${esc(s.name)}</button><span class="proxy-detail" title="${esc(tgt)}">${esc(tgt)}</span></div></td>
       <td><div class="proxy-lines"><span class="sch-act-pill ${actInfo.cls}">${esc(actInfo.label)}</span>${subHtml}</div></td>
       <td>${schedulePermBadgeHtml(s)}</td>
-      <td><div class="proxy-lines"><span class="mono">${esc(triggerMain)}</span><span class="proxy-detail">${esc(days)}</span></div></td>
+      <td><div class="proxy-lines"><span class="mono">${esc(triggerMain)}</span><span class="proxy-detail">${esc(days + tzBadge)}</span></div></td>
       <td><div class="proxy-lines"><span class="mono">${s.enabled && s.next_run_at ? esc(fmtTime(s.next_run_at)) : "已暂停"}</span><span class="proxy-detail" title="${esc(result)}">${esc(result)}</span></div></td>
       <td><div class="action-cell" style="gap:7px">
         <label class="switch" title="${s.enabled ? "已启用" : "已暂停"}"><input type="checkbox" data-sch-toggle="${s.id}" data-version="${s.version}" ${s.enabled ? "checked" : ""}><span></span></label>
@@ -420,6 +423,17 @@ async function openScheduleModal(schedule = null) {
   $("scTime").value = schedule?.time_of_day || "09:00";
   $("scJitter").value = cfg.jitter_minutes ?? 0;
   $("scMultiTimes").value = Array.isArray(cfg.run_times) && cfg.run_times.length ? cfg.run_times.join(", ") : "09:00, 15:00, 21:00";
+  if ($("scTimezoneMode")) $("scTimezoneMode").value = cfg.timezone_mode || "local";
+  if ($("scCustomTz")) {
+    const savedTz = cfg.timezone || "America/Los_Angeles";
+    if (![...$("scCustomTz").options].some((o) => o.value === savedTz)) {
+      const opt = document.createElement("option");
+      opt.value = savedTz;
+      opt.textContent = savedTz;
+      $("scCustomTz").appendChild(opt);
+    }
+    $("scCustomTz").value = savedTz;
+  }
   if ($("scOnceAt")) {
     const defOnce = new Date(Date.now() + 3600 * 1000);
     defOnce.setMinutes(defOnce.getMinutes() - defOnce.getTimezoneOffset());
@@ -495,6 +509,10 @@ function toggleScheduleMode() {
   $("scIntervalWrap").style.display = mode === "interval" ? "" : "none";
   $("scOnceWrap").style.display = mode === "once" ? "" : "none";
   $("scWeekWrap").style.display = (mode === "daily" || mode === "multi_time") ? "" : "none";
+  const showTz = mode !== "interval";
+  const tzMode = $("scTimezoneMode")?.value || "local";
+  if ($("scTzModeWrap")) $("scTzModeWrap").style.display = showTz ? "" : "none";
+  if ($("scCustomTzWrap")) $("scCustomTzWrap").style.display = (showTz && tzMode === "custom") ? "" : "none";
 
   $("scAgentWrap").style.display = act === "ai_agent" ? "" : "none";
   $("scFlowWrap").style.display = act === "custom_flow" ? "" : "none";
@@ -506,6 +524,7 @@ function toggleScheduleMode() {
   if ($("scPostActionWrap")) $("scPostActionWrap").style.display = isSimpleSys ? "none" : "";
 }
 $("scMode").addEventListener("change", toggleScheduleMode);
+$("scTimezoneMode")?.addEventListener("change", toggleScheduleMode);
 $("scAction").addEventListener("change", () => {
   const act = $("scAction").value;
   if (["ai_agent", "custom_flow"].includes(act)) $("scPermInteract").checked = true;
@@ -636,6 +655,8 @@ $("saveSchedule").onclick = async () => {
     task_config: {
       run_at: $("scOnceAt")?.value || "",
       run_times: $("scMultiTimes")?.value || "",
+      timezone_mode: $("scTimezoneMode")?.value || "local",
+      timezone: ($("scTimezoneMode")?.value === "custom" ? ($("scCustomTz")?.value || "") : ""),
       jitter_minutes: Number($("scJitter")?.value || 0),
       stagger_seconds: Number($("scStaggerSec")?.value ?? 3),
       post_action: $("scPostAction")?.value || "hibernate",

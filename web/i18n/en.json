@@ -5996,7 +5996,13 @@
     "Google 一致": "Google matched",
     "Google 不可达": "Google unreachable",
     "Google 地域检测不可达（可能无法直连 Google 服务）": "Google region check unreachable (Google services may be blocked on this route)",
-    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ This exit IP triggered Google Search CAPTCHA (/sorry); elevated risk score"
+    "⚠ 该出口访问 Google 搜索触发人机验证 (/sorry)，风控风险较高": "⚠ This exit IP triggered Google Search CAPTCHA (/sorry); elevated risk score",
+    "触发时区": "Trigger timezone",
+    "本机电脑时区": "Host computer timezone",
+    "跟随窗口代理 / 环境时区（自动适配夏令时）": "Follow profile proxy / browser timezone (DST-aware)",
+    "指定固定时区": "Fixed custom timezone",
+    "指定 IANA 时区": "IANA timezone",
+    "跟随代理时区": "Proxy TZ"
   },
   "tpl": [
     [

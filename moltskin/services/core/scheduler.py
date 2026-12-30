@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
@@ -27,10 +27,11 @@ import os
 import threading
 import time
 from typing import Any, Callable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from . import bookmarks_warmup, cdp, config, db, launcher, memory_governor, task_state
+from . import bookmarks_warmup, cdp, config, db, geoip, launcher, memory_governor, task_state
 
 _log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ SCHEDULE_ACTIONS = (
     "proxy_check",
 )
 SCHEDULE_MODES = ("daily", "multi_time", "interval", "once")
+SCHEDULE_TIMEZONE_MODES = ("local", "proxy", "custom")
 
 _PLUGIN_ACTIONS_LOCK = threading.Lock()
 _PLUGIN_ACTIONS: dict[str, Callable[..., str | None]] = {}
@@ -127,9 +129,16 @@ def normalize_task_config(raw: Any, action: str = "launch") -> dict[str, Any]:
     if post_act not in ("keep", "hibernate", "stop"):
         post_act = default_post
 
+    tz_mode = str(d.get("timezone_mode") or "local").strip().lower()
+    if tz_mode not in SCHEDULE_TIMEZONE_MODES:
+        tz_mode = "local"
+    tz_name = str(d.get("timezone") or "").strip()[:64]
+
     return {
         "run_at": str(d.get("run_at") or "").strip(),
         "run_times": run_times[:8],
+        "timezone_mode": tz_mode,
+        "timezone": tz_name,
         "jitter_minutes": max(0, min(int(d.get("jitter_minutes") or 0), 60)),
         "headless_run": bool(d.get("headless_run", action not in ("launch",))),
         "stagger_seconds": max(0, min(int(d.get("stagger_seconds") or 0), 120)),
@@ -158,6 +167,59 @@ def timezone_from(dt: datetime) -> Any:
     return dt.tzinfo or datetime.now().astimezone().tzinfo
 
 
+def resolve_tzinfo(tz_name: str | None) -> Any:
+    """Resolve an IANA timezone name into ZoneInfo, falling back to host local tzinfo."""
+    clean = str(tz_name or "").strip()
+    if clean:
+        try:
+            return ZoneInfo(clean)
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            pass
+    return datetime.now().astimezone().tzinfo
+
+
+def profile_timezone_name(profile: dict[str, Any]) -> str:
+    """Resolve the effective IANA timezone of a profile from its bound proxy or browser settings."""
+    px_tz = str(profile.get("proxy_timezone") or "").strip()
+    if px_tz:
+        try:
+            ZoneInfo(px_tz)
+            return px_tz
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            pass
+    px_country = str(profile.get("proxy_country") or "").strip()
+    if px_country:
+        mapped = geoip.timezone_for_country(px_country)
+        if mapped:
+            return mapped
+    br_tz = str(profile.get("browser_timezone") or "").strip()
+    if br_tz:
+        try:
+            ZoneInfo(br_tz)
+            return br_tz
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            pass
+    return ""
+
+
+def _now_in_tz(now: datetime | None, tz: Any | None) -> tuple[datetime, Any]:
+    target_tz = tz
+    if now is None:
+        if target_tz is not None:
+            cur = datetime.now(target_tz)
+        else:
+            cur = datetime.now().astimezone()
+            target_tz = timezone_from(cur)
+    else:
+        base = now if now.tzinfo is not None else now.astimezone()
+        if target_tz is not None:
+            cur = base.astimezone(target_tz)
+        else:
+            cur = base
+            target_tz = timezone_from(cur)
+    return cur, target_tz
+
+
 def _parse_last_run_local(raw: Any, tz: Any) -> datetime | None:
     if not raw:
         return None
@@ -170,24 +232,28 @@ def _parse_last_run_local(raw: Any, tz: Any) -> datetime | None:
     return dt.astimezone(tz)
 
 
-def _due_daily(schedule: dict[str, Any], cfg: dict[str, Any], *, now: datetime | None = None) -> bool:
+def _due_daily(
+    schedule: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    tz: Any | None = None,
+    last_run_at: Any = None,
+    jitter_salt: str = "",
+) -> bool:
     try:
         hour, minute = (int(part) for part in str(schedule["time_of_day"]).split(":"))
     except (ValueError, AttributeError):
         return False
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         return False
-    if now is None:
-        cur = datetime.now().astimezone()
-    elif now.tzinfo is None:
-        cur = now.astimezone()
-    else:
-        cur = now
-    tz = timezone_from(cur)
+    cur, eff_tz = _now_in_tz(now, tz)
     weekdays = schedule.get("weekdays") or [1, 2, 3, 4, 5, 6, 7]
     jitter_max = max(0, int(cfg.get("jitter_minutes") or 0))
     sched_id = str(schedule.get("id") or "")
-    last_local = _parse_last_run_local(schedule.get("last_run_at"), tz)
+    seed_key = f"{sched_id}:{jitter_salt}" if jitter_salt else sched_id
+    eff_last = schedule.get("last_run_at") if last_run_at is None else last_run_at
+    last_local = _parse_last_run_local(eff_last, eff_tz)
 
     # Evaluate both yesterday (for post-midnight jitter rollover / grace window) and today
     # without modulo-1440 wraparound so 23:55 + jitter rolls cleanly onto the next day.
@@ -195,8 +261,8 @@ def _due_daily(schedule: dict[str, Any], cfg: dict[str, Any], *, now: datetime |
         base_date = cur.date() + timedelta(days=day_offset)
         if base_date.isoweekday() not in weekdays:
             continue
-        jitter = _daily_jitter_offset_minutes(sched_id, base_date.strftime("%Y-%m-%d"), jitter_max)
-        base_dt = datetime(base_date.year, base_date.month, base_date.day, hour, minute, tzinfo=tz)
+        jitter = _daily_jitter_offset_minutes(seed_key, base_date.strftime("%Y-%m-%d"), jitter_max)
+        base_dt = datetime(base_date.year, base_date.month, base_date.day, hour, minute, tzinfo=eff_tz)
         scheduled_dt = base_dt + timedelta(minutes=jitter)
         delta_sec = (cur - scheduled_dt).total_seconds()
         if 0 <= delta_sec <= GRACE_MINUTES * 60:
@@ -206,23 +272,26 @@ def _due_daily(schedule: dict[str, Any], cfg: dict[str, Any], *, now: datetime |
     return False
 
 
-def _due_multi_time(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
+def _due_multi_time(
+    schedule: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    tz: Any | None = None,
+    last_run_at: Any = None,
+    jitter_salt: str = "",
+) -> bool:
     times = cfg.get("run_times") or []
     if not times:
-        return _due_daily(schedule, cfg)
-    now = datetime.now().astimezone()
+        return _due_daily(schedule, cfg, now=now, tz=tz, last_run_at=last_run_at, jitter_salt=jitter_salt)
+    cur, eff_tz = _now_in_tz(now, tz)
     weekdays = schedule.get("weekdays") or [1, 2, 3, 4, 5, 6, 7]
-    if now.isoweekday() not in weekdays:
+    if cur.isoweekday() not in weekdays:
         return False
-    last_raw = schedule.get("last_run_at")
-    last_local: datetime | None = None
-    if last_raw:
-        try:
-            last_local = datetime.fromisoformat(last_raw).astimezone(now.tzinfo)
-        except ValueError:
-            last_local = None
+    eff_last = schedule.get("last_run_at") if last_run_at is None else last_run_at
+    last_local = _parse_last_run_local(eff_last, eff_tz)
 
-    current = now.hour * 60 + now.minute
+    current = cur.hour * 60 + cur.minute
     for hm in times:
         try:
             h, m = (int(p) for p in hm.split(":"))
@@ -230,7 +299,7 @@ def _due_multi_time(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
             continue
         slot_min = h * 60 + m
         if 0 <= current - slot_min <= GRACE_MINUTES:
-            if last_local and last_local.date() == now.date():
+            if last_local and last_local.date() == cur.date():
                 last_min = last_local.hour * 60 + last_local.minute
                 if last_min >= slot_min:
                     continue
@@ -238,18 +307,28 @@ def _due_multi_time(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
     return False
 
 
-def _due_once(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
-    if schedule.get("last_run_at"):
+def _due_once(
+    schedule: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    tz: Any | None = None,
+    last_run_at: Any = None,
+) -> bool:
+    eff_last = schedule.get("last_run_at") if last_run_at is None else last_run_at
+    if eff_last:
         return False
     run_at = str(cfg.get("run_at") or "").strip()
     if not run_at:
         return False
     try:
         dt = datetime.fromisoformat(run_at)
-        now = datetime.now().astimezone()
+        cur, eff_tz = _now_in_tz(now, tz)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=now.tzinfo)
-        diff_min = (now - dt).total_seconds() / 60.0
+            dt = dt.replace(tzinfo=eff_tz)
+        else:
+            dt = dt.astimezone(eff_tz)
+        diff_min = (cur - dt).total_seconds() / 60.0
         return 0.0 <= diff_min <= max(GRACE_MINUTES, 30)
     except ValueError:
         return False
@@ -272,44 +351,102 @@ def _due_interval(schedule: dict[str, Any]) -> bool:
     return datetime.now(timezone_from(last_dt)) - last_dt >= timedelta(minutes=minutes)
 
 
-def _due(schedule: dict[str, Any]) -> bool:
+def _uses_proxy_timezone(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
+    return (
+        str(cfg.get("timezone_mode") or "local") == "proxy"
+        and str(schedule.get("mode") or "daily") != "interval"
+        and str(schedule.get("action") or "") != "proxy_check"
+    )
+
+
+def _load_profile_last_runs(schedule_id: str) -> dict[str, str]:
+    if not schedule_id:
+        return {}
+    try:
+        with db.session() as conn:
+            rows = conn.execute(
+                "SELECT profile_id, last_run_at FROM schedule_profile_runs WHERE schedule_id=?",
+                (schedule_id,),
+            ).fetchall()
+        return {str(r["profile_id"]): str(r["last_run_at"]) for r in rows}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _due_for_tz(
+    schedule: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    tz: Any | None = None,
+    last_run_at: Any = None,
+    jitter_salt: str = "",
+) -> bool:
+    mode = str(schedule.get("mode") or "daily")
+    if mode == "multi_time":
+        return _due_multi_time(schedule, cfg, now=now, tz=tz, last_run_at=last_run_at, jitter_salt=jitter_salt)
+    if mode == "once":
+        return _due_once(schedule, cfg, now=now, tz=tz, last_run_at=last_run_at)
+    return _due_daily(schedule, cfg, now=now, tz=tz, last_run_at=last_run_at, jitter_salt=jitter_salt)
+
+
+def _due_profiles_for_proxy_tz(
+    schedule: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    profiles: list[dict[str, Any]] | None = None,
+    profile_last_runs: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    targets = resolve_profiles(schedule) if profiles is None else profiles
+    if not targets:
+        return []
+    run_map = _load_profile_last_runs(str(schedule.get("id") or "")) if profile_last_runs is None else profile_last_runs
+    due_list: list[dict[str, Any]] = []
+    for prof in targets:
+        pid = str(prof["id"])
+        tz_info = resolve_tzinfo(profile_timezone_name(prof))
+        # Pass "" (not None) when this profile has never run so _due_* does not fall back to schedule.last_run_at
+        prof_last = run_map.get(pid, "")
+        if _due_for_tz(schedule, cfg, now=now, tz=tz_info, last_run_at=prof_last, jitter_salt=pid):
+            due_list.append(prof)
+    return due_list
+
+
+def _due(schedule: dict[str, Any], *, now: datetime | None = None) -> bool:
     if not schedule["enabled"]:
         return False
     mode = str(schedule.get("mode") or "daily")
     cfg = normalize_task_config(schedule.get("task_config"), str(schedule.get("action") or "launch"))
     if mode == "interval":
         return _due_interval(schedule)
-    if mode == "multi_time":
-        return _due_multi_time(schedule, cfg)
-    if mode == "once":
-        return _due_once(schedule, cfg)
-    return _due_daily(schedule, cfg)
+    if _uses_proxy_timezone(schedule, cfg):
+        return bool(_due_profiles_for_proxy_tz(schedule, cfg, now=now))
+    tz_info = resolve_tzinfo(cfg.get("timezone")) if cfg.get("timezone_mode") == "custom" else None
+    return _due_for_tz(schedule, cfg, now=now, tz=tz_info)
 
 
 def resolve_profiles(schedule: dict[str, Any]) -> list[dict[str, Any]]:
+    base_select = (
+        "SELECT p.id, p.name, p.status, p.headless, p.pinned_resident, p.user_data_dir, "
+        "p.browser_timezone, px.timezone AS proxy_timezone, px.country AS proxy_country "
+        "FROM profiles p LEFT JOIN proxies px ON px.id = p.proxy_id"
+    )
     with db.session() as conn:
         if schedule["target_type"] == "ids":
             ids = schedule.get("target_ids") or []
             if not ids:
                 return []
             placeholders = ",".join("?" for _ in ids)
-            rows = conn.execute(
-                f"SELECT id, name, status, headless, pinned_resident, user_data_dir FROM profiles WHERE id IN ({placeholders})",
-                ids,
-            ).fetchall()
+            rows = conn.execute(f"{base_select} WHERE p.id IN ({placeholders})", ids).fetchall()
         elif schedule["target_type"] == "group":
             ids = schedule.get("target_ids") or []
             if not ids:
                 return []
             placeholders = ",".join("?" for _ in ids)
-            rows = conn.execute(
-                f"SELECT id, name, status, headless, pinned_resident, user_data_dir FROM profiles WHERE group_id IN ({placeholders})",
-                ids,
-            ).fetchall()
+            rows = conn.execute(f"{base_select} WHERE p.group_id IN ({placeholders})", ids).fetchall()
         else:
-            rows = conn.execute(
-                "SELECT id, name, status, headless, pinned_resident, user_data_dir FROM profiles"
-            ).fetchall()
+            rows = conn.execute(base_select).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -577,15 +714,21 @@ def _execute_profile_in_schedule(
         return "failed", f"{profile['name']}: {exc}"[:160]
 
 
-def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
+def _execute_schedule(
+    schedule: dict[str, Any], *, target_profile_ids: list[str] | None = None
+) -> tuple[dict[str, Any], list[str]]:
     action = str(schedule["action"])
     cfg = schedule["task_config"]
     perms = schedule["permissions"]
+    executed_pids: list[str] = []
 
     if action == "proxy_check":
         result = _run_proxy_check_schedule(schedule)
     else:
         profiles = resolve_profiles(schedule)
+        if target_profile_ids is not None:
+            allow_set = set(target_profile_ids)
+            profiles = [p for p in profiles if str(p["id"]) in allow_set]
         preset_key = str(schedule.get("warmup_preset") or "social_global")
         if preset_key == "custom" and cfg["custom_urls"]:
             warmup_urls = list(cfg["custom_urls"])
@@ -605,14 +748,17 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             status, detail = _execute_profile_in_schedule(schedule, profile, action, cfg, perms, warmup_urls)
             if status == "ok":
                 ok += 1
+                executed_pids.append(str(profile["id"]))
                 if detail:
                     notes.append(detail)
             elif status == "skipped":
                 skipped += 1
+                executed_pids.append(str(profile["id"]))
             elif status == "busy":
                 pending_busy.append(profile)
             else:
                 failed += 1
+                executed_pids.append(str(profile["id"]))
                 if detail:
                     errors.append(detail)
 
@@ -631,14 +777,17 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 if status == "ok":
                     ok += 1
                     retried_ok += 1
+                    executed_pids.append(str(profile["id"]))
                     if detail:
                         notes.append(detail)
                 elif status == "skipped":
                     skipped += 1
+                    executed_pids.append(str(profile["id"]))
                 elif status == "busy":
                     still_busy.append(profile)
                 else:
                     failed += 1
+                    executed_pids.append(str(profile["id"]))
                     if detail:
                         errors.append(detail)
             pending_busy = still_busy
@@ -666,7 +815,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             result["summary"] = f"{busy} 个窗口仍被其他任务占用，重试后已跳过{name_hint}"
             if busy == len(profiles):
                 result["reason"] = "profile_busy"
-    return result
+    return result, executed_pids
 
 
 def load_schedule(row: Any) -> dict[str, Any]:
@@ -678,8 +827,11 @@ def load_schedule(row: Any) -> dict[str, Any]:
     return schedule
 
 
-def _claim_schedule(candidate: dict[str, Any], scheduled_only: bool) -> dict[str, Any]:
+def _claim_schedule(
+    candidate: dict[str, Any], scheduled_only: bool, *, now: datetime | None = None
+) -> tuple[dict[str, Any], list[str] | None]:
     """Read, verify and claim one revision before any browser or network action."""
+    due_profile_ids: list[str] | None = None
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM schedules WHERE id=?", (candidate["id"],)).fetchone()
@@ -688,8 +840,15 @@ def _claim_schedule(candidate: dict[str, Any], scheduled_only: bool) -> dict[str
         if row["run_owner"]:
             raise task_state.TaskConflict("定时任务正在执行中")
         schedule = load_schedule(row)
-        if scheduled_only and not _due(schedule):
-            raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
+        cfg = schedule["task_config"]
+        if scheduled_only:
+            if _uses_proxy_timezone(schedule, cfg):
+                due_profs = _due_profiles_for_proxy_tz(schedule, cfg, now=now)
+                if not due_profs:
+                    raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
+                due_profile_ids = [str(p["id"]) for p in due_profs]
+            elif not _due(schedule, now=now):
+                raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
         claimed = conn.execute(
             "UPDATE schedules SET run_owner=?, version=version+1 "
             "WHERE id=? AND version=? AND run_owner=0",
@@ -698,15 +857,46 @@ def _claim_schedule(candidate: dict[str, Any], scheduled_only: bool) -> dict[str
         if claimed.rowcount != 1:
             raise task_state.TaskConflict("定时任务领取失败")
         schedule["version"] += 1
-    return schedule
+    return schedule, due_profile_ids
 
 
-def _finish_schedule(schedule: dict[str, Any], result: dict[str, Any], *, interrupted: bool = False) -> None:
+def _finish_schedule(
+    schedule: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    interrupted: bool = False,
+    executed_profile_ids: list[str] | None = None,
+    run_ts: str | None = None,
+) -> None:
     # An entirely busy wave must not consume a once-only schedule. Never repeat a partially executed wave.
     consumed = result.get("reason") != "profile_busy"
-    disable = interrupted or (consumed and schedule["mode"] == "once")
-    ts = db.now()
+    cfg = schedule.get("task_config") or {}
+    uses_proxy_tz = _uses_proxy_timezone(schedule, cfg)
+    ts = run_ts or db.now()
     with db.session() as conn:
+        if consumed and executed_profile_ids:
+            for pid in dict.fromkeys(executed_profile_ids):
+                conn.execute(
+                    "INSERT INTO schedule_profile_runs(schedule_id, profile_id, last_run_at) "
+                    "VALUES (?, ?, ?) "
+                    "ON CONFLICT(schedule_id, profile_id) DO UPDATE SET last_run_at=excluded.last_run_at",
+                    (schedule["id"], pid, ts),
+                )
+        if interrupted:
+            disable = True
+        elif consumed and schedule["mode"] == "once":
+            if uses_proxy_tz:
+                all_targets = {str(p["id"]) for p in resolve_profiles(schedule)}
+                done_rows = conn.execute(
+                    "SELECT profile_id FROM schedule_profile_runs WHERE schedule_id=?",
+                    (schedule["id"],),
+                ).fetchall()
+                done_pids = {str(r["profile_id"]) for r in done_rows}
+                disable = all_targets.issubset(done_pids)
+            else:
+                disable = True
+        else:
+            disable = False
         updated = conn.execute(
             "UPDATE schedules SET last_run_at=COALESCE(?,last_run_at), last_result=?, "
             "enabled=CASE WHEN ? THEN 0 ELSE enabled END, updated_at=?, run_owner=0, version=version+1 "
@@ -718,19 +908,25 @@ def _finish_schedule(schedule: dict[str, Any], result: dict[str, Any], *, interr
             raise task_state.TaskConflict("定时任务结果写入失败，请核对后再运行")
 
 
-def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False) -> dict[str, Any]:
-    schedule = _claim_schedule(schedule, scheduled_only)
+def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    schedule, due_profile_ids = _claim_schedule(schedule, scheduled_only, now=now)
+    run_ts = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if now is not None else None
     try:
-        result = _execute_schedule(schedule)
+        result, executed_pids = _execute_schedule(schedule, target_profile_ids=due_profile_ids)
     except Exception:
         # Some actions may already have taken effect. Pause rather than re-running them.
         try:
-            _finish_schedule(schedule, {"ok": 0, "failed": 1, "summary": "执行中断，请核对后再启用"}, interrupted=True)
+            _finish_schedule(
+                schedule,
+                {"ok": 0, "failed": 1, "summary": "执行中断，请核对后再启用"},
+                interrupted=True,
+                run_ts=run_ts,
+            )
         except Exception:
             _log.exception("Failed to record interrupted state for schedule %s", schedule["id"])
         raise
     try:
-        _finish_schedule(schedule, result)
+        _finish_schedule(schedule, result, executed_profile_ids=executed_pids, run_ts=run_ts)
     except task_state.TaskConflict:
         raise
     except Exception:
@@ -779,41 +975,32 @@ def loop(stop_event: threading.Event) -> None:
         stop_event.wait(CHECK_INTERVAL)
 
 
-def next_run(schedule: dict[str, Any]) -> str | None:
-    """算出下一次触发时间（供前端展示）。"""
+def _next_run_in_tz(
+    schedule: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    tz: Any | None = None,
+    last_run_at: Any = None,
+    jitter_salt: str = "",
+) -> datetime | None:
     mode = str(schedule.get("mode") or "daily")
-    cfg = normalize_task_config(schedule.get("task_config"), str(schedule.get("action") or "launch"))
-    now = datetime.now().astimezone()
+    cur, eff_tz = _now_in_tz(now, tz)
 
     if mode == "once":
+        eff_last = schedule.get("last_run_at") if last_run_at is None else last_run_at
         run_at = str(cfg.get("run_at") or "").strip()
-        if not run_at or schedule.get("last_run_at"):
+        if not run_at or eff_last:
             return None
         try:
             dt = datetime.fromisoformat(run_at)
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=now.tzinfo)
-            return dt.isoformat()
+                dt = dt.replace(tzinfo=eff_tz)
+            else:
+                dt = dt.astimezone(eff_tz)
+            return dt
         except ValueError:
             return None
-
-    if mode == "interval":
-        minutes = int(schedule.get("interval_minutes") or 0)
-        if minutes <= 0:
-            return None
-        last = schedule.get("last_run_at") or schedule.get("created_at")
-        base = now
-        if last:
-            try:
-                base = datetime.fromisoformat(last)
-                if base.tzinfo is None:
-                    base = base.replace(tzinfo=now.tzinfo)
-            except ValueError:
-                base = now
-        candidate = base + timedelta(minutes=minutes)
-        if candidate <= now:
-            return now.isoformat()
-        return candidate.isoformat()
 
     weekdays = schedule.get("weekdays") or [1, 2, 3, 4, 5, 6, 7]
     if mode == "multi_time":
@@ -829,13 +1016,13 @@ def next_run(schedule: dict[str, Any]) -> str | None:
         if not parsed_slots:
             return None
         for offset in range(0, 8):
-            day_dt = now + timedelta(days=offset)
-            if day_dt.isoweekday() not in weekdays:
+            day_date = cur.date() + timedelta(days=offset)
+            if day_date.isoweekday() not in weekdays:
                 continue
             for h, m in parsed_slots:
-                cand = day_dt.replace(hour=h, minute=m, second=0, microsecond=0)
-                if cand > now:
-                    return cand.isoformat()
+                cand = datetime(day_date.year, day_date.month, day_date.day, h, m, tzinfo=eff_tz)
+                if cand > cur:
+                    return cand
         return None
 
     try:
@@ -843,16 +1030,64 @@ def next_run(schedule: dict[str, Any]) -> str | None:
     except (ValueError, AttributeError):
         return None
     jitter = int(cfg.get("jitter_minutes") or 0)
+    sched_id = str(schedule.get("id") or "")
+    seed_key = f"{sched_id}:{jitter_salt}" if jitter_salt else sched_id
     for offset in range(0, 8):
-        day_dt = now + timedelta(days=offset)
-        if day_dt.isoweekday() not in weekdays:
+        day_date = cur.date() + timedelta(days=offset)
+        if day_date.isoweekday() not in weekdays:
             continue
-        add_m = _daily_jitter_offset_minutes(str(schedule.get("id") or ""), day_dt.strftime("%Y-%m-%d"), jitter)
-        candidate = day_dt.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(minutes=add_m)
-        if candidate <= now:
+        add_m = _daily_jitter_offset_minutes(seed_key, day_date.strftime("%Y-%m-%d"), jitter)
+        candidate = datetime(day_date.year, day_date.month, day_date.day, hour, minute, tzinfo=eff_tz) + timedelta(minutes=add_m)
+        if candidate <= cur:
             continue
-        return candidate.isoformat()
+        return candidate
     return None
+
+
+def next_run(schedule: dict[str, Any], *, now: datetime | None = None) -> str | None:
+    """算出下一次触发时间（供前端展示，支持本机 / 跟随代理 / 指定固定时区）。"""
+    mode = str(schedule.get("mode") or "daily")
+    cfg = normalize_task_config(schedule.get("task_config"), str(schedule.get("action") or "launch"))
+    cur_local, _ = _now_in_tz(now, None)
+
+    if mode == "interval":
+        minutes = int(schedule.get("interval_minutes") or 0)
+        if minutes <= 0:
+            return None
+        last = schedule.get("last_run_at") or schedule.get("created_at")
+        base = cur_local
+        if last:
+            try:
+                base = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+                if base.tzinfo is None:
+                    base = base.replace(tzinfo=cur_local.tzinfo)
+                else:
+                    base = base.astimezone(cur_local.tzinfo)
+            except ValueError:
+                base = cur_local
+        candidate = base + timedelta(minutes=minutes)
+        if candidate <= cur_local:
+            return cur_local.isoformat()
+        return candidate.isoformat()
+
+    if _uses_proxy_timezone(schedule, cfg):
+        targets = resolve_profiles(schedule)
+        if targets:
+            run_map = _load_profile_last_runs(str(schedule.get("id") or ""))
+            earliest: datetime | None = None
+            for prof in targets:
+                pid = str(prof["id"])
+                tz_info = resolve_tzinfo(profile_timezone_name(prof))
+                cand = _next_run_in_tz(
+                    schedule, cfg, now=cur_local, tz=tz_info, last_run_at=run_map.get(pid, ""), jitter_salt=pid
+                )
+                if cand is not None and (earliest is None or cand < earliest):
+                    earliest = cand
+            return earliest.isoformat() if earliest is not None else None
+
+    tz_info = resolve_tzinfo(cfg.get("timezone")) if cfg.get("timezone_mode") == "custom" else None
+    cand = _next_run_in_tz(schedule, cfg, now=cur_local, tz=tz_info)
+    return cand.isoformat() if cand is not None else None
 
 
 def start(stop_event: threading.Event) -> threading.Thread:
