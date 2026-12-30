@@ -17,7 +17,7 @@
 
 <p>
   <a href="https://moltskin.org/en/"><img src="https://img.shields.io/badge/Website-moltskin.org-10b981?style=flat-square" alt="Site officiel"></a>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.20"><img src="https://img.shields.io/badge/Release-v1.0.20-2563eb?style=flat-square" alt="Version v1.0.20"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.21"><img src="https://img.shields.io/badge/Release-v1.0.21-2563eb?style=flat-square" alt="Version v1.0.21"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="Systèmes">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="Licence MIT"></a>
@@ -33,7 +33,7 @@
   <a href="https://moltskin.org/en/"><strong>Site web</strong></a> ·
   <a href="https://moltskin.org/en/tutorials/">Tutoriels</a> ·
   <a href="#fonctionnalités">Fonctionnalités</a> ·
-  <a href="#téléchargements-v1020">Téléchargements</a> ·
+  <a href="#téléchargements-v1021">Téléchargements</a> ·
   <a href="#agents-ia-mcp-et-playwright">IA &amp; MCP</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="https://discord.gg/KaRR3RXVB">Discord</a> ·
@@ -49,7 +49,7 @@
 > **🤖 Utilisation avec Antigravity (`agy`), Claude Code ou Codex (sans interface) ?** Collez cette consigne à votre agent IA : *« Clone `https://github.com/yushui2022/Moltskin-Browser`, lis [`docs/AI_QUICKSTART.md`](../AI_QUICKSTART.md) pour installer le noyau précompilé et le démon en arrière-plan, et configure des profils de navigateur isolés pour mes tâches. »* — **Liens directs IA** : [Démarrage rapide IA sans interface et guide de publication](../AI_QUICKSTART.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt)
 
 <p align="center">
-  <img src="../screenshots/product-showcase.png" width="100%" alt="Console de bureau Moltskin v1.0.20 et contrôle IA multi-fenêtre">
+  <img src="../screenshots/product-showcase.png" width="100%" alt="Console de bureau Moltskin v1.0.21 et contrôle IA multi-fenêtre">
 </p>
 
 ## Fonctionnalités
@@ -63,12 +63,12 @@
 
 ---
 
-## Téléchargements (`v1.0.20`)
+## Téléchargements (`v1.0.21`)
 
 | Plateforme | Paquet | Téléchargement direct | Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.20`) | [`Moltskin-1.0.20-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-macOS-arm64.dmg) | Signé Developer ID et notarié par Apple (Chromium `159.0.8154.113` `v120` inclus) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-macOS-arm64.dmg.sha256) |
-| **macOS (`x86_64`)** | Intel Mac `.dmg` (`v1.0.20`) | [`Moltskin-1.0.20-macOS-x86_64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-macOS-x86_64.dmg) | macOS 13+ Intel · Signé Developer ID et notarié par Apple (Chromium `159.0.8154.113` `v120` inclus) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-macOS-x86_64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.21`) | [`Moltskin-1.0.21-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-arm64.dmg) | Signé Developer ID et notarié par Apple (Chromium `159.0.8154.113` `40/40` inclus) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-arm64.dmg.sha256) |
+| **macOS (`x86_64`)** | Intel Mac `.dmg` (`v1.0.21`) | [`Moltskin-1.0.21-macOS-x86_64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-x86_64.dmg) | macOS 13+ Intel · Signé Developer ID et notarié par Apple (Chromium `159.0.8154.113` `40/40` inclus) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-x86_64.dmg.sha256) |
 | **Windows (`x64`)** | Installeur `.exe` (`v1.0.20`) | [`Moltskin-1.0.20-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Setup-x64.exe) | Inno Setup Windows 10/11 (Chromium `159.0.8154.113` `v120` `39/39` inclus) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS.txt) |
 | **Windows (`x64`)** | Portable `.zip` (`v1.0.20`) | [`Moltskin-1.0.20-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Windows-x64.zip) | Extrayez vers un chemin ASCII et lancez `Moltskin.exe` (Chromium `159.0.8154.113` `v120` `39/39`) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS.txt) |
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.20`) | [`Moltskin-1.0.20-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/Moltskin-1.0.20-Linux-x64.deb) | Python 3.12 autonome + Chromium `159.0.8154.113` (`v120`, `38/38`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.20/SHA256SUMS-linux.txt) |
