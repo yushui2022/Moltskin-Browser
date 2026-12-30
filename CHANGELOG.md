@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-- The Side Agent can use local `SKILL.md` folders across model providers. Scan a repository, enable individual skills, and use `$name` in chat to request one explicitly. Linked Markdown references load on demand.
+## 1.0.21 — 2026-12-30
+
+### Per-Proxy Pre-Proxy Chaining & UI Redesign, Google IP Geo/CN-Drift Cross-Check, Side Agent Reliability Overhaul, Multi-Platform Warmup, Proxy-Timezone Scheduling & macOS Intel Support (`PRs #205–#316`)
+
+- **Per-Proxy Pre-Proxy Chaining, Proxy UI Redesign & Google IP Intelligence (`Issues #314`, `PRs #295, #306, #315, #316`)**:
+  - **Per-Proxy Custom Pre-Proxy & Global Bypass (`#314`, `#315`)**: Added per-proxy relay overrides (`inherit`, `off`, `always`, `smart`) with encrypted custom relay URLs or proxy-pool node binding (`relay_proxy_id`), 16-hop cycle protection, `409` delete-in-use guard, non-mutating probe testing, and credential retention across mode switches.
+  - **Refined Proxy Page & Pre-Proxy Modals (`#316`)**: Unified the top network/pre-proxy route header into a single hairline-split card, rebuilt both global and per-proxy relay modals with live 4-node route previews, hairline strategy lists, segmented source switchers, dark-mode parity, and full 19-language i18n coverage.
+  - **Zero-Cost Google IP Geo & CN-Drift Channel (`#306`)**: Added free Google Search geolocation, CN-drift ("送中") detection, and CAPTCHA cross-check alongside IPinfo/Scamalytics.
+  - **SOCKS5-over-TLS (`socks5-tls://`) & `#remark` Parsing (`#295`)**: Added `socks5-tls` proxy support and trailing `#remark` preservation across imports and runtime bridges.
+- **Side Agent Stability Overhaul, OpenAI Responses, MCP Servers & Local Skills (`Issues #293`, `PRs #289–#292, #297–#305`)**:
+  - **4-Stage Side Agent Hardening (`#300–#305`)**: Hardened streaming tool calls across reasoning models & Anthropic replay, added `turn_gen` concurrency and disconnect state-machine guards, stabilized browser snap-ref & multi-tab tools, and fixed SSE parsing/UI races.
+  - **OpenAI `/v1/responses` Protocol (`#301`)**, **Operator-Configured MCP Servers (`#297`)**, **Configurable `max_tool_rounds` (5–100, default 40) (`#298`)**, and **Local `SKILL.md` Folder Loading (`#290`)** across providers with `$name` invocation and on-demand Markdown references.
+  - **Expanded Coding Agent Ecosystem (`#291`, `#292`)**: Added native skill/CLI onboarding for DeepSeek Harness (`dsh`), OpenCode, Gemini CLI, Cline, Claude Desktop, Pi, Oh My Pi (`omp`), Amp, Copilot CLI, Roo, Kilo, Kiro, Factory Droid, Kimi, and Goose.
+- **Multi-Platform Warmup & Proxy-Timezone Scheduling (`Issues #307–#309`, `PRs #310–#312`)**:
+  - Allowed one profile to run multiple social warmup templates concurrently across platforms without overwriting existing templates (`#311`).
+  - Added proxy/browser timezone-aware schedule triggers with per-profile tracking (`#312`) and plugin schedule action validation + toast z-index fixes (`#310`).
+- **Platform Reach, Reliability, Security & Architecture (`Issues #225–#237`, `PRs #219, #238, #242, #246, #250, #266–#285, #296, #313`)**:
+  - **macOS Intel (`x86_64`) Support (`#246`)**, **Windows Native Frameless WCO Panel Titlebar (`#219`)**, **Standalone Kernel CLI & Docs (`#242`)**, and **Opt-In LAN Access Toggle (`#296`)**.
+  - Resolved profile launch lock false-positives (`#225`, `#237`, `#250`), hardened core/runtime/plugin/frontend security boundaries, and modularized 20+ large Python/JS monoliths into cohesive packages (`#266–#285`).
 
 ## 1.0.20 — 2026-12-27
 
