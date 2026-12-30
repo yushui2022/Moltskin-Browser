@@ -107,12 +107,17 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
   const turnStartMs = performance.now();
   const stepEls = new Map();
 
-  const sealReasoningTimer = () => {
+  const sealReasoningTimer = ({ collapse = false, reset = false } = {}) => {
     if (reasoningEl && reasoningStartMs && !reasoningEl.dataset.timed) {
       reasoningEl.dataset.timed = "1";
       const sec = Math.max(0.1, (performance.now() - reasoningStartMs) / 1000).toFixed(1);
       const sum = reasoningEl.querySelector("summary");
       if (sum) sum.textContent = `思考过程 · ${sec}s`;
+    }
+    if (collapse && reasoningEl) reasoningEl.open = false;
+    if (reset) {
+      reasoningEl = null;
+      reasoningStartMs = 0;
     }
   };
 
@@ -208,8 +213,7 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
       } else if (ev.type === "text") {
         hasVisibleOutput = true;
         committed = true;
-        sealReasoningTimer();
-        if (reasoningEl) reasoningEl.open = false;
+        sealReasoningTimer({ collapse: true, reset: true });
         rawTextBuf += ev.delta || "";
         const targetTextEl = ensureTextEl();
         if (segIdx >= 0) {
@@ -220,7 +224,7 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
       } else if (ev.type === "step_start") {
         hasVisibleOutput = true;
         committed = true;
-        sealReasoningTimer();
+        sealReasoningTimer({ collapse: true, reset: true });
         resetTextSegment();
         markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
         const step = document.createElement("div");
@@ -323,6 +327,7 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
         hasVisibleOutput = true;
         committed = true;
         awaitingConfirm = true;
+        sealReasoningTimer({ collapse: true, reset: true });
         resetTextSegment();
         const gateProfs = Array.isArray(ev.profiles) && ev.profiles.length ? ev.profiles : (ev.profile ? [ev.profile] : []);
         if (ev.confirm_kind === "takeover") {
@@ -370,6 +375,7 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
       } else if (ev.type === "notice") {
         hasVisibleOutput = true;
         committed = true;
+        sealReasoningTimer({ collapse: true, reset: true });
         resetTextSegment();
         botContainer.appendChild(renderAgentNoticeEl(ev));
       } else if (ev.type === "error") {
@@ -452,7 +458,7 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
       botContainer.appendChild(errBox);
     }
   } finally {
-    sealReasoningTimer();
+    sealReasoningTimer({ collapse: false, reset: true });
     for (const [, step] of stepEls) {
       if (!step.classList.contains("ok") && !step.classList.contains("err")) {
         step.classList.add("err");

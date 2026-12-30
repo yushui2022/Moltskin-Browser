@@ -528,3 +528,66 @@ def test_openai_line_with_explicit_responses_url_probes_responses(data_dir, monk
     assert seen[0][0] == "https://relay.example/v1/responses"
     assert seen[0][1]["input"] == "ping"
 
+
+def test_responses_streams_reasoning_summary_and_reasoning_text_and_non_stream_fallback(endpoint):
+    requests, replies = endpoint
+    # 1. Streaming: summary parts with paragraph separator + reasoning_text delta
+    replies.append(
+        _sse(
+            {"type": "response.reasoning_summary_part.added", "part": {"type": "summary_text", "text": ""}},
+            {"type": "response.reasoning_summary_text.delta", "delta": "分析步骤一"},
+            {"type": "response.reasoning_summary_part.added", "part": {"type": "summary_text", "text": ""}},
+            {"type": "response.reasoning_summary_text.delta", "delta": "分析步骤二"},
+            {"type": "response.reasoning_text.delta", "delta": "（补充推演）"},
+            {"type": "response.output_text.delta", "delta": "最终结论"},
+            _completed(_message("最终结论")),
+        )
+    )
+    evs = list(
+        agent.stream_deepseek_completion(
+            [{"role": "user", "content": "test"}],
+            model=f"openai::{MODEL}",
+            api_key="",
+            cancel_event=threading.Event(),
+            reasoning_effort="high",
+        )
+    )
+    assert requests[0][1]["reasoning"] == {"effort": "high", "summary": "auto"}
+    assert "".join(e["delta"] for e in evs if e["type"] == "reasoning") == "分析步骤一\n\n分析步骤二（补充推演）"
+    assert "".join(e["delta"] for e in evs if e["type"] == "text") == "最终结论"
+
+    # 2. Non-streaming JSON fallback emits reasoning summary before assistant text
+    replies.append(
+        httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "reasoning",
+                        "id": "rs_ns",
+                        "summary": [
+                            {"type": "summary_text", "text": "第一段思考"},
+                            {"type": "summary_text", "text": "第二段思考"},
+                        ],
+                    },
+                    _message("非流式结果"),
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        )
+    )
+    ns_evs = list(
+        agent.stream_deepseek_completion(
+            [{"role": "user", "content": "test2"}],
+            model=f"openai::{MODEL}",
+            api_key="",
+            cancel_event=threading.Event(),
+            reasoning_effort="medium",
+        )
+    )
+    types_in_order = [e["type"] for e in ns_evs if e["type"] in ("reasoning", "text")]
+    assert types_in_order[0] == "reasoning" and types_in_order[-1] == "text"
+    assert "".join(e["delta"] for e in ns_evs if e["type"] == "reasoning") == "第一段思考\n\n第二段思考"
+    assert "".join(e["delta"] for e in ns_evs if e["type"] == "text") == "非流式结果"
+

@@ -127,7 +127,7 @@ def build_payload(
     if eff == "off":
         payload["reasoning"] = {"effort": "none"}
     elif eff in ("low", "medium", "high", "xhigh"):
-        payload["reasoning"] = {"effort": eff}
+        payload["reasoning"] = {"effort": eff, "summary": "auto"}
     if tools:
         # Chat schemas have optional properties. Keep their non-strict default.
         payload["tools"] = [{"type": "function", "strict": False, **tool["function"]} for tool in tools]
@@ -194,6 +194,7 @@ def stream_response(
 ) -> Iterator[dict[str, Any]]:
     provider = target["provider_name"]
     text_parts: list[str] = []
+    reasoning_parts: list[str] = []
     for event in _events(resp, cancel_event):
         if not isinstance(event, dict):
             raise AgentError(f"{provider} Responses 返回了无效事件")
@@ -201,8 +202,13 @@ def stream_response(
         if kind in ("response.output_text.delta", "response.refusal.delta") and event.get("delta"):
             text_parts.append(event["delta"])
             yield {"type": "text", "delta": event["delta"]}
-        elif kind == "response.reasoning_summary_text.delta" and event.get("delta"):
+        elif kind in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta") and event.get("delta"):
+            reasoning_parts.append(event["delta"])
             yield {"type": "reasoning", "delta": event["delta"]}
+        elif kind == "response.reasoning_summary_part.added":
+            if reasoning_parts and not reasoning_parts[-1].endswith("\n"):
+                reasoning_parts.append("\n\n")
+                yield {"type": "reasoning", "delta": "\n\n"}
         elif kind in (
             "response.completed",
             "response.failed",
@@ -231,6 +237,21 @@ def stream_response(
     if not isinstance(output, list):
         raise AgentError(f"{provider} Responses 返回了无效的 output")
     calls = _completed_calls(output)
+    if not reasoning_parts:
+        for item in output:
+            if not isinstance(item, dict) or item.get("type") != "reasoning":
+                continue
+            blocks = [b for b in (item.get("summary") or []) if isinstance(b, dict)]
+            if not blocks:
+                blocks = [b for b in (item.get("content") or []) if isinstance(b, dict)]
+            for part in blocks:
+                r_text = part.get("text")
+                if isinstance(r_text, str) and r_text:
+                    if reasoning_parts and not reasoning_parts[-1].endswith("\n"):
+                        reasoning_parts.append("\n\n")
+                        yield {"type": "reasoning", "delta": "\n\n"}
+                    reasoning_parts.append(r_text)
+                    yield {"type": "reasoning", "delta": r_text}
     if not text_parts:
         for item in output:
             if item.get("type") == "message":

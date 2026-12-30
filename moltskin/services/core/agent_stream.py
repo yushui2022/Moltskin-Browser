@@ -210,11 +210,14 @@ _THINKING_BUDGET_BY_EFFORT: dict[str, int] = {
     "xhigh": 24576,
 }
 _REASONING_PAYLOAD_KEYS = ("reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget")
+_REASONING_SUMMARY_ERR_TOKENS = ("summary", "summaries", "verified")
 _REASONING_ERR_TOKENS = (
     "reasoning",
     "thinking",
     "effort",
     "budget",
+    "summary",
+    "summaries",
     "xhigh",
     "unknown",
     "unrecognized",
@@ -283,6 +286,7 @@ def _apply_openai_reasoning_effort(
             if "reasoner" not in low_model:
                 payload["thinking"] = {"type": "disabled"}
         else:
+            payload["thinking"] = {"type": "enabled"}
             payload["reasoning_effort"] = "high" if eff == "xhigh" else eff
         return
 
@@ -508,6 +512,28 @@ def _coerce_text_content(val: Any) -> str:
                 txt = item.get("text") if isinstance(item.get("text"), str) else item.get("content")
                 if isinstance(txt, str):
                     parts.append(txt)
+        return "".join(parts)
+    return ""
+
+
+def _extract_reasoning_delta(delta: dict[str, Any]) -> str:
+    direct = _coerce_text_content(
+        delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking")
+    )
+    if direct:
+        return direct
+    details = delta.get("reasoning_details")
+    if isinstance(details, list):
+        parts: list[str] = []
+        for item in details:
+            if not isinstance(item, dict):
+                continue
+            dtype = str(item.get("type") or "").lower()
+            if "encrypted" in dtype:
+                continue
+            txt = item.get("text") if isinstance(item.get("text"), str) else item.get("summary")
+            if isinstance(txt, str) and txt:
+                parts.append(txt)
         return "".join(parts)
     return ""
 
@@ -805,7 +831,12 @@ def stream_deepseek_completion(
 
     raw_tools = get_active_agent_tools()
     tools = _prepare_openai_tools(raw_tools, provider=target["provider"], base_url=target["base_url"]) if raw_tools else []
-    clean_messages = chat_messages(messages, target)
+    eff_reasoning = (reasoning_effort or "auto").strip().lower()
+    deepseek_thinking_enabled = (
+        (target["provider"] == "deepseek" or "api.deepseek.com" in (target["base_url"] or "").lower())
+        and eff_reasoning in ("low", "medium", "high", "xhigh")
+    )
+    clean_messages = chat_messages(messages, target, thinking_enabled=deepseek_thinking_enabled)
     chat_urls = _candidate_openai_chat_urls(target["base_url"])
     is_responses_proto = target["protocol"] == "responses"
     responses_url = agent_responses.preferred_url(target, messages, chat_urls) if (tools or is_responses_proto) else ""
@@ -867,9 +898,7 @@ def stream_deepseek_completion(
             return
         chat_context.add_delta(delta)
 
-        r_delta = _coerce_text_content(
-            delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking")
-        )
+        r_delta = _extract_reasoning_delta(delta)
         if r_delta:
             reasoning_parts.append(r_delta)
             yield {"type": "reasoning", "delta": r_delta}
@@ -1064,7 +1093,23 @@ def stream_deepseek_completion(
                                     target, messages, tools, reasoning_effort=reasoning_effort
                                 )
                                 continue
-                            # Graceful downgrade: xhigh -> high when upstream only accepts up to high
+                            # Graceful strip (1): unverified OpenAI orgs or relays rejecting reasoning.summary
+                            if (
+                                resp.status_code == 400
+                                and "_stripped_reasoning_summary" not in stripped_compat_keys
+                                and isinstance(payload.get("reasoning"), dict)
+                                and "summary" in payload["reasoning"]
+                                and any(tok in low_msg for tok in _REASONING_SUMMARY_ERR_TOKENS)
+                            ):
+                                stripped_compat_keys.add("_stripped_reasoning_summary")
+                                new_reasoning = {k: v for k, v in payload["reasoning"].items() if k != "summary"}
+                                if new_reasoning:
+                                    payload["reasoning"] = new_reasoning
+                                else:
+                                    payload.pop("reasoning", None)
+                                urls.insert(0, url)
+                                continue
+                            # Graceful downgrade (2): xhigh -> high when upstream only accepts up to high
                             if (
                                 resp.status_code == 400
                                 and "_downgraded_xhigh" not in stripped_compat_keys
@@ -1081,7 +1126,38 @@ def stream_deepseek_completion(
                                     payload["reasoning"] = {**payload["reasoning"], "effort": "high"}
                                 urls.insert(0, url)
                                 continue
-                            # Graceful strip: non-reasoning models/relays reject reasoning params with HTTP 400
+                            # Graceful strip (3): generic reasoning error on Responses -> drop summary first, keep effort
+                            if (
+                                resp.status_code == 400
+                                and "_stripped_reasoning_summary" not in stripped_compat_keys
+                                and isinstance(payload.get("reasoning"), dict)
+                                and "summary" in payload["reasoning"]
+                                and any(tok in low_msg for tok in _REASONING_ERR_TOKENS)
+                            ):
+                                stripped_compat_keys.add("_stripped_reasoning_summary")
+                                new_reasoning = {k: v for k, v in payload["reasoning"].items() if k != "summary"}
+                                if new_reasoning:
+                                    payload["reasoning"] = new_reasoning
+                                else:
+                                    payload.pop("reasoning", None)
+                                urls.insert(0, url)
+                                continue
+                            # Graceful strip (4): DeepSeek / Volcengine combo thinking + reasoning_effort -> keep one before stripping both
+                            if (
+                                resp.status_code == 400
+                                and "_stripped_combo_reasoning_effort" not in stripped_compat_keys
+                                and "thinking" in payload
+                                and "reasoning_effort" in payload
+                                and any(tok in low_msg for tok in _REASONING_ERR_TOKENS)
+                            ):
+                                stripped_compat_keys.add("_stripped_combo_reasoning_effort")
+                                if "thinking" in low_msg and "reasoning_effort" not in low_msg:
+                                    payload.pop("thinking", None)
+                                else:
+                                    payload.pop("reasoning_effort", None)
+                                urls.insert(0, url)
+                                continue
+                            # Graceful strip (5): non-reasoning models/relays reject reasoning params with HTTP 400
                             if (
                                 resp.status_code == 400
                                 and "_reasoning" not in stripped_compat_keys
@@ -1236,6 +1312,12 @@ def stream_deepseek_completion(
         usage_in or _estimate_tokens(clean_messages),
         usage_out or _estimate_tokens(assistant_msg),
     )
-    chat_context.attach(assistant_msg, target, valid_slots, reasoning_parts)
+    chat_context.attach(
+        assistant_msg,
+        target,
+        valid_slots,
+        reasoning_parts,
+        thinking_enabled=deepseek_thinking_enabled,
+    )
     yield {"type": "_assistant_done", "message": assistant_msg}
 

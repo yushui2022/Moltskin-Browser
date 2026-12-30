@@ -402,7 +402,9 @@ def test_reasoning_effort_wire_mapping_and_http_400_graceful_fallback(data_dir, 
     p_off = agent_responses.build_payload(target_resp, [{"role": "user", "content": "hi"}], [], reasoning_effort="off")
     assert p_off["reasoning"] == {"effort": "none"}
     p_xh = agent_responses.build_payload(target_resp, [{"role": "user", "content": "hi"}], [], reasoning_effort="xhigh")
-    assert p_xh["reasoning"] == {"effort": "xhigh"}
+    assert p_xh["reasoning"] == {"effort": "xhigh", "summary": "auto"}
+    p_hi = agent_responses.build_payload(target_resp, [{"role": "user", "content": "hi"}], [], reasoning_effort="high")
+    assert p_hi["reasoning"] == {"effort": "high", "summary": "auto"}
 
     # 2. Anthropic payload mapping (budget_tokens + bumped max_tokens + disabled)
     anth_auto = agent_stream._build_anthropic_request_payload([{"role": "user", "content": "hi"}], "claude-sonnet-4", reasoning_effort="auto")
@@ -427,7 +429,16 @@ def test_reasoning_effort_wire_mapping_and_http_400_graceful_fallback(data_dir, 
 
     p_ds: dict[str, Any] = {}
     agent_stream._apply_openai_reasoning_effort(p_ds, "medium", provider="deepseek", base_url="https://api.deepseek.com", model="deepseek-chat")
-    assert p_ds == {"reasoning_effort": "medium"}
+    assert p_ds == {"thinking": {"type": "enabled"}, "reasoning_effort": "medium"}
+    p_ds_xh: dict[str, Any] = {}
+    agent_stream._apply_openai_reasoning_effort(p_ds_xh, "xhigh", provider="deepseek", base_url="https://api.deepseek.com", model="deepseek-chat")
+    assert p_ds_xh == {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}
+    p_ds_off: dict[str, Any] = {}
+    agent_stream._apply_openai_reasoning_effort(p_ds_off, "off", provider="deepseek", base_url="https://api.deepseek.com", model="deepseek-chat")
+    assert p_ds_off == {"thinking": {"type": "disabled"}}
+    p_ds_reasoner_off: dict[str, Any] = {}
+    agent_stream._apply_openai_reasoning_effort(p_ds_reasoner_off, "off", provider="deepseek", base_url="https://api.deepseek.com", model="deepseek-reasoner")
+    assert p_ds_reasoner_off == {}
 
     p_gem: dict[str, Any] = {}
     agent_stream._apply_openai_reasoning_effort(p_gem, "xhigh", provider="gemini", base_url="https://generativelanguage.googleapis.com/v1beta/openai", model="gemini-2.5-pro")
@@ -451,6 +462,9 @@ def test_reasoning_effort_wire_mapping_and_http_400_graceful_fallback(data_dir, 
 
         def read(self):
             return self._body
+
+        def json(self):
+            return json.loads(self._body.decode("utf-8"))
 
         def iter_lines(self):
             return iter(self._body.decode("utf-8").splitlines())
@@ -574,5 +588,184 @@ def test_frontend_unlimited_rounds_settings_and_reasoning_slider_contracts():
     assert "#sAgentReasoningChips" in settings_js
     assert "max_tool_rounds: agentState.maxToolRounds" in agent_js
     assert "reasoning_effort: agentState.reasoningEffort" in agent_js
+    assert "sealReasoningTimer({ collapse: true, reset: true })" in agent_js
     assert ".ag-rs-rail" in agent_css
     assert ".ag-rs-thumb" in agent_css
+
+
+def test_responses_summary_unverified_org_and_deepseek_combo_http_400_fallbacks(data_dir, monkeypatch):
+    """Verify staged 400 fallback preserves reasoning.effort when summary is rejected and keeps DeepSeek thinking when reasoning_effort is rejected."""
+    import threading
+    from moltskin.services.core.agent_tool_context import chat_messages
+
+    db.init_db()
+
+    class _FakeStreamResp:
+        def __init__(self, status_code: int, body: str, ctype: str = "application/json", url: str = "https://api.openai.com/v1/responses"):
+            self.status_code = status_code
+            self._body = body.encode("utf-8")
+            self.headers = {"content-type": ctype}
+            self.url = url
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self._body
+
+        def json(self):
+            return json.loads(self._body.decode("utf-8"))
+
+        def iter_lines(self):
+            return iter(self._body.decode("utf-8").splitlines())
+
+    # 1. OpenAI Responses: unverified org rejects reasoning.summary -> strips ONLY summary, keeps effort="xhigh"!
+    resp_payloads: list[dict[str, Any]] = []
+
+    class _FakeResponsesClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, method, url, headers=None, json=None):
+            resp_payloads.append(dict(json or {}))
+            if len(resp_payloads) == 1:
+                return _FakeStreamResp(
+                    400,
+                    '{"error":{"message":"Invalid reasoning.effort: xhigh is not supported"}}',
+                    url=url,
+                )
+            if len(resp_payloads) == 2:
+                return _FakeStreamResp(
+                    400,
+                    '{"error":{"message":"Your organization must be verified to generate reasoning summaries."}}',
+                    url=url,
+                )
+            return _FakeStreamResp(
+                200,
+                '{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"摘要降级后成功"}]}]}',
+                url=url,
+            )
+
+    monkeypatch.setattr(
+        agent_stream,
+        "resolve_model_target",
+        lambda model, fallback_api_key="": {
+            "provider": "openai",
+            "provider_name": "OpenAI",
+            "protocol": "responses",
+            "base_url": "https://api.openai.com/v1",
+            "model": "gpt-6.3-astra",
+            "api_key": "sk-test",
+        },
+    )
+    monkeypatch.setattr(agent_stream, "get_active_agent_tools", lambda: [])
+    monkeypatch.setattr(httpx, "Client", _FakeResponsesClient)
+
+    evs = list(
+        agent_stream.stream_deepseek_completion(
+            [{"role": "user", "content": "hi"}],
+            model="openai::gpt-6.3-astra",
+            api_key="sk-test",
+            cancel_event=threading.Event(),
+            reasoning_effort="xhigh",
+        )
+    )
+    assert len(resp_payloads) == 3
+    assert resp_payloads[0]["reasoning"] == {"effort": "xhigh", "summary": "auto"}
+    assert resp_payloads[1]["reasoning"] == {"effort": "high", "summary": "auto"}
+    assert resp_payloads[2]["reasoning"] == {"effort": "high"}
+    assert any(e.get("type") == "text" and "摘要降级后成功" in e.get("delta", "") for e in evs)
+
+    # 2. DeepSeek: combo thinking + reasoning_effort -> if upstream rejects reasoning_effort, keep thinking: enabled!
+    ds_payloads: list[dict[str, Any]] = []
+
+    class _FakeDeepSeekClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, method, url, headers=None, json=None):
+            ds_payloads.append(dict(json or {}))
+            if len(ds_payloads) == 1:
+                return _FakeStreamResp(
+                    400,
+                    '{"error":{"message":"Unknown parameter: reasoning_effort"}}',
+                    url=url,
+                )
+            return _FakeStreamResp(
+                200,
+                '{"choices":[{"message":{"reasoning_content":"先分析再作答","content":"深度思考完成"},"finish_reason":"stop"}]}',
+                url=url,
+            )
+
+    monkeypatch.setattr(
+        agent_stream,
+        "resolve_model_target",
+        lambda model, fallback_api_key="": {
+            "provider": "deepseek",
+            "provider_name": "DeepSeek",
+            "protocol": "openai",
+            "base_url": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "api_key": "sk-test",
+        },
+    )
+    monkeypatch.setattr(httpx, "Client", _FakeDeepSeekClient)
+
+    ds_evs = list(
+        agent_stream.stream_deepseek_completion(
+            [{"role": "user", "content": "hi"}],
+            model="deepseek::deepseek-chat",
+            api_key="sk-test",
+            cancel_event=threading.Event(),
+            reasoning_effort="high",
+        )
+    )
+    assert len(ds_payloads) == 2
+    assert ds_payloads[0]["thinking"] == {"type": "enabled"}
+    assert ds_payloads[0]["reasoning_effort"] == "high"
+    assert ds_payloads[1]["thinking"] == {"type": "enabled"}
+    assert "reasoning_effort" not in ds_payloads[1]
+    assert any(e.get("type") == "reasoning" and "先分析再作答" in e.get("delta", "") for e in ds_evs)
+    assert any(e.get("type") == "text" and "深度思考完成" in e.get("delta", "") for e in ds_evs)
+
+    # 3. Reloaded DeepSeek tool-call history gets reasoning_content="" when thinking_enabled=True
+    reloaded_history = [
+        {"role": "user", "content": "查一下"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "list_profiles", "arguments": "{}"}}],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "[]"},
+    ]
+    ds_target = {"provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-chat"}
+    wire_off = chat_messages(reloaded_history, ds_target, thinking_enabled=False)
+    assert "reasoning_content" not in wire_off[1]
+    wire_on = chat_messages(reloaded_history, ds_target, thinking_enabled=True)
+    assert wire_on[1]["reasoning_content"] == ""
+
+    # 4. OpenRouter reasoning_details streams text/summary without leaking encrypted payloads
+    assert agent_stream._extract_reasoning_delta(
+        {
+            "reasoning_details": [
+                {"type": "reasoning.encrypted", "data": "secret-opaque"},
+                {"type": "reasoning.summary", "summary": "步骤一"},
+                {"type": "reasoning.text", "text": "：检查参数"},
+            ]
+        }
+    ) == "步骤一：检查参数"

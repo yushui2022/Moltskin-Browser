@@ -32,7 +32,12 @@ def source_key(target: dict[str, str]) -> tuple[str, str, str]:
     return target["provider"], target["base_url"], target["model"]
 
 
-def chat_messages(messages: list[dict[str, Any]], target: dict[str, str]) -> list[dict[str, Any]]:
+def chat_messages(
+    messages: list[dict[str, Any]],
+    target: dict[str, str],
+    *,
+    thinking_enabled: bool = False,
+) -> list[dict[str, Any]]:
     """Attach opaque state only to the original provider's own wire messages.
 
     For historical tool-call turns reloaded from SQLite (where ``_chat_context`` was
@@ -41,7 +46,7 @@ def chat_messages(messages: list[dict[str, Any]], target: dict[str, str]) -> lis
     continued conversation with HTTP 400.
     """
     source = source_key(target)
-    needs_reasoning_reload = _requires_reasoning_content(target.get("model", ""))
+    needs_reasoning_reload = thinking_enabled or _requires_reasoning_content(target.get("model", ""))
     needs_gemini_sig_reload = _is_gemini_thought_sig_target(target)
     wire = []
     for msg in messages:
@@ -123,11 +128,13 @@ class ChatToolContext:
         target: dict[str, str],
         call_indices: list[int],
         reasoning_parts: list[str],
+        *,
+        thinking_enabled: bool = False,
     ) -> None:
         fields: dict[str, Any] = {key: "".join(parts) for key, parts in self._parts.items()}
         if self._details:
             fields["reasoning_details"] = self._details
-        if _requires_reasoning_content(target["model"]):
+        if thinking_enabled or _requires_reasoning_content(target["model"]):
             if reasoning_parts:
                 fields.setdefault("reasoning_content", "".join(reasoning_parts))
             elif message.get("tool_calls"):
