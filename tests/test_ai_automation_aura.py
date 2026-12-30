@@ -36,7 +36,6 @@ def test_agent_monitor_browser_tools_cover_all_page_and_automation_tools():
         "compare_windows_snapshots",
         "warmup_profile",
         "run_browser_steps",
-        "run_scrape",
         "read_verification_code",
     }
     missing = sorted(expected - listed)
@@ -208,9 +207,8 @@ def test_automation_active_status_only_and_passive_exclusions(api):
         assert set(res_run["items"][0].keys()) == {"id", "status", "updated_at"}
         assert res_run["automation_active_ids"] == [pid]
 
-        # run_scrape resolves profile by ID and by exact name
-        assert agent_common._extract_target_profile_ids("run_scrape", {"profile": pid}) == [pid]
-        assert agent_common._extract_target_profile_ids("run_scrape", {"profile": "Aura-Test-Win"}) == [pid]
-        assert agent_common._extract_target_profile_ids("run_scrape", {"platform": "x", "action": "search"}) == []
+        # browser tools resolve profile_id cleanly
+        assert agent_common._extract_target_profile_ids("click_element", {"profile_id": pid}) == [pid]
+        assert agent_common._extract_target_profile_ids("batch_dispatch_windows", {"tasks": [{"profile_id": pid}]}) == [pid]
     finally:
         memory_governor.clear_agent_control(pid)

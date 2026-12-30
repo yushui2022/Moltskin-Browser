@@ -14,8 +14,6 @@ READ_ONLY_TOOLS = frozenset(
         "read_window_memory",
         "save_window_memory",
         "load_skill",
-        "search_scrape_endpoints",
-        "run_scrape",
         "export_data_table",
         "create_profile",
         "list_calendar_posts",
@@ -25,8 +23,6 @@ READ_ONLY_TOOLS = frozenset(
         "ai_web_check_window",
         "ecommerce_dashboard",
         "ecommerce_preflight_store",
-        "scraper_dashboard",
-        "scraper_site_cli_directory",
         "social_analytics_summary",
         "social_list_warmup_plans",
     }
@@ -151,7 +147,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "可用技能目录中的名称，如 data-scrape"},
+                    "name": {"type": "string", "description": "可用技能目录中的名称，如 social-ops"},
                     "reference": {"type": "string", "description": "可选，技能中的 Markdown 链接，如 references/guide.md、../同级技能名/references/guide.md 或 ../同级技能名/SKILL.md。仅支持已启用的技能。"},
                     "offset": {"type": "integer", "minimum": 0, "description": "续读时传入上次返回的 next_offset"},
                 },
@@ -162,44 +158,8 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "search_scrape_endpoints",
-            "description": "在「采集接口市场」里查找可用的数据采集接口（覆盖 YouTube/TikTok/Instagram/X/Reddit/Amazon/Facebook 等 11 个平台、185 个接口）。按平台、类型或关键词筛选，最多返回 15 条，返回每个接口的 action、是否需要参数、登录要求。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "可选：关键词，如 字幕、粉丝、评论、热榜、商品"},
-                    "platform": {"type": "string", "description": "可选：平台，如 youtube、tiktok、instagram、reddit、amazon、facebook、threads、hn、github"},
-                    "category": {"type": "string", "description": "可选：类型 key，如 search、trending、user_info、post、comment、transcript、shop、jobs、hashtag、live、ads、relation、utility"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 15},
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "run_scrape",
-            "description": "运行一个采集接口并返回结构化结果（先用 search_scrape_endpoints 确认 platform 与 action）。需要浏览器的接口在没有已记住的采集窗口时，会返回 needs_window_choice 和候选窗口：此时必须先问用户用哪个窗口或新建，不要自己替用户选。遇到登录墙、验证码或限流会返回提示，必须停止并告知用户，不要重试或绕过。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "platform": {"type": "string"},
-                    "action": {"type": "string"},
-                    "query": {"type": "string", "description": "关键词 / @账号 / 链接 / ID，视接口而定"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 30, "description": "默认 8"},
-                    "profile": {"type": "string", "description": "可选：用户选定的采集窗口名称。不填时：若已记住采集窗口就直接用，否则会返回候选窗口让你先问用户（公共直连接口不需要窗口）"},
-                    "new_window": {"type": "boolean", "description": "用户选择新建采集窗口时设为 true：使用（必要时创建）名为「数据采集」的共用窗口"},
-                    "allow_account_window": {"type": "boolean", "description": "仅当用户明确同意使用绑定了社媒账号的运营窗口时才设为 true"},
-                },
-                "required": ["platform", "action"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "export_data_table",
-            "description": "将任意结构化数据渲染为对话内的交互式数据卡片，提供表格预览、JSON 视图以及一键导出 Excel (.xlsx) / CSV / JSON / Markdown 文件。无论数据来自 run_scrape、run_browser_steps 手动抓取还是你的整理汇总，只要用户需要表格、Excel、CSV 或 JSON 导出，必须调用此工具（切勿回复无法生成 .xlsx 或只贴纯文本 CSV）。",
+            "description": "将任意结构化数据渲染为对话内的交互式数据卡片，提供表格预览、JSON 视图以及一键导出 Excel (.xlsx) / CSV / JSON / Markdown 文件。无论数据来自 run_browser_steps 页面读取还是你的整理汇总，只要用户需要表格、Excel、CSV 或 JSON 导出，必须调用此工具（切勿回复无法生成 .xlsx 或只贴纯文本 CSV）。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -223,14 +183,13 @@ AGENT_TOOLS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "新窗口名称，例如 亚马逊采集-新窗"},
+                    "name": {"type": "string", "description": "新窗口名称，例如 独立调研窗口"},
                     "module": {
                         "type": "string",
-                        "enum": ["scraper", "social", "ai_web", "ecommerce"],
-                        "description": "所属模块，默认 scraper（数据采集）",
+                        "enum": ["social", "ai_web", "ecommerce"],
+                        "description": "所属模块，默认 social（社媒运营）",
                     },
                     "startup_url": {"type": "string", "description": "可选：窗口启动页网址"},
-                    "allow_collect": {"type": "boolean", "description": "是否同时允许直接用于数据采集（默认 true）"},
                     "force_new": {"type": "boolean", "description": "默认 false；仅当用户明确要求在已有同平台运行窗口之外再新建第二个窗口时传 true"},
                 },
                 "required": ["name"],

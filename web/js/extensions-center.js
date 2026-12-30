@@ -89,14 +89,12 @@ function renderAppPlugins() {
     ai_accounts: "layers",
     ai_web: "nav-shield",
     ecommerce: "nav-store",
-    scraper: "nav-bolt",
     social: "nav-post-cal",
   };
   const pluginTint = {
     ai_accounts: "#7c3aed",
     ai_web: "#2563eb",
     ecommerce: "#ea580c",
-    scraper: "#0d9488",
     social: "#db2777",
   };
   grid.innerHTML = list.map((p) => {

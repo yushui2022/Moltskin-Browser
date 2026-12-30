@@ -114,7 +114,7 @@ def index_prompt() -> str:
 
 
 WORKSPACE_LABELS = {
-    "base": "基础环境", "social": "社媒运营", "ai_web": "AI 网页", "ecommerce": "跨境电商", "scraper": "数据采集", "sales": "销售与获客",
+    "base": "基础环境", "social": "社媒运营", "ai_web": "AI 网页", "ecommerce": "跨境电商", "sales": "销售与获客",
 }
 
 
@@ -129,10 +129,7 @@ def workspace_hint(workspace: str) -> str:
     if primary:
         lines.append("优先考虑技能：" + "、".join(f"`{n}`" for n in primary) + "。")
     lines.append(
-        "用户的请求可能跨模块（例如在社媒运营里要采集数据、在基础环境里要查账号），此时直接 `load_skill` 对应技能即可，不必让用户切换工作台。"
-    )
-    lines.append(
-        "数据采集：需要浏览器的接口，调用 `run_scrape` 即可，系统会在采集前弹出卡片让用户选窗口（已有窗口或新建「数据采集」），不要自己指定窗口，也不要用文字提问。公共直连接口不需要窗口。"
+        "用户的请求可能跨模块（例如在基础环境里要查社媒账号或电商店铺），此时直接 `load_skill` 对应技能即可，不必让用户切换工作台。"
     )
     return "\n".join(lines)
 

@@ -27,7 +27,19 @@
     "中止任务": "Stop task",
     "已排队": "Queued",
     "立即改发": "Send now",
-    "取消排队指令": "Cancel queued prompt"
+    "取消排队指令": "Cancel queued prompt",
+    "低": "Low",
+    "中": "Medium",
+    "高": "High",
+    "极高": "Max",
+    "思考": "Thinking",
+    "无限轮 · 默认": "Unlimited · Default",
+    "自定义 (0=无限)": "Custom (0 = Unlimited)",
+    "自定义轮次上限（0 表示无限轮）": "Custom round limit (0 for unlimited)",
+    "默认推理强度": "Default reasoning effort",
+    "思考深度（自动跟随模型默认，点击或滑动调节）": "Thinking depth (follows model default; click or drag to adjust)",
+    "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Controls reasoning depth for thinking models (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3, etc.); also adjustable via the side chat slider.",
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Unlimited by default (rolling context compaction prevents OOM; repeated failures or loops still auto-halt). Enter 0 for unlimited or set a cap of 5–500 rounds."
   },
   "static": {
     "! 固定 IP 锁": "! Static IP Lock",

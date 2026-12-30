@@ -6,7 +6,7 @@ import sqlite3
 from typing import Iterable
 
 
-PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper", "ai_accounts", "sales")
+PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "ai_accounts", "sales")
 
 
 def valid_profile_modules() -> tuple[str, ...]:
@@ -83,8 +83,6 @@ def infer_profile_module(name: str, platforms: str, username: str, group_name: s
         return "ecommerce"
     if plats & _MODULE_AI or label.startswith("ai ") or "防封稳定" in label:
         return "ai_web"
-    if str(name).lower().startswith("cli-") or name == "数据采集" or "采集" in group_name:
-        return "scraper"
     if plats & _MODULE_SOCIAL or username:
         return "social"
     return ""

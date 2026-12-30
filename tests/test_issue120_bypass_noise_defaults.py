@@ -21,7 +21,7 @@ def _api(data_dir):
 def test_issue120_agent_create_profile_follows_global_noise_defaults(data_dir):
     with _api(data_dir) as api:
         # Default stealth tier: Canvas/Audio noise off.
-        c1 = agent.execute_agent_tool("create_profile", {"name": "AI-Noise-Default", "module": "scraper"})
+        c1 = agent.execute_agent_tool("create_profile", {"name": "AI-Noise-Default", "module": "social"})
         pid1 = c1["result"]["profile"]["id"]
         p1 = api.get(f"/api/v1/profiles/{pid1}").raise_for_status().json()["data"]
         assert p1["chromium_canvas_noise"] is False
@@ -38,7 +38,7 @@ def test_issue120_agent_create_profile_follows_global_noise_defaults(data_dir):
                 }
             },
         ).raise_for_status()
-        c2 = agent.execute_agent_tool("create_profile", {"name": "AI-Noise-Isolation", "module": "scraper"})
+        c2 = agent.execute_agent_tool("create_profile", {"name": "AI-Noise-Isolation", "module": "social"})
         pid2 = c2["result"]["profile"]["id"]
         p2 = api.get(f"/api/v1/profiles/{pid2}").raise_for_status().json()["data"]
         assert p2["chromium_canvas_noise"] is True

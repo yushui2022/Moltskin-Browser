@@ -24,36 +24,36 @@ def _make(api, name, **extra):
 
 def test_module_is_saved_returned_filterable_and_validated(api):
     a = _make(api, "社媒甲", module="social")
-    b = _make(api, "采集乙", module="scraper")
+    b = _make(api, "电商乙", module="ecommerce")
     c = _make(api, "未选丙")
-    d = _make(api, "双模块丁", modules=["scraper", "social"])
-    assert (a["module"], b["module"], c["module"], d["module"]) == ("social", "scraper", "", "social,scraper")
-    assert (a["modules"], b["modules"], c["modules"], d["modules"]) == (["social"], ["scraper"], [], ["social", "scraper"])
+    d = _make(api, "双模块丁", modules=["ecommerce", "social"])
+    assert (a["module"], b["module"], c["module"], d["module"]) == ("social", "ecommerce", "", "social,ecommerce")
+    assert (a["modules"], b["modules"], c["modules"], d["modules"]) == (["social"], ["ecommerce"], [], ["social", "ecommerce"])
 
     items = {p["name"]: p["modules"] for p in api.get("/api/v1/profiles?page_size=200").json()["data"]["items"]}
-    assert items == {"社媒甲": ["social"], "采集乙": ["scraper"], "未选丙": [], "双模块丁": ["social", "scraper"]}
+    assert items == {"社媒甲": ["social"], "电商乙": ["ecommerce"], "未选丙": [], "双模块丁": ["social", "ecommerce"]}
 
     assert api.post("/api/v1/profiles", json={"name": "坏模块", "headless": True, "module": "nope"}).status_code == 422
     assert api.post("/api/v1/profiles", json={"name": "坏多选", "headless": True, "modules": ["social", "nope"]}).status_code == 422
 
     # module-only PATCH must persist (both single string and multi-select list)
-    patched = api.patch(f"/api/v1/profiles/{c['id']}", json={"modules": ["ecommerce", "scraper"]}).json()["data"]
-    assert patched["module"] == "ecommerce,scraper"
-    assert patched["modules"] == ["ecommerce", "scraper"]
-    assert api.get(f"/api/v1/profiles/{c['id']}").json()["data"]["modules"] == ["ecommerce", "scraper"]
+    patched = api.patch(f"/api/v1/profiles/{c['id']}", json={"modules": ["ecommerce", "ai_web"]}).json()["data"]
+    assert patched["module"] == "ai_web,ecommerce"
+    assert patched["modules"] == ["ai_web", "ecommerce"]
+    assert api.get(f"/api/v1/profiles/{c['id']}").json()["data"]["modules"] == ["ai_web", "ecommerce"]
     assert api.patch(f"/api/v1/profiles/{c['id']}", json={"module": "bogus"}).status_code == 422
 
 
 def test_batch_module_move_and_duplicate_keeps_module(api):
     a = _make(api, "批量一", module="social")
     b = _make(api, "批量二", module="social")
-    res = api.post("/api/v1/profiles/batch", json={"action": "module", "ids": [a["id"], b["id"]], "modules": ["ai_web", "scraper"]}).json()["data"]
+    res = api.post("/api/v1/profiles/batch", json={"action": "module", "ids": [a["id"], b["id"]], "modules": ["ai_web", "ecommerce"]}).json()["data"]
     assert res["ok"] == 2 and res["failed"] == 0
-    assert {api.get(f"/api/v1/profiles/{p['id']}").json()["data"]["module"] for p in (a, b)} == {"ai_web,scraper"}
+    assert {api.get(f"/api/v1/profiles/{p['id']}").json()["data"]["module"] for p in (a, b)} == {"ai_web,ecommerce"}
     assert api.post("/api/v1/profiles/batch", json={"action": "module", "ids": [a["id"]], "module": "zzz"}).status_code == 422
 
     dup = api.post(f"/api/v1/profiles/{a['id']}/duplicate").json()["data"]
-    assert dup["modules"] == ["ai_web", "scraper"]
+    assert dup["modules"] == ["ai_web", "ecommerce"]
 
 
 def test_existing_windows_are_classified_once_and_choices_survive(api):
@@ -62,59 +62,23 @@ def test_existing_windows_are_classified_once_and_choices_survive(api):
     _make(api, "旧AI窗", social_platform="chatgpt")
     _make(api, "旧社媒", social_platform="tiktok", account_username="@u")
     plain = _make(api, "旧普通")
-    _make(api, "cli-bilibili")
     with db.session() as conn:
         conn.execute("DELETE FROM profile_modules")
         conn.execute("UPDATE profiles SET store_guard_enabled=1 WHERE id=?", (shop["id"],))
-        assert db.ensure_profile_modules(conn) == 5
+        assert db.ensure_profile_modules(conn) == 4
         # the user later changes one: a second pass must not overwrite it
-        conn.execute("UPDATE profile_modules SET module='scraper' WHERE profile_id=?", (plain["id"],))
+        conn.execute("UPDATE profile_modules SET module='ecommerce' WHERE profile_id=?", (plain["id"],))
         assert db.ensure_profile_modules(conn) == 0
 
     mods = {p["name"]: p["module"] for p in api.get("/api/v1/profiles?page_size=200").json()["data"]["items"]}
-    assert mods == {"旧店铺": "ecommerce", "旧AI窗": "ai_web", "旧社媒": "social", "旧普通": "scraper", "cli-bilibili": "scraper"}
-
-
-def test_collect_window_only_lists_scraper_module_windows(api):
-    s = _make(api, "采集窗", module="scraper")
-    both = _make(api, "社媒兼采集", modules=["social", "scraper"])
-    _make(api, "社媒窗", module="social")
-    _make(api, "无模块窗")
-    cands = api.get("/api/v1/scraper-ops/collect-window").json()["data"]["candidates"]
-    assert [c["id"] for c in cands] == [s["id"], both["id"]]
-    # the seq shown matches the global window numbering (4 windows, scraper ones are #1 and #2)
-    assert [c["seq"] for c in cands] == [1, 2]
-    made = api.put("/api/v1/scraper-ops/collect-window", json={"create_shared": True}).json()["data"]
-    shared = next(c for c in made["candidates"] if c["name"] == "数据采集")
-    assert api.get(f"/api/v1/profiles/{shared['id']}").json()["data"]["modules"] == ["scraper"]
-
-
-def test_default_collect_window_seed_creates_clean_allowed_window(api):
-    with db.session() as conn:
-        pid = db.ensure_default_collect_window(conn, force=True)
-        assert pid
-        # second pass without force is a no-op
-        assert db.ensure_default_collect_window(conn) is None
-
-    prof = api.get(f"/api/v1/profiles/{pid}").json()["data"]
-    assert prof["name"] == "数据采集"
-    assert prof["modules"] == ["scraper"]
-    assert prof["social_platform"] == ""
-    assert prof["account_username"] == ""
-
-    cw = api.get("/api/v1/scraper-ops/collect-window").json()["data"]
-    assert cw["selected"] is not None and cw["selected"]["id"] == pid
-    cand = next(c for c in cw["candidates"] if c["id"] == pid)
-    assert cand["policy"] == "allow"
-    assert cand["ops_account"] is False
-    assert cand["is_default_clean"] is True
+    assert mods == {"旧店铺": "ecommerce", "旧AI窗": "ai_web", "旧社媒": "social", "旧普通": "ecommerce"}
 
 
 def test_profile_reorder_persists_full_and_subset_order(api):
     a = _make(api, "窗口A", module="social")
-    b = _make(api, "窗口B", module="scraper")
+    b = _make(api, "窗口B", module="ecommerce")
     c = _make(api, "窗口C", module="social")
-    d = _make(api, "窗口D", module="scraper")
+    d = _make(api, "窗口D", module="ecommerce")
 
     # Full reorder: move D to the front
     r1 = api.post("/api/v1/profiles/reorder", json={"ids": [d["id"], a["id"], b["id"], c["id"]]})
@@ -180,24 +144,6 @@ def test_default_module_presets_seed_without_duplicating_existing_platforms(api)
     # Ecommerce preset windows have store_guard_enabled=True
     ecom_presets = [p for p in by_mod["ecommerce"] if p["name"] != "我的 Amazon"]
     assert all(p["store_guard_enabled"] is True for p in ecom_presets)
-
-
-def test_collect_window_default_policy_promotes_and_switches_exclusively(api):
-    a = _make(api, "采集窗A", module="scraper")
-    b = _make(api, "采集窗B", module="scraper")
-
-    r1 = api.put("/api/v1/scraper-ops/collect-window", json={"profile_id": a["id"], "policy": "default"}).json()["data"]
-    assert r1["selected"]["id"] == a["id"]
-    cands1 = {c["id"]: c for c in r1["candidates"]}
-    assert cands1[a["id"]]["is_default"] is True and cands1[a["id"]]["policy"] == "allow"
-    assert cands1[b["id"]]["is_default"] is False
-
-    # Promote B to default -> B becomes selected/is_default, A remains allow but not default
-    r2 = api.put("/api/v1/scraper-ops/collect-window", json={"profile_id": b["id"], "policy": "default"}).json()["data"]
-    assert r2["selected"]["id"] == b["id"]
-    cands2 = {c["id"]: c for c in r2["candidates"]}
-    assert cands2[b["id"]]["is_default"] is True and cands2[b["id"]]["policy"] == "allow"
-    assert cands2[a["id"]]["is_default"] is False and cands2[a["id"]]["policy"] == "allow"
 
 
 def test_check_profile_version_accepts_3part_beta_versions(tmp_path):
@@ -416,7 +362,7 @@ def test_batch_move_tag_and_module_report_real_affected_rows_and_failures(api):
     for action, extra in (
         ("move", {"group_id": grp["id"]}),
         ("tag", {"tags": ["vip"]}),
-        ("module", {"modules": ["scraper"]}),
+        ("module", {"modules": ["ecommerce"]}),
     ):
         res = api.post(
             "/api/v1/profiles/batch",

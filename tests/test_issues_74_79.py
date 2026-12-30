@@ -296,63 +296,6 @@ def test_issue79_ecommerce_plugin_enforces_profile_acl(builtin_plugins):
         assert client.post(f"/api/v1/ecommerce-ops/profiles/{p1}/store-guard", json={"enabled": True}).status_code == 200
 
 
-def test_issue79_scraper_plugin_enforces_profile_acl(builtin_plugins):
-    master_headers = {"Authorization": f"Bearer {security.get_token()}"}
-    with TestClient(app, headers=master_headers) as admin:
-        p1 = admin.post("/api/v1/profiles", json={"name": "Scrape Allowed"}).raise_for_status().json()["data"]["id"]
-        p2 = admin.post("/api/v1/profiles", json={"name": "Scrape Secret"}).raise_for_status().json()["data"]["id"]
-
-        j1 = admin.post("/api/v1/scraper-ops/jobs", json={
-            "name": "Allowed Job", "target_urls": ["https://example.com/1"], "pool_profile_ids": [p1],
-        }).raise_for_status().json()["data"]["id"]
-        j2 = admin.post("/api/v1/scraper-ops/jobs", json={
-            "name": "Secret Job", "target_urls": ["https://example.com/2"], "pool_profile_ids": [p2],
-        }).raise_for_status().json()["data"]["id"]
-        j_all = admin.post("/api/v1/scraper-ops/jobs", json={
-            "name": "Global Pool Job", "target_urls": ["https://example.com/3"], "pool_profile_ids": [],
-        }).raise_for_status().json()["data"]["id"]
-
-        r1 = admin.post(f"/api/v1/scraper-ops/jobs/{j1}/records", json={
-            "source_url": "https://example.com/1", "profile_id": p1, "data": {"email": "ok@example.com"},
-        }).raise_for_status().json()["data"]["id"]
-        r2 = admin.post(f"/api/v1/scraper-ops/jobs/{j2}/records", json={
-            "source_url": "https://example.com/2", "profile_id": p2, "data": {"email": "secret@example.com"},
-        }).raise_for_status().json()["data"]["id"]
-
-    scoped_headers = _mint_scoped_headers([p1])
-    with TestClient(app, headers=scoped_headers) as client:
-        dash = client.get("/api/v1/scraper-ops/dashboard").raise_for_status().json()["data"]
-        assert [j["id"] for j in dash["jobs"]] == [j1]
-        assert [r["id"] for r in dash["records"]] == [r1]
-        assert {p["id"] for p in dash["eligible_profiles"]} <= {p1}
-
-        csv_out = client.get("/api/v1/scraper-ops/records/export.csv").raise_for_status().text
-        assert "ok@example.com" in csv_out and "secret@example.com" not in csv_out
-
-        # Creating global-pool or foreign-pool job, accessing foreign/global jobs or records, or omitting profile_id on live actions are denied
-        for method, path, body in (
-            ("POST", "/api/v1/scraper-ops/jobs", {"name": "Empty Pool", "target_urls": ["https://a.test"], "pool_profile_ids": []}),
-            ("POST", "/api/v1/scraper-ops/jobs", {"name": "Mixed Pool", "target_urls": ["https://a.test"], "pool_profile_ids": [p1, p2]}),
-            ("DELETE", f"/api/v1/scraper-ops/jobs/{j2}", None),
-            ("DELETE", f"/api/v1/scraper-ops/jobs/{j_all}", None),
-            ("POST", f"/api/v1/scraper-ops/jobs/{j2}/run", {}),
-            ("POST", f"/api/v1/scraper-ops/jobs/{j_all}/run", {}),
-            ("GET", f"/api/v1/scraper-ops/records?job_id={j2}", None),
-            ("DELETE", f"/api/v1/scraper-ops/records/{r2}", None),
-            ("POST", "/api/v1/scraper-ops/records/push-to-social", {"record_ids": [r2], "target_profile_id": p1}),
-            ("POST", "/api/v1/scraper-ops/capture-live", {"url": "https://example.com"}),
-            ("POST", "/api/v1/scraper-ops/site-cli/run", {"platform": "hn", "action": "top"}),
-            ("PUT", "/api/v1/scraper-ops/collect-window", {"profile_id": p1}),
-            ("GET", "/api/v1/scraper-ops/screenshots/shot_000000000000.png", None),
-        ):
-            res = client.request(method, path, json=body) if body is not None else client.request(method, path)
-            assert res.status_code == 403, f"{method} {path} returned {res.status_code}: {res.text}"
-            assert res.json()["error"]["code"] == "PROFILE_ACL_DENIED"
-
-        # Allowed operations on p1 succeed
-        assert client.delete(f"/api/v1/scraper-ops/records/{r1}").status_code == 200
-
-
 def test_issue79_ai_web_plugin_enforces_profile_acl(builtin_plugins):
     master_headers = {"Authorization": f"Bearer {security.get_token()}"}
     with TestClient(app, headers=master_headers) as admin:

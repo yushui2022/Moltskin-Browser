@@ -214,16 +214,11 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
         if args.get("reference"):
             return ("读取技能参考资料", f"{args.get('name')} · {args['reference']}"[:160], None)
         return ("加载技能手册", str(args.get("name") or ""), None)
-    if tool_name == "search_scrape_endpoints":
-        bits = [str(args.get(k)) for k in ("platform", "category", "query") if args.get(k)]
-        return ("检索采集接口", " · ".join(bits) or "全部", None)
-    if tool_name == "run_scrape":
-        return (f"运行采集 · {args.get('platform', '')}/{args.get('action', '')}", str(args.get("query") or "")[:72], None)
     if tool_name == "export_data_table":
         rows = args.get("rows") if isinstance(args.get("rows"), list) else []
         return (f"生成数据表 · {args.get('title', '数据导出')}", f"共 {len(rows)} 条 · 支持 Excel / CSV / JSON / MD", None)
     if tool_name == "create_profile":
-        return (f"新建独立指纹窗口 · {args.get('name', '新窗口')}", f"模块：{args.get('module') or 'scraper'}", None)
+        return (f"新建独立指纹窗口 · {args.get('name', '新窗口')}", f"模块：{args.get('module') or 'social'}", None)
     if tool_name == "read_window_memory":
         return (f"读取窗口独立记忆 · {p_tag}", "", prof)
     if tool_name == "save_window_memory":

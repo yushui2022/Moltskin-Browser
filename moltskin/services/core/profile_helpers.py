@@ -315,7 +315,7 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-PROFILE_MODULE_KEYS = ("social", "ai_web", "ecommerce", "scraper", "sales")
+PROFILE_MODULE_KEYS = ("social", "ai_web", "ecommerce", "sales")
 
 
 def _normalize_modules(modules: list[str] | None = None, module: str | None = None) -> str:

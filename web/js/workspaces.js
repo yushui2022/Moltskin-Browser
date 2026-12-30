@@ -442,7 +442,7 @@
 })();
 
 /* ============================================================================
- * 角色窗口页：数据采集 · 采集窗口（全局唯一）  /  社媒运营 · 账号窗口
+ * 角色窗口页：社媒运营 · 账号窗口
  * 表格直接复用「管理指纹窗口」的行渲染（rowHtml）与行内操作（handleProfileAction），外观与功能保持一致。
  * ============================================================================ */
 (function initRoleWindowPages() {
@@ -454,7 +454,6 @@
 
   const platformsOf = (p) => (typeof parseProfilePlatforms === "function" ? parseProfilePlatforms(p) : []);
   const isSocialOps = (p) => profileModulesOf(p).includes("social");
-  const isOpsWindow = (p) => platformsOf(p).length > 0 || Boolean(p.account_username);
 
   /** 与「管理指纹窗口」相同的列（去掉勾选、排序与所属模块列——细分模块页本身已按所属模块筛选）。 */
   function roleThead(actionWidth) {
@@ -484,146 +483,6 @@
       html = html.replace(/<td class="col-actions">[\s\S]*?<\/td>\s*<\/tr>/, `<td class="col-actions"><div class="action-cell">${actionCellHtml}</div></td></tr>`);
     }
     return html;
-  }
-
-  /* ---------------- 采集窗口：每个窗口一个采集权限 ---------------- */
-  let collect = null;
-  const POLICY_LABEL = {
-    default: "作为默认且允许完全使用",
-    ask: "使用前询问",
-    allow: "允许完全使用",
-    deny: "拒绝作为采集窗口",
-  };
-
-  function policySelect(p) {
-    const cand = collect?.candidates?.find((c) => c.id === p.id);
-    const cur = cand?.is_default ? "default" : (cand?.policy || "ask");
-    const opts = Object.entries(POLICY_LABEL).map(([k, v]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${v}</option>`).join("");
-    return `<select class="select pick-select policy-${cur}" data-sw-policy="${esc(p.id)}" data-sw-ops="${isOpsWindow(p) ? "1" : ""}" data-sw-prev="${cur}" aria-label="采集权限">${opts}</select>`;
-  }
-
-  function renderCollect() {
-    if (!collect || !$("swRows")) return;
-    const create = $("swCreateBtn");
-    const shared = collect.candidates.find((c) => c.name === collect.shared_name);
-    if (create) {
-      create.querySelector("span").textContent = shared ? `「${collect.shared_name}」设为允许完全使用` : `恢复默认「${collect.shared_name}」窗口`;
-      create.hidden = Boolean(shared && shared.policy === "allow");
-    }
-    const candMap = new Map((collect.candidates || []).map((c) => [c.id, c]));
-    const allList = state.profiles
-      .filter((p) => candMap.has(p.id))
-      .sort((a, b) => Number(profileSeq(a.id)) - Number(profileSeq(b.id)));
-    const defaultProf = allList.find((p) => candMap.get(p.id)?.is_default) || null;
-    const otherList = defaultProf ? allList.filter((p) => p.id !== defaultProf.id) : allList;
-
-    const hero = $("swDefaultCard");
-    if (hero) {
-      if (defaultProf) {
-        const isClean = Boolean(candMap.get(defaultProf.id)?.is_default_clean);
-        const opens = Number(defaultProf.open_count || 0);
-        const lastUsed = defaultProf.last_opened_at ? relTime(defaultProf.last_opened_at) : "尚未使用";
-        hero.hidden = false;
-        hero.innerHTML = `
-          <div class="card rw-card sw-default-card">
-            <div class="rw-toolbar">
-              <strong>默认采集窗口</strong>
-              <span class="sw-default-badge">${isClean ? "默认免登录" : "优先调用"}</span>
-              <span class="muted sw-default-sub">${isClean ? "无需账号密码 · AI 助手与采集接口优先直接调用" : "优先在此窗口直接调用数据采集，不再询问"}</span>
-              <span class="muted" style="margin-left:auto;font-size:12px">打开 ${opens} 次 · ${esc(lastUsed)}</span>
-            </div>
-            <div class="list-scroll">
-              <table class="grid rw-table">
-                <caption class="sr-only">默认采集窗口</caption>
-                <thead><tr>${roleThead(360)}</tr></thead>
-                <tbody>${roleRow(defaultProf, `${policySelect(defaultProf)}${openBtn(defaultProf)}<button class="icon-btn" data-menu="${esc(defaultProf.id)}" aria-label="更多操作">${icon("more")}</button>`)}</tbody>
-              </table>
-            </div>
-          </div>`;
-      } else {
-        hero.hidden = true;
-        hero.replaceChildren();
-      }
-    }
-
-    const allowN = collect.candidates.filter((c) => c.policy === "allow").length;
-    const denyN = collect.candidates.filter((c) => c.policy === "deny").length;
-    if ($("swListTitle")) $("swListTitle").textContent = defaultProf ? "其他可选窗口" : "可选窗口";
-    $("swCount").textContent = `共 ${allList.length} 个窗口 · 允许 ${allowN} · 拒绝 ${denyN}`;
-    $("swHead").innerHTML = roleThead(360);
-    $("swRows").innerHTML = otherList.length
-      ? otherList.map((p) => roleRow(p, `${policySelect(p)}${openBtn(p)}<button class="icon-btn" data-menu="${p.id}" aria-label="更多操作">${icon("more")}</button>`)).join("")
-      : `<tr><td colspan="9" class="panel-empty">${defaultProf ? "暂无其他采集窗口；可点右上角「新建采集窗口」添加更多备用窗口" : "还没有可用窗口，点右上角新建采集窗口"}</td></tr>`;
-  }
-
-  window.loadScraperWindows = async function loadScraperWindows() {
-    try {
-      collect = await api("/scraper-ops/collect-window");
-      renderCollect();
-    } catch (err) {
-      toast(err.message || "加载采集窗口失败", true);
-    }
-  };
-
-  async function saveCollect(body, okMsg) {
-    try {
-      collect = await api("/scraper-ops/collect-window", { method: "PUT", body: JSON.stringify(body) });
-      if (body.create_shared && typeof refresh === "function") await refresh({ silent: true });
-      renderCollect();
-      if (okMsg) toast(okMsg);
-    } catch (err) {
-      toast(err.message || "保存失败", true);
-      renderCollect();
-    }
-  }
-
-  $("swNewBtn")?.addEventListener("click", () => {
-    openProfileModal();
-    if (typeof renderModuleCheckboxes === "function") renderModuleCheckboxes("fModule", ["scraper"]);
-  });
-  $("swCreateBtn")?.addEventListener("click", () => saveCollect({ create_shared: true }, "「数据采集」窗口已设为允许完全使用"));
-  $("swManageBtn")?.addEventListener("click", () => go("windows"));
-  const handleSwPolicyChange = (e) => {
-    const sel = e.target.closest("[data-sw-policy]");
-    if (!sel) return;
-    const policy = sel.value;
-    if ((policy === "allow" || policy === "default") && sel.dataset.swOps && !confirm("这是绑定了社媒账号的运营号窗口。设为允许后，助手采集时会直接使用它已登录的账号，不再询问，可能增加账号风控风险。确定吗？")) {
-      sel.value = sel.dataset.swPrev || "ask";
-      return;
-    }
-    saveCollect({ profile_id: sel.dataset.swPolicy, policy }, `已设为「${POLICY_LABEL[policy]}」`);
-  };
-  $("swRows")?.addEventListener("change", handleSwPolicyChange);
-  $("swRows")?.addEventListener("click", handleProfileAction);
-  $("swDefaultCard")?.addEventListener("change", handleSwPolicyChange);
-  $("swDefaultCard")?.addEventListener("click", (e) => {
-    const seg = e.target.closest("[data-sw-seg]");
-    if (seg) {
-      const policy = seg.dataset.swSeg;
-      if (seg.classList.contains("active")) return;
-      saveCollect({ profile_id: seg.dataset.id, policy }, `已设为「${POLICY_LABEL[policy]}」`);
-      return;
-    }
-    handleProfileAction(e);
-  });
-  {
-    const heroBox = $("swDefaultCard");
-    let heroBlocked = false;
-    heroBox?.addEventListener("pointerdown", (e) => {
-      heroBlocked = Boolean(e.target.closest("input, button, a, select, textarea"));
-    });
-    heroBox?.addEventListener("dragstart", (e) => {
-      const card = e.target.closest("tr[data-profile-id]");
-      if (!card || heroBlocked || !e.dataTransfer) {
-        if (heroBlocked) e.preventDefault();
-        return;
-      }
-      const pid = card.dataset.profileId;
-      e.dataTransfer.effectAllowed = "copy";
-      e.dataTransfer.setData("text/plain", pid);
-      e.dataTransfer.setData("application/x-moltskin-agent-drop", JSON.stringify({ type: "profile", id: pid }));
-    });
-    heroBox?.addEventListener("dragend", () => { heroBlocked = false; });
   }
 
   /* ---------------- 社媒运营账号窗口 ---------------- */
@@ -664,41 +523,40 @@
   $("saStateFilter")?.addEventListener("change", renderSocialAccounts);
   $("saRows")?.addEventListener("click", handleProfileAction);
 
-  /* 社媒运营账号窗口 / 采集窗口也支持直接拖入右侧 AI 对话引用 */
-  for (const tbId of ["saRows", "swRows"]) {
-    const tb = $(tbId);
-    if (!tb) continue;
-    let blocked = false;
-    tb.addEventListener("pointerdown", (e) => {
-      blocked = Boolean(e.target.closest("input, button, a, select, textarea"));
-    });
-    tb.addEventListener("dragstart", (e) => {
-      const tr = e.target.closest("tr[data-profile-id]");
-      if (!tr || blocked || !e.dataTransfer) {
-        if (blocked) e.preventDefault();
-        return;
-      }
-      const pid = tr.dataset.profileId;
-      e.dataTransfer.effectAllowed = "copy";
-      e.dataTransfer.setData("text/plain", pid);
-      e.dataTransfer.setData("application/x-moltskin-agent-drop", JSON.stringify({ type: "profile", id: pid }));
-    });
-    tb.addEventListener("dragend", () => { blocked = false; });
+  /* 社媒运营账号窗口支持直接拖入右侧 AI 对话引用 */
+  {
+    const tb = $("saRows");
+    if (tb) {
+      let blocked = false;
+      tb.addEventListener("pointerdown", (e) => {
+        blocked = Boolean(e.target.closest("input, button, a, select, textarea"));
+      });
+      tb.addEventListener("dragstart", (e) => {
+        const tr = e.target.closest("tr[data-profile-id]");
+        if (!tr || blocked || !e.dataTransfer) {
+          if (blocked) e.preventDefault();
+          return;
+        }
+        const pid = tr.dataset.profileId;
+        e.dataTransfer.effectAllowed = "copy";
+        e.dataTransfer.setData("text/plain", pid);
+        e.dataTransfer.setData("application/x-moltskin-agent-drop", JSON.stringify({ type: "profile", id: pid }));
+      });
+      tb.addEventListener("dragend", () => { blocked = false; });
+    }
   }
 
-  /* 「管理指纹窗口」刷新列表时，同步刷新这两页（启动 / 关闭 / 改设置后立即生效） */
+  /* 「管理指纹窗口」刷新列表时，同步刷新账号窗口页（启动 / 关闭 / 改设置后立即生效） */
   const baseRenderList = renderList;
   renderList = function renderListWithRolePages(...args) {
     const out = baseRenderList.apply(this, args);
     try {
       if (state.page === "social-accounts") renderSocialAccounts();
-      else if (state.page === "scraper-windows") renderCollect();
       else { const nav = $("navSocialAccounts"); if (nav) { const n = state.profiles.filter(isSocialOps).length; nav.textContent = String(n); nav.hidden = !n; } }
     } catch (_) { /* role pages must never break the windows list */ }
     return out;
   };
 
-  /* 直接以 #/scraper-windows 等地址打开页面时，core.js 的首次路由早于本脚本，这里补一次加载 */
-  if (state.page === "scraper-windows") window.loadScraperWindows();
-  else if (state.page === "social-accounts") renderSocialAccounts();
+  /* 直接以 #/social-accounts 打开页面时，core.js 的首次路由早于本脚本，这里补一次加载 */
+  if (state.page === "social-accounts") renderSocialAccounts();
 })();

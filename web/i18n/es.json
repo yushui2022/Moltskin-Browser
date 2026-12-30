@@ -27,7 +27,19 @@
     "中止任务": "Detener tarea",
     "已排队": "En cola",
     "立即改发": "Enviar ahora",
-    "取消排队指令": "Cancelar mensaje en cola"
+    "取消排队指令": "Cancelar mensaje en cola",
+    "低": "Bajo",
+    "中": "Medio",
+    "高": "Alto",
+    "极高": "Máx.",
+    "思考": "Razonamiento",
+    "无限轮 · 默认": "Ilimitado · Predeterminado",
+    "自定义 (0=无限)": "Personalizado (0=Ilimitado)",
+    "自定义轮次上限（0 表示无限轮）": "Límite personalizado de rondas (0 = ilimitado)",
+    "默认推理强度": "Esfuerzo de razonamiento predeterminado",
+    "思考深度（自动跟随模型默认，点击或滑动调节）": "Profundidad de pensamiento (sigue el valor del modelo; haz clic o arrastra)",
+    "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Controla la profundidad de razonamiento para modelos pensantes (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3, etc.); también ajustable en el chat lateral.",
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Ilimitado por defecto (la compactación de contexto evita OOM y los fallos repetidos o bucles se detienen automáticamente). Ingresa 0 o un límite de 5–500."
   },
   "static": {
     "! 固定 IP 锁": "! Bloqueo de IP estática",

@@ -27,7 +27,19 @@
     "中止任务": "Görevi durdur",
     "已排队": "Sırada",
     "立即改发": "Şimdi gönder",
-    "取消排队指令": "Sıradaki komutu iptal et"
+    "取消排队指令": "Sıradaki komutu iptal et",
+    "低": "Düşük",
+    "中": "Orta",
+    "高": "Yüksek",
+    "极高": "Maks.",
+    "思考": "Düşünme",
+    "无限轮 · 默认": "Sınırsız · Varsayılan",
+    "自定义 (0=无限)": "Özel (0=Sınırsız)",
+    "自定义轮次上限（0 表示无限轮）": "Özel tur sınırı (0 = sınırsız)",
+    "默认推理强度": "Varsayılan akıl yürütme düzeyi",
+    "思考深度（自动跟随模型默认，点击或滑动调节）": "Düşünme derinliği (model varsayılanı; tıklayın veya sürükleyin)",
+    "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Düşünen modellerin (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3 vb.) akıl yürütme derinliğini kontrol eder; sağ sohbet çubuğundan da ayarlanabilir.",
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Varsayılan olarak sınırsız (bağlam sıkıştırma OOM'u önler, tekrarlayan hatalar veya döngüler otomatik durdurulur). 0 veya 5–500 girin."
   },
   "static": {
     "! 固定 IP 锁": "! Sabit IP Kilidi",

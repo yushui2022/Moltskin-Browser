@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from moltskin.services.core import agent, agent_memory, db, jobs, main, memory_governor, scheduler, team_sync
-from moltskin.services.core.scraper_ops import jobs as scraper_jobs
 from moltskin.services.core.security import get_token
 
 
@@ -162,24 +161,6 @@ def test_deleted_agent_session_is_not_resurrected_on_persist(data_dir: Path):
 
     with db.session() as conn:
         assert conn.execute("SELECT 1 FROM agent_threads WHERE id='ag_del_guard'").fetchone() is None
-
-
-def test_scraper_distinguishes_busy_lease_from_cooldown(api):
-    pid = api.post("/api/v1/profiles", json={"name": "Scraper-Pool-1"}).raise_for_status().json()["data"]["id"]
-    with db.session() as conn:
-        conn.execute("INSERT OR REPLACE INTO profile_modules(profile_id, module) VALUES (?, 'scraper')", (pid,))
-    job = scraper_jobs.create_job({
-        "name": "busy-check",
-        "template_key": "kol_contact",
-        "target_urls": ["https://example.com/1"],
-        "profile_ids": [pid],
-    })
-    scraper_jobs._window_cooldown_until.pop(pid, None)
-    with memory_governor.WindowLease(pid, "other_task"):
-        res = scraper_jobs.execute_scraper_job(job["id"])
-    assert res["status"] == "paused_cooldown"
-    assert res["pause_kind"] == "busy"
-    assert "占用" in res["cooldown_reason"]
 
 
 def test_team_sync_cross_os_scoped_approval_and_on_before_launch(api, tmp_path: Path, monkeypatch):

@@ -5,7 +5,7 @@ const _AI_BROWSER_TOOLS = new Set([
   "navigate_page", "snapshot_page", "screenshot_page", "wait_for_page", "autofill_login",
   "type_text_human", "click_element", "scroll_page", "press_key", "handle_dialog",
   "upload_file", "manage_tab", "warmup_profile",
-  "run_browser_steps", "run_scrape", "read_verification_code",
+  "run_browser_steps", "read_verification_code",
 ]);
 
 const _AI_CURSOR_SVG = `<svg class="ai-cursor-svg" viewBox="0 0 24 24" aria-hidden="true">

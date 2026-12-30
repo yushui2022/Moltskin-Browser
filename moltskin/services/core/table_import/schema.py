@@ -219,9 +219,6 @@ _MODULE_ALIASES: dict[str, str] = {
     "电商": "ecommerce",
     "跨境电商": "ecommerce",
     "跨境": "ecommerce",
-    "scraper": "scraper",
-    "采集": "scraper",
-    "数据采集": "scraper",
     "sales": "sales",
     "销售": "sales",
     "询盘": "sales",
@@ -235,7 +232,6 @@ _MODULE_LABELS_ZH: dict[str, str] = {
     "social": "社媒运营",
     "ai_web": "AI 网页",
     "ecommerce": "跨境电商",
-    "scraper": "数据采集",
     "sales": "销售与获客",
 }
 

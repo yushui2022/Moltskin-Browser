@@ -2571,7 +2571,7 @@
 .thread-history-state .btn { margin-top: 8px; }
 .thread-history-preview { line-height: 1.45; }
 
-/* 采集窗口选择卡：新建项的图标头像 */
+/* 窗口选择卡：新建项的图标头像 */
 .agent-picker-opt .agent-avatar:not([style]) { background: var(--ag-muted-bg); color: var(--ag-text-3); display: grid; place-items: center; }
 .agent-picker-opt .agent-avatar:not([style]) .i { width: 14px; height: 14px; }
 .agent-picker-opt .agent-pill.warn { margin-left: auto; margin-right: 6px; flex: none; }

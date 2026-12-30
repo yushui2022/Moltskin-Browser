@@ -27,7 +27,19 @@
     "中止任务": "Dừng tác vụ",
     "已排队": "Đã xếp hàng",
     "立即改发": "Gửi ngay",
-    "取消排队指令": "Hủy lệnh đang chờ"
+    "取消排队指令": "Hủy lệnh đang chờ",
+    "低": "Thấp",
+    "中": "Trung bình",
+    "高": "Cao",
+    "极高": "Tối đa",
+    "思考": "Suy luận",
+    "无限轮 · 默认": "Không giới hạn · Mặc định",
+    "自定义 (0=无限)": "Tùy chỉnh (0=Không giới hạn)",
+    "自定义轮次上限（0 表示无限轮）": "Giới hạn vòng tùy chỉnh (0 là không giới hạn)",
+    "默认推理强度": "Mức độ suy luận mặc định",
+    "思考深度（自动跟随模型默认，点击或滑动调节）": "Độ sâu suy luận (theo mặc định của mô hình; nhấn hoặc kéo để chỉnh)",
+    "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Điều chỉnh độ sâu suy luận cho các mô hình suy nghĩ (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3…); cũng có thể chỉnh ở thanh chat bên phải.",
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Mặc định không giới hạn (tự nén ngữ cảnh chống OOM, tự ngắt khi lỗi liên tiếp hoặc lặp vô hạn). Nhập 0 hoặc đặt giới hạn 5–500."
   },
   "static": {
     "! 固定 IP 锁": "! Khóa IP tĩnh",

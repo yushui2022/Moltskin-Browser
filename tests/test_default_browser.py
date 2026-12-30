@@ -65,43 +65,6 @@ def test_default_browser_auto_creation_protection_switching_and_settings(api):
     assert api.get("/api/v1/default-browser").raise_for_status().json()["data"]["auto_open_on_launch"] is True
 
 
-def test_default_browser_is_isolated_from_scraper_pool_and_collect_window(api):
-    def_prof = api.get("/api/v1/default-browser").raise_for_status().json()["data"]["profile"]
-    scout = api.post("/api/v1/profiles", json={"name": "Scout-Clean", "module": "scraper"}).raise_for_status().json()["data"]
-
-    # Explicit pool containing Default Main Browser must be rejected with 422
-    rejected = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "name": "Should Reject Default Browser",
-            "template_key": "kol_contact",
-            "target_urls": ["https://example.com"],
-            "pool_profile_ids": [def_prof["id"]],
-        },
-    )
-    assert rejected.status_code == 422
-
-    # Auto-pool excludes Default Main Browser and selects scout instead
-    auto_job = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "name": "Auto Pool Excludes Default",
-            "template_key": "kol_contact",
-            "target_urls": ["https://example.com"],
-            "pool_profile_ids": [],
-        },
-    ).raise_for_status().json()["data"]
-    assert def_prof["id"] not in auto_job["pool_profile_ids"]
-    assert scout["id"] in auto_job["pool_profile_ids"]
-
-    # Collect window candidates never include Default Main Browser even if tagged scraper
-    api.patch(f"/api/v1/profiles/{def_prof['id']}", json={"modules": ["scraper"]}).raise_for_status()
-    cw = api.get("/api/v1/scraper-ops/collect-window").raise_for_status().json()["data"]
-    cand_ids = {c["id"] for c in cw["candidates"]}
-    assert def_prof["id"] not in cand_ids
-    assert scout["id"] in cand_ids
-
-
 def test_default_browser_scoped_token_acl_and_zero_arg_cli_and_mcp(api, monkeypatch):
     def_prof = api.get("/api/v1/default-browser").raise_for_status().json()["data"]["profile"]
 

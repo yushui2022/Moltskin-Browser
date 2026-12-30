@@ -112,14 +112,6 @@
       await loadHijackLetterModal(letterBtn.dataset.ecLetter);
       return;
     }
-    const revBtn = e.target.closest("[data-ec-scrape-rev]");
-    if (revBtn) {
-      try {
-        const job = await api(`/ecommerce-ops/listings/${revBtn.dataset.ecScrapeRev}/scrape-reviews`, { method: "POST" });
-        toast(`已派发差评痛点采集任务「${job.name}」，可前往数据采集工作台执行`);
-      } catch (err) { toast(err.message, true); }
-      return;
-    }
     const delLst = e.target.closest("[data-ec-del-listing]");
     if (delLst) {
       try {

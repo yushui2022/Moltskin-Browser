@@ -46,7 +46,7 @@ def test_per_device_noise_salt_isolates_identical_profile_ids_across_installs(tm
     assert all(a != b for a, b in zip(seeds_a, seeds_b))
 
 
-def test_fresh_install_seeds_host_os_coherent_fingerprints_for_all_22_starter_profiles(data_dir, monkeypatch):
+def test_fresh_install_seeds_host_os_coherent_fingerprints_for_all_21_starter_profiles(data_dir, monkeypatch):
     monkeypatch.delenv("MOLTSKIN_DISABLE_STARTER_GROUPS", raising=False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     db.init_db()
@@ -69,7 +69,7 @@ def test_fresh_install_seeds_host_os_coherent_fingerprints_for_all_22_starter_pr
             """
         ).fetchall()
 
-    assert len(rows) == 22
+    assert len(rows) == 21
     hw_signatures = set()
     for r in rows:
         assert r["chromium_platform"].startswith(expected_os_prefix)

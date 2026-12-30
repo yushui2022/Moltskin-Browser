@@ -327,17 +327,6 @@ def api_ecommerce_hijack_letter(request: Request, item_id: str, payload: dict[st
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
 
 
-@router.post("/api/v1/ecommerce-ops/listings/{item_id}/scrape-reviews", status_code=201)
-def api_ecommerce_scrape_reviews(request: Request, item_id: str):
-    _require_row_profile_acl(request, "ecommerce_listing_monitors", item_id, column="scout_profile_id")
-    try:
-        return {"data": ecommerce_ops.dispatch_listing_review_scrape(item_id)}
-    except KeyError as exc:
-        return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
-    except ValueError as exc:
-        return JSONResponse(status_code=422, content={"error": {"code": "INVALID_INPUT", "message": str(exc)}})
-
-
 @router.post("/api/v1/ecommerce-ops/profit/calculate")
 def api_calculate_ecommerce_profit(payload: dict[str, Any]):
     return {"data": ecommerce_ops.calculate_unit_economics(payload)}

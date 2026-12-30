@@ -152,14 +152,12 @@ def _tool_load_skill(args: dict[str, Any]) -> dict[str, Any]:
 
 def _tool_create_profile(args: dict[str, Any]) -> dict[str, Any]:
     from .. import main as _main
-    from .. import scraper_ops
 
-    base_name = str(args.get("name") or "AI 采集窗口").strip()[:80] or "AI 采集窗口"
-    mod = str(args.get("module") or "scraper").strip().lower()
+    base_name = str(args.get("name") or "AI 独立窗口").strip()[:80] or "AI 独立窗口"
+    mod = str(args.get("module") or "social").strip().lower()
     if mod not in db.valid_profile_modules():
-        mod = "scraper"
+        mod = "social"
     startup_url = str(args.get("startup_url") or "").strip()
-    allow_collect = coerce_bool(args.get("allow_collect"), True)
     force_new = coerce_bool(args.get("force_new"), False)
 
     if not force_new:
@@ -216,11 +214,6 @@ def _tool_create_profile(args: dict[str, Any]) -> dict[str, Any]:
         remark="由 AI 助手自动生成的独立指纹窗口",
     )
     created = _main.create_profile(new_req)["data"]
-    if mod == "scraper" and allow_collect:
-        try:
-            scraper_ops.set_collect_window({"profile_id": created["id"], "policy": "allow"})
-        except Exception:  # noqa: BLE001
-            pass
     brief = _strip_dir(_hook("_profile_brief", _profile_brief)(created["id"]))
     return {
         "result": {"ok": True, "profile": brief},

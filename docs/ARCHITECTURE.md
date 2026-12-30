@@ -84,7 +84,6 @@ Filtering and reversible quota sorting operate on the current workspace snapshot
 | `web/js/appearance-usage.js` | Theme/accent/font controller & SVG usage charts |
 | `web/js/workspaces.js` | Workspace switcher, dynamic extension mode loader & smart memory pool |
 | `moltskin/plugins/ecommerce/web/js/ws-ecommerce.js` | Cross-Border E-Commerce Workbench (built-in plugin) |
-| `moltskin/plugins/scraper/web/js/ws-scraper.js` | Scraper Hub & 14-Platform CLI Acquisition Marketplace (built-in plugin) |
 | `moltskin/plugins/social/web/js/ws-social.js` | Social Calendar, Radar & 7/14-Day Auto-Warmup Workbench (built-in plugin) |
 | `moltskin/plugins/ai_web/web/js/ws-ai-web.js` | AI Web Anti-Ban Workbench (built-in plugin) |
 | `web/js/*.js` | Core domain controllers (`core`, `profiles`, `proxies`, `settings`, `social-suite`, `agent`, `live-view`) |

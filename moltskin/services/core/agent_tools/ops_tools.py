@@ -336,6 +336,41 @@ def _tool_create_recurring_schedule(args: dict[str, Any]) -> dict[str, Any]:
 
 
 
+def _tool_export_data_table(args: dict[str, Any]) -> dict[str, Any]:
+    title = str(args.get("title") or "Moltskin 数据表").strip()[:80]
+    raw_rows = args.get("rows") if isinstance(args.get("rows"), list) else []
+    rows = [r if isinstance(r, dict) else {"value": r} for r in raw_rows[:500]]
+    summary_txt = str(args.get("summary") or "").strip()
+    if not rows:
+        return {
+            "result": {"ok": False, "error": "rows 不能为空，请传入至少 1 条结构化数据行"},
+            "summary": "生成表格失败：数据为空",
+            "preview_image": None,
+            "window_frames": [],
+            "card": None,
+        }
+    card = {
+        "card_type": "scrape_data",
+        "title": title,
+        "endpoint": title,
+        "query": summary_txt,
+        "profile": "",
+        "mode": "agent_table",
+        "elapsed_ms": 0,
+        "count": len(rows),
+        "blocked": False,
+        "rows": rows,
+        "raw": rows,
+    }
+    return {
+        "result": {"ok": True, "title": title, "count": len(rows), "formats": ["xlsx", "csv", "json", "md"]},
+        "summary": f"已生成可导出数据表：{len(rows)} 条（支持 Excel / CSV / JSON / MD）",
+        "preview_image": None,
+        "window_frames": [],
+        "card": card,
+    }
+
+
 HANDLERS = {
     "list_calendar_posts": _tool_list_calendar_posts,
     "schedule_calendar_post": _tool_schedule_calendar_post,
@@ -344,4 +379,5 @@ HANDLERS = {
     "check_proxy_purity": _tool_check_proxy_purity,
     "ai_window_manage": _tool_ai_window_manage,
     "create_recurring_schedule": _tool_create_recurring_schedule,
+    "export_data_table": _tool_export_data_table,
 }

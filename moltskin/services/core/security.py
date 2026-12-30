@@ -735,7 +735,7 @@ def required_scope_for_request(method: str, path: str) -> str:
     if _path_matches_prefix(path, "/api/v1/kernels"):
         return "update"
 
-    # 8. Browser control, social-ops, schedules, scraper, ai-web, ecommerce, proxies, groups
+    # 8. Browser control, social-ops, schedules, ai-web, ecommerce, proxies, groups
     if path == "/api/v1/default-browser/launch":
         return "browser-control"
 
@@ -747,7 +747,6 @@ def required_scope_for_request(method: str, path: str) -> str:
             "/api/v1/social-ops",
             "/api/v1/sales-ops",
             "/api/v1/schedules",
-            "/api/v1/scraper",
             "/api/v1/ai-web",
             "/api/v1/ecommerce",
             "/api/v1/proxies",

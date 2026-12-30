@@ -34,7 +34,6 @@ from .listings import (
     update_listing_monitor,
     delete_listing_monitor,
     generate_hijack_warning_letter,
-    dispatch_listing_review_scrape,
 )
 from .store_guard import (
     audit_store_isolation,
@@ -103,7 +102,6 @@ __all__ = [
     "update_listing_monitor",
     "delete_listing_monitor",
     "generate_hijack_warning_letter",
-    "dispatch_listing_review_scrape",
     "audit_store_isolation",
     "check_pre_launch_store_guard",
     "_compute_store_health_status",

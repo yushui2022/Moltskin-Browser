@@ -42,28 +42,13 @@ from .gates import (
     describe_tool_call,
     pop_ephemeral_autofill,
 )
-from .ops_tools import HANDLERS as _OPS_HANDLERS
+from .ops_tools import HANDLERS as _OPS_HANDLERS, _tool_export_data_table
 from .page_tools import HANDLERS as _PAGE_HANDLERS
 from .profiles_tools import HANDLERS as _PROFILE_HANDLERS
-from .scrape import (
-    DEFAULT_SCRAPE_WINDOW_NAME,
-    SETTING_SCRAPE_WINDOW,
-    HANDLERS as _SCRAPE_HANDLERS,
-    _find_scrape_window,
-    _scrape_allowed_window,
-    _scrape_gate_cards,
-    _scrape_needs_window_choice,
-    _scrape_result,
-    _scrape_window_all,
-    _scrape_window_candidates,
-    _tool_run_scrape,
-    _tool_search_scrape_endpoints,
-)
 
 TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     **_PROFILE_HANDLERS,
     **_PAGE_HANDLERS,
-    **_SCRAPE_HANDLERS,
     **_OPS_HANDLERS,
 }
 
@@ -95,8 +80,6 @@ def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 __all__ = [
-    "DEFAULT_SCRAPE_WINDOW_NAME",
-    "SETTING_SCRAPE_WINDOW",
     "TOOL_HANDLERS",
     "_ALLOWED_NAV_SCHEMES",
     "_PII_PATTERNS",
@@ -108,21 +91,13 @@ __all__ = [
     "_extract_editable_drafts",
     "_extract_target_profile_ids",
     "_filter_calls_by_selected_profiles",
-    "_find_scrape_window",
     "_hook",
     "_is_cloud_llm_active",
     "_is_high_impact_or_publish",
     "_needs_confirmation",
     "_running_profile_dir",
-    "_scrape_allowed_window",
-    "_scrape_gate_cards",
-    "_scrape_needs_window_choice",
-    "_scrape_result",
-    "_scrape_window_all",
-    "_scrape_window_candidates",
     "_summarize_gate_chip",
-    "_tool_run_scrape",
-    "_tool_search_scrape_endpoints",
+    "_tool_export_data_table",
     "_validate_agent_navigation_url",
     "bind_active_tool_context",
     "clear_ephemeral_autofill",

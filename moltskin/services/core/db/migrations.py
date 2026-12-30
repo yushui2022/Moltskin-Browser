@@ -20,7 +20,6 @@ from .modules import ensure_profile_modules
 from .schema import SCHEMA, _SCHEMA_SIGNATURE_KEY, _STARTER_TOTP_DIGESTS, _db_attr
 from .seeding import (
     backfill_starter_profile_fingerprints,
-    ensure_default_collect_window,
     ensure_default_email_window,
     ensure_default_groups,
     ensure_default_module_presets,
@@ -667,7 +666,6 @@ def init_db() -> None:
             ensure_default_groups(conn)
             ensure_default_social_profiles(conn)
             ensure_profile_modules(conn)
-            ensure_default_collect_window(conn)
             ensure_default_email_window(conn)
             ensure_default_module_presets(conn)
             backfill_starter_profile_fingerprints(conn)

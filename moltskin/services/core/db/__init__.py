@@ -70,7 +70,6 @@ from .schema import (  # noqa: F401
     _log,
 )
 from .seeding import (  # noqa: F401
-    DEFAULT_COLLECT_WINDOW_NAME,
     DEFAULT_EMAIL_WINDOW_NAME,
     DEFAULT_STARTER_AI_PROFILES,
     DEFAULT_STARTER_ECOMMERCE_PROFILES,
@@ -80,7 +79,6 @@ from .seeding import (  # noqa: F401
     _build_starter_fingerprint_bundle,
     _starter_chromium_version_hint,
     backfill_starter_profile_fingerprints,
-    ensure_default_collect_window,
     ensure_default_email_window,
     ensure_default_groups,
     ensure_default_module_presets,

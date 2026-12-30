@@ -446,7 +446,7 @@ def test_safe_args_preview_redacts_secrets_and_step_events_emit_round_and_error(
     dones = [e for e in events if e.get("type") == "step_done"]
     assert len(starts) == 1
     assert starts[0]["round"] == 1
-    assert starts[0]["max_rounds"] == 40
+    assert starts[0]["max_rounds"] == 0
     assert starts[0]["args_preview"]["selector"] == "#missing"
 
     assert len(dones) == 1

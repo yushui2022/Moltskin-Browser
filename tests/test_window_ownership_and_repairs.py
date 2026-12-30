@@ -6,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from moltskin.services.core import cdp, config, db, launcher, main, memory_governor as governor, social_ops
-from moltskin.services.core.scraper_ops.site_hub import _DirectSiteSession
 from moltskin.services.core.security import get_token
 
 
@@ -89,8 +88,6 @@ def test_failed_launch_never_owns_window_or_advances_plan(window, monkeypatch):
             assert response.status_code == 409
             with governor.WindowLease(pid, "next"):
                 pass
-        with pytest.raises(launcher.LaunchError):
-            _DirectSiteSession(swap_out_after=True).use_profile(pid)
         assert not governor.has_active_lease(pid)
     sleep.assert_not_called()
     with db.session() as conn:
@@ -112,14 +109,8 @@ def test_open_session_requires_lease_and_does_not_hibernate(window, monkeypatch)
             for path in (f"accounts/{pid}/inspect", f"warmup/{plan['id']}/advance"):
                 res = client.post("/api/v1/social-ops/" + path, json={"auto_launch_slice": True})
                 assert res.status_code == 409 and res.json()["error"]["code"] == "PROFILE_BUSY"
-        with pytest.raises(governor.ProfileBusy):
-            _DirectSiteSession(swap_out_after=True).use_profile(pid)
     cdp.navigate.assert_not_called()
     cdp.snapshot.assert_not_called()
-    cli = _DirectSiteSession(swap_out_after=True)
-    cli.use_profile(pid)
-    cli.close()
-    cli.close()
     hibernate.assert_not_called()
     task = social_ops.create_calendar_task({"profile_id": pid, "task_type": "inspect", "title": "nested"})
     assert social_ops.execute_calendar_task(task["id"])["status"] == "completed"

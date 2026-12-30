@@ -2,39 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
 import pytest
 
 from moltskin.plugins.ai_accounts import providers as aia_providers, quota_probes
-from moltskin.services.core import ai_web_ops, db, main, memory_governor, security, social_ops, social_publishers
-
-
-@pytest.fixture
-def api(data_dir, monkeypatch):
-    from moltskin.services.core import extensions_loader
-
-    monkeypatch.delenv("MOLTSKIN_DISABLE_EXTENSIONS", raising=False)
-    monkeypatch.setattr(extensions_loader.importlib_metadata, "entry_points", lambda **kw: ())
-    monkeypatch.setattr(extensions_loader, "_bundled_root", lambda: data_dir / "_no_private_ext")
-    db.init_db()
-    extensions_loader.mount_all_extensions(main.app, force_reload=True)
-    with TestClient(main.app, headers={"Authorization": f"Bearer {security.get_token()}"}) as client:
-        yield client
-
-
-def test_scraper_site_cli_acl_rejects_profile_id_vs_profile_mismatch(api):
-    p_a = api.post("/api/v1/profiles", json={"name": "AllowedScrape"}).json()["data"]
-    p_b = api.post("/api/v1/profiles", json={"name": "VictimScrape"}).json()["data"]
-    tok = security.create_scoped_token("scrape-a", ["browser-control"], profile_ids=[p_a["id"]])
-    raw_client = TestClient(main.app)
-
-    # Attempt to pass allowed profile_id while targeting unauthorized VictimScrape via `profile`
-    r = raw_client.post(
-        "/api/v1/scraper-ops/site-cli/run",
-        headers={"Authorization": f"Bearer {tok['token']}"},
-        json={"platform": "github", "action": "trending", "profile_id": p_a["id"], "profile": p_b["name"]},
-    )
-    assert r.status_code == 422
+from moltskin.services.core import ai_web_ops, db, memory_governor, social_ops, social_publishers
 
 
 def test_ai_accounts_per_host_cookie_scoping_never_leaks_facebook_cookies_to_muse():

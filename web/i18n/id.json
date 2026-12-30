@@ -27,7 +27,19 @@
     "中止任务": "Hentikan tugas",
     "已排队": "Dalam antrean",
     "立即改发": "Kirim sekarang",
-    "取消排队指令": "Batalkan perintah antrean"
+    "取消排队指令": "Batalkan perintah antrean",
+    "低": "Rendah",
+    "中": "Sedang",
+    "高": "Tinggi",
+    "极高": "Maks",
+    "思考": "Berpikir",
+    "无限轮 · 默认": "Tak Terbatas · Bawaan",
+    "自定义 (0=无限)": "Kustom (0=Tak Terbatas)",
+    "自定义轮次上限（0 表示无限轮）": "Batas putaran kustom (0 untuk tak terbatas)",
+    "默认推理强度": "Tingkat penalaran bawaan",
+    "思考深度（自动跟随模型默认，点击或滑动调节）": "Kedalaman berpikir (mengikuti bawaan model; klik atau geser)",
+    "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Mengatur kedalaman penalaran model berpikir (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3, dll.); juga dapat diatur dari bilah obrolan kanan.",
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Tak terbatas secara bawaan (kompresi konteks mencegah OOM; kegagalan berulang atau loop berhenti otomatis). Masukkan 0 atau batas 5–500."
   },
   "static": {
     "! 固定 IP 锁": "! Kunci IP Statis",

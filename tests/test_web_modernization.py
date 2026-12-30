@@ -46,13 +46,9 @@ def test_panel_image_sources_are_html_escaped(script, source):
 
 
 def test_ime_enter_handlers_guard_is_composing_and_key_code_229():
-    scraper_js = ROOT / "moltskin" / "plugins" / "scraper" / "web" / "js" / "ws-scraper.js"
     targets = [
         (WEB_DIR / "js" / "live-view.js", '$("liveUrlInput").addEventListener("keydown"'),
         (WEB_DIR / "js" / "extensions-center.js", '$("extStoreInput").addEventListener("keydown"'),
-        (scraper_js, '$("scraperTargetUrl")?.addEventListener("keydown"'),
-        (scraper_js, '$("scraperTaskPrompt")?.addEventListener("keydown"'),
-        (scraper_js, '$("sjAddCustomFieldInput")?.addEventListener("keydown"'),
         (WEB_DIR / "workbench.html", 'element("quickUrl").addEventListener("keydown"'),
         (WEB_DIR / "js" / "core.js", '$("promptInput").addEventListener("keydown"'),
         (WEB_DIR / "js" / "agent.js", '$("agentInput").addEventListener("keydown"'),
@@ -121,7 +117,6 @@ def test_dialog_light_dismiss_fallback_and_declarative_markup(builtin_plugins):
     rendered = render_index_html(WEB_DIR)
     assert 'id="mobileNavDrawer" closedby="any"' in rendered
     assert 'id="mobileNavClose" type="button" commandfor="mobileNavDrawer" command="close"' in rendered
-    assert 'id="scliDrawer" closedby="any"' in rendered
 
     modals_css = (WEB_DIR / "styles" / "modals.css").read_text(encoding="utf-8")
     assert "dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }" in modals_css

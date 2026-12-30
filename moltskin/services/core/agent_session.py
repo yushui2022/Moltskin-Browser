@@ -27,13 +27,11 @@ from .agent_providers import (
 from .agent_stream import stream_deepseek_completion
 from .agent_tool_context import LIVE_FIELDS
 from .agent_tools import (
-    DEFAULT_SCRAPE_WINDOW_NAME,
     _apply_autofill_overrides,
     _apply_draft_overrides,
     _capture_preview_jpeg,
     _filter_calls_by_selected_profiles,
     _needs_confirmation,
-    _scrape_needs_window_choice,
     clear_ephemeral_autofill,
     is_local_llm_url,
 )
@@ -47,7 +45,7 @@ def _sse(data: dict[str, Any]) -> str:
 @dataclass
 class PendingConfirmation:
     confirm_id: str
-    confirm_kind: str  # "account" | "publish" | "picker" | "scrape_window"
+    confirm_kind: str  # "account" | "publish" | "picker"
     mode: str
     model: str
     remaining_calls: list[dict[str, Any]]
@@ -73,8 +71,6 @@ class AgentSession:
     input_mode: str = "auto"
     max_tool_rounds: int | None = None
     reasoning_effort: str | None = None
-    scrape_window: str = ""  # collection window chosen via the card in this conversation
-    scrape_allow_ops: bool = False
     touched_profile_ids: set[str] = field(default_factory=set)
     active_target_by_profile: dict[str, str] = field(default_factory=dict)
     messages: list[dict[str, Any]] = field(default_factory=list)
@@ -606,18 +602,6 @@ class _AgentSessionMixin:
                 sess.requested_skill = agent_local_skills.render(*local, "", 0)
 
             llm_user_content = clean_prompt
-            if sess.attached_endpoints:
-                ep_tags = "、".join(
-                    f"「{ep.get('title') or ep.get('endpoint')}」(platform={ep.get('platform')!r}, action={ep.get('action')!r})"
-                    for ep in sess.attached_endpoints[:8]
-                    if ep.get("platform") and ep.get("action")
-                )
-                if ep_tags:
-                    llm_user_content = (
-                        f"[用户已从左侧拖入指定采集接口：{ep_tags}。"
-                        f"用户说的「这个/它/帮我爬一下」即指上述接口，请直接调用 run_scrape 执行，不要说没收到附件或链接]\n"
-                        f"{clean_prompt}"
-                    )
             if normalized_media and not any(m["url"] in llm_user_content for m in normalized_media):
                 media_lines = "\n".join(
                     f"- {m['filename']} ({m['kind']}): {m['url']}"
@@ -727,74 +711,6 @@ class _AgentSessionMixin:
             yield _sse({"type": "session", "session_id": sess.session_id, "title": sess.title, "mode": eff_mode, "model": eff_model})
 
             try:
-                # Pre-scrape window picker: rewrite the pending run_scrape call with the user's choice, then run it
-                if pending.confirm_kind == "scrape_window":
-                    lead_tc = pending.remaining_calls[0]
-                    lead_cid = str(lead_tc.get("id") or "call_0")
-                    chosen = [str(x).strip() for x in (selected_profile_ids or []) if str(x).strip()]
-                    if not approved or not chosen:
-                        sess.messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": lead_tc["id"],
-                                "content": json.dumps(
-                                    {"cancelled": True, "message": "用户取消了采集窗口选择，未执行采集。请询问用户是否换窗口或不再采集。"},
-                                    ensure_ascii=False,
-                                ),
-                            }
-                        )
-                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False})
-                        rest, approved_rest = pending.remaining_calls[1:], set()
-                    else:
-                        pick = chosen[0]
-                        fn = lead_tc.setdefault("function", {})
-                        try:
-                            raw = fn.get("arguments") or "{}"
-                            call_args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-                        except Exception:  # noqa: BLE001
-                            call_args = {}
-                        if pick == "__new__":
-                            call_args["new_window"] = True
-                            win_name, is_ops = DEFAULT_SCRAPE_WINDOW_NAME, False
-                        else:
-                            brief = _hook("_profile_brief", _profile_brief)(pick)
-                            win_name = str(brief["name"]) if brief else pick
-                            is_ops = bool(brief and (brief["social_platform"] or brief["account_username"]))
-                            call_args["profile"] = win_name
-                            if is_ops:
-                                call_args["allow_account_window"] = True  # the user picked this window explicitly
-                        fn["arguments"] = json.dumps(call_args, ensure_ascii=False)
-                        sess.scrape_window, sess.scrape_allow_ops = win_name, is_ops
-                        yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "selected_profile_ids": [pick]})
-                        rest, approved_rest = pending.remaining_calls, {lead_cid}
-                    if rest:
-                        paused = yield from self._execute_tool_batch(
-                            sess,
-                            rest,
-                            mode=eff_mode,
-                            model=eff_model,
-                            approved_call_ids=approved_rest,
-                            cancel_ev=turn_cancel,
-                            round_num=resume_round,
-                            max_rounds=resume_max_rounds,
-                            is_cloud_llm=is_cloud_cfm,
-                        )
-                        if paused:
-                            self._persist_session(sess)
-                            yield _sse({"type": "done", "awaiting_confirm": True})
-                            return
-                    yield from self._drive_loop(
-                        sess,
-                        mode=eff_mode,
-                        model=eff_model,
-                        api_key=api_key,
-                        completion_fn=fn_impl,
-                        cancel_ev=turn_cancel,
-                        max_rounds=resume_max_rounds,
-                        start_round=resume_round,
-                    )
-                    return
-
                 # Special handling for Human Takeover Card (AI-requested or user-initiated pause)
                 if pending.confirm_kind == "takeover":
                     clean_note = (reject_note or "").strip()[:320]
@@ -997,10 +913,8 @@ class _AgentSessionMixin:
                             t_args = {}
                     except Exception:  # noqa: BLE001
                         t_args = {}
-                    # Never auto-approve interactive picker / takeover / unchosen scrape gates!
+                    # Never auto-approve interactive picker / takeover gates!
                     if t_name in ("ask_account_choice", "request_human_takeover"):
-                        break
-                    if t_name == "run_scrape" and _scrape_needs_window_choice(t_args, sess):
                         break
                     gate = _needs_confirmation(eff_mode, t_name, t_args, trusted_after)
                     if i == 0 or gate in allowed_gates:

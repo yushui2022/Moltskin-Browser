@@ -215,22 +215,23 @@ def test_builtin_ecommerce_plugin_toggle_routes_mcp_agent_and_two_tab_ui(data_di
         extensions_loader.discover_all_records(force_reload=True)
 
 
-def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(builtin_plugins):
-    """All 5 built-in workbench plugins mount with zero DOM ID collisions, full MCP/Agent/scheduler hooks, and clean disable boundaries."""
+def test_all_four_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(builtin_plugins):
+    """All 4 built-in workbench plugins mount with zero DOM ID collisions, full MCP/Agent/scheduler hooks, and clean disable boundaries."""
     from collections import Counter
 
     from moltskin.services.core import agent_tools, mcp_server, scheduler, security
 
     headers = {"Authorization": f"Bearer {security.get_token()}"}
     with TestClient(app, headers=headers) as client:
-        # 1. All 5 built-in plugins discovered & enabled by default
+        # 1. All 4 built-in plugins discovered & enabled by default (scraper removed)
         plugins_data = client.get("/api/v1/plugins").raise_for_status().json()["data"]["plugins"]
         by_id = {p["id"]: p for p in plugins_data}
-        assert {"ai_accounts", "ai_web", "ecommerce", "scraper", "social"}.issubset(by_id)
-        for pid in ("ai_accounts", "ai_web", "ecommerce", "scraper", "social"):
+        assert {"ai_accounts", "ai_web", "ecommerce", "social"}.issubset(by_id)
+        assert "scraper" not in by_id
+        for pid in ("ai_accounts", "ai_web", "ecommerce", "social"):
             assert by_id[pid]["enabled"] is True
 
-        # 2. Assembled index HTML injects all 5 workbenches with zero duplicate id="..."
+        # 2. Assembled index HTML injects all 4 workbenches with zero duplicate id="..."
         html = client.get("/").raise_for_status().text
         for needle in (
             'id="page-ai-accounts"',
@@ -238,26 +239,25 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
             'id="aiWebAddMask"',
             'id="aiWebIoMask"',
             'id="page-ecommerce-hub"',
-            'id="page-scraper-hub"',
-            'id="page-scraper-cli"',
             'id="page-social-accounts"',
             'id="page-social-calendar"',
-            'id="scraperJobMask"',
             'id="calendarTaskMask"',
             "/ext/ai_web/js/ws-ai-web.js?v=",
-            "/ext/scraper/js/ws-scraper.js?v=",
             "/ext/social/js/ws-social.js?v=",
         ):
             assert needle in html, f"missing {needle} in rendered index HTML"
+        assert 'id="page-scraper-hub"' not in html
+        assert 'id="page-scraper-cli"' not in html
+        assert "/ext/scraper/" not in html
 
         ids = re.findall(r'\bid="([^"]+)"', html)
         dupes = {k: v for k, v in Counter(ids).items() if v > 1}
-        assert not dupes, f"duplicate DOM IDs across assembled core + 5 plugins: {dupes}"
+        assert not dupes, f"duplicate DOM IDs across assembled core + 4 plugins: {dupes}"
 
-        # 3. AI Web, Scraper & Social APIs, Agent tools, MCP tools, and dynamic scheduler action are active
+        # 3. AI Web & Social APIs, Agent tools, MCP tools, and dynamic scheduler action are active
         assert client.get("/api/v1/ai-web").status_code == 200
-        assert client.get("/api/v1/scraper-ops/dashboard").status_code == 200
         assert client.get("/api/v1/social-ops/analytics").status_code == 200
+        assert client.get("/api/v1/scraper-ops/dashboard").status_code == 404
         assert "social_warmup" in scheduler.valid_schedule_actions()
 
         active_agent_tools = {t["function"]["name"] for t in agent_tools_schema.get_active_agent_tools()}
@@ -269,15 +269,14 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
             "ai_web_dashboard",
             "ai_web_check_window",
             "ecommerce_dashboard",
-            "scraper_dashboard",
-            "scraper_site_cli_directory",
             "social_analytics_summary",
             "social_list_warmup_plans",
         }.issubset(active_agent_tools)
+        assert "scraper_dashboard" not in active_agent_tools
+        assert "scraper_site_cli_directory" not in active_agent_tools
 
         assert "data" in agent_tools.execute_agent_tool("ai_accounts_list", {})
         assert "data" in agent_tools.execute_agent_tool("ai_web_dashboard", {})
-        assert "data" in agent_tools.execute_agent_tool("scraper_dashboard", {})
         assert "data" in agent_tools.execute_agent_tool("social_list_warmup_plans", {})
 
         class _FakeMCP:
@@ -297,7 +296,8 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
             request_fn=lambda m, p, **kw: calls.append((m, p)) or {"ok": True},
             query_remote=False,
         )
-        assert {"ai_accounts", "ai_web", "ecommerce", "scraper", "social"}.issubset(set(added))
+        assert {"ai_accounts", "ai_web", "ecommerce", "social"}.issubset(set(added))
+        assert "scraper" not in added
         assert {
             "ai_accounts_list",
             "ai_accounts_refresh_quotas",
@@ -305,9 +305,6 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
             "ai_accounts_cooldown",
             "ai_web_dashboard",
             "ai_web_check_window",
-            "scraper_dashboard",
-            "scraper_site_cli_directory",
-            "scraper_run_site_cli",
             "social_analytics_summary",
             "social_list_warmup_plans",
         }.issubset(fake_mcp.tools)
@@ -315,8 +312,6 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
         assert calls[-1] == ("GET", "/ext/ai-accounts/state")
         fake_mcp.tools["ai_web_dashboard"]("claude", "all")
         assert calls[-1] == ("GET", "/ai-web")
-        fake_mcp.tools["scraper_site_cli_directory"]()
-        assert calls[-1] == ("GET", "/scraper-ops/site-cli/directory")
         fake_mcp.tools["social_analytics_summary"]("x")
         assert calls[-1] == ("GET", "/social-ops/analytics")
 
@@ -328,8 +323,8 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
         client.patch("/api/v1/plugins/ai_web", json={"enabled": True}).raise_for_status()
         assert client.get("/api/v1/ai-web").status_code == 200
 
-        # 4. Disabling social plugin gates /social-ops/calendar & removes social_warmup scheduler action,
-        #    keeps core /social-ops/media working (AI vision), and shows friendly 422 on scraper push-to-social
+        # 5. Disabling social plugin gates /social-ops/calendar & removes social_warmup scheduler action,
+        #    while keeping core /social-ops/media working (AI vision)
         client.patch("/api/v1/plugins/social", json={"enabled": False}).raise_for_status()
         assert "social_warmup" not in scheduler.valid_schedule_actions()
         blocked_cal = client.get("/api/v1/social-ops/calendar")
@@ -345,25 +340,12 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
         )
         assert up.status_code == 201
 
-        # Cross-plugin bridge returns friendly 422 instead of silently writing into hidden social plugin
-        bridge = client.post("/api/v1/scraper-ops/records/push-to-social", json={"record_ids": []})
-        assert bridge.status_code == 422
-        assert bridge.json()["error"]["code"] == "PLUGIN_DEPENDENCY_DISABLED"
-
-        # 5. Disabling scraper plugin gates /scraper-ops/* cleanly
-        client.patch("/api/v1/plugins/scraper", json={"enabled": False}).raise_for_status()
-        blocked_scr = client.get("/api/v1/scraper-ops/dashboard")
-        assert blocked_scr.status_code == 404
-        assert blocked_scr.json()["error"]["code"] == "PLUGIN_DISABLED"
-
-        # Re-enabling restores both routes and social_warmup scheduler action
+        # Re-enabling restores routes and social_warmup scheduler action
         client.patch("/api/v1/plugins/social", json={"enabled": True}).raise_for_status()
-        client.patch("/api/v1/plugins/scraper", json={"enabled": True}).raise_for_status()
         assert "social_warmup" in scheduler.valid_schedule_actions()
         assert client.get("/api/v1/social-ops/calendar").status_code == 200
-        assert client.get("/api/v1/scraper-ops/dashboard").status_code == 200
 
-        # 6. Disabling ALL 5 plugins must never break GET /api/v1/profiles even when profiles hold
+        # 6. Disabling ALL 4 plugins must never break GET /api/v1/profiles even when profiles hold
         #    plugin module tags (e.g. ai_accounts or a previously unloaded third-party plugin)
         from moltskin.services.core import db as _db
 
@@ -374,13 +356,13 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
                 "INSERT OR REPLACE INTO profile_modules (profile_id, module) VALUES (?, ?)",
                 (p_ext["id"], "unloaded_third_party_crm"),
             )
-        for pid in ("ai_accounts", "ai_web", "ecommerce", "scraper", "social"):
+        for pid in ("ai_accounts", "ai_web", "ecommerce", "social"):
             client.patch(f"/api/v1/plugins/{pid}", json={"enabled": False}).raise_for_status()
         listed = client.get("/api/v1/profiles?page=1&page_size=200").raise_for_status().json()["data"]["items"]
         by_pid = {it["id"]: it["modules"] for it in listed}
         assert by_pid[p_ai["id"]] == ["ai_accounts"]
         assert by_pid[p_ext["id"]] == ["unloaded_third_party_crm"]
-        for pid in ("ai_accounts", "ai_web", "ecommerce", "scraper", "social"):
+        for pid in ("ai_accounts", "ai_web", "ecommerce", "social"):
             client.patch(f"/api/v1/plugins/{pid}", json={"enabled": True}).raise_for_status()
 
         # 7. MCP remote query mode (`query_remote=True`) strictly follows live /api/v1/plugins state
@@ -390,7 +372,6 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
             return r.json().get("data")
 
         client.patch("/api/v1/plugins/ai_accounts", json={"enabled": False}).raise_for_status()
-        client.patch("/api/v1/plugins/ecommerce", json={"enabled": False}).raise_for_status()
         client.patch("/api/v1/plugins/social", json={"enabled": False}).raise_for_status()
         client.patch("/api/v1/plugins/ai_web", json={"enabled": False}).raise_for_status()
         remote_mcp = _FakeMCP()
@@ -399,14 +380,13 @@ def test_all_five_builtin_plugins_mount_toggle_mcp_scheduler_and_media_boundary(
             request_fn=_remote_req,
             query_remote=True,
         )
-        assert added_remote == ["scraper"]
-        assert "scraper_dashboard" in remote_mcp.tools
+        assert added_remote == ["ecommerce"]
+        assert "ecommerce_dashboard" in remote_mcp.tools
         assert "ai_accounts_list" not in remote_mcp.tools
-        assert "ecommerce_dashboard" not in remote_mcp.tools
         assert "social_analytics_summary" not in remote_mcp.tools
         assert "ai_web_dashboard" not in remote_mcp.tools
 
-        # Re-enable all 5
-        for pid in ("ai_accounts", "ai_web", "ecommerce", "scraper", "social"):
+        # Re-enable all 4
+        for pid in ("ai_accounts", "ai_web", "ecommerce", "social"):
             client.patch(f"/api/v1/plugins/{pid}", json={"enabled": True}).raise_for_status()
 

@@ -1,4 +1,4 @@
-"""Default starter groups, social/AI/ecommerce/collect/email preset windows, and fingerprint backfill."""
+"""Default starter groups, social/AI/ecommerce/email preset windows, and fingerprint backfill."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 from .. import config
 from .connection import get_setting, now
-from .modules import PROFILE_MODULES, format_profile_modules, parse_profile_modules
+from .modules import PROFILE_MODULES, parse_profile_modules
 
 
 DEFAULT_STARTER_GROUPS: tuple[tuple[str, str, int], ...] = (
@@ -17,7 +17,6 @@ DEFAULT_STARTER_GROUPS: tuple[tuple[str, str, int], ...] = (
     ("grp_preset_social_warmup", "社媒 · 冷启动养号", 20),
     ("grp_preset_social_community", "社媒 · 社群私域", 25),
     ("grp_preset_ecom_stores", "电商 · 独立防关联店铺", 30),
-    ("grp_preset_scraper_pool", "采集 · 轮转号池", 40),
 )
 
 DEFAULT_STARTER_SOCIAL_PROFILES: tuple[dict[str, Any], ...] = (
@@ -211,7 +210,6 @@ DEFAULT_STARTER_ECOMMERCE_PROFILES: tuple[dict[str, Any], ...] = (
 
 
 
-DEFAULT_COLLECT_WINDOW_NAME = "数据采集"
 DEFAULT_EMAIL_WINDOW_NAME = "Gmail · 接码邮箱窗"
 _EMAIL_PLATFORM_KEYS = {"gmail", "outlook", "protonmail", "yahoo", "email", "mail", "webmail", "hotmail"}
 
@@ -301,118 +299,6 @@ def _build_starter_fingerprint_bundle(
         "webrtc_policy": eff_webrtc,
         "geolocation": "auto",
     }
-
-
-def ensure_default_collect_window(conn: sqlite3.Connection, *, force: bool = False) -> str | None:
-    """Seed one clean, no-account default collection window ('数据采集') with policy='allow' once."""
-    if not force and (
-        os.getenv("MOLTSKIN_DISABLE_STARTER_GROUPS") == "1"
-        or "PYTEST_CURRENT_TEST" in os.environ
-    ):
-        return None
-    seeded = conn.execute("SELECT value FROM settings WHERE key='default_collect_window_v2'").fetchone()
-    if seeded and not force:
-        return None
-
-    existing = conn.execute("SELECT id FROM profiles WHERE name=?", (DEFAULT_COLLECT_WINDOW_NAME,)).fetchone()
-    if existing is not None:
-        pid = str(existing["id"])
-        cur_mod = conn.execute("SELECT module FROM profile_modules WHERE profile_id=?", (pid,)).fetchone()
-        merged = format_profile_modules([*parse_profile_modules(cur_mod["module"] if cur_mod else ""), "scraper"])
-        conn.execute(
-            "INSERT INTO profile_modules(profile_id, module) VALUES (?, ?) "
-            "ON CONFLICT(profile_id) DO UPDATE SET module=excluded.module",
-            (pid, merged),
-        )
-    else:
-        pid = "pf_default_scraper"
-        if conn.execute("SELECT 1 FROM profiles WHERE id=?", (pid,)).fetchone():
-            pid = f"pf_{os.urandom(6).hex()}"
-        udd = config.PROFILES_DIR / pid
-        udd.mkdir(mode=0o700, parents=True, exist_ok=True)
-        ts = now()
-        from .. import chromium_presets
-
-        used_hw = chromium_presets.load_existing_hardware_signatures(conn)
-        fp = _build_starter_fingerprint_bundle(
-            "scraper",
-            ver_hint=_starter_chromium_version_hint(),
-            exclude_signatures=used_hw,
-            conn=conn,
-        )
-        conn.execute(
-            """
-            INSERT INTO profiles (
-              id, name, group_id, proxy_id, tags, remark, os, engine,
-              startup_page, startup_urls, social_platform,
-              chromium_platform, chromium_user_agent, chromium_webgl,
-              chromium_screen, browser_window_size, browser_language, browser_timezone, locale_auto,
-              local_fonts, chromium_hardware_concurrency, chromium_device_memory,
-              chromium_canvas_noise, chromium_audio_noise, webrtc_policy, geolocation,
-              user_data_dir, status, created_at, updated_at
-            ) VALUES (?, ?, NULL, NULL, ?, ?, 'native', 'chromium', 'blank', '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
-            """,
-            (
-                pid,
-                DEFAULT_COLLECT_WINDOW_NAME,
-                json.dumps(["默认采集", "免登录"], ensure_ascii=False),
-                "默认免登录采集窗口，无需账号密码，可直接用于公开网页与接口数据采集",
-                fp["chromium_platform"],
-                fp["chromium_user_agent"],
-                fp["chromium_webgl"],
-                fp["chromium_screen"],
-                fp["browser_window_size"],
-                fp["browser_language"],
-                fp["browser_timezone"],
-                int(fp.get("locale_auto", 1)),
-                fp["local_fonts"],
-                fp["chromium_hardware_concurrency"],
-                fp["chromium_device_memory"],
-                fp["chromium_canvas_noise"],
-                fp["chromium_audio_noise"],
-                fp["webrtc_policy"],
-                fp["geolocation"],
-                str(udd),
-                ts,
-                ts,
-            ),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO profile_modules(profile_id, module) VALUES (?, 'scraper')",
-            (pid,),
-        )
-
-    # Set policy to 'allow' (允许完全使用) if not explicitly configured yet
-    pol_row = conn.execute("SELECT value FROM settings WHERE key='scrape_window_policies'").fetchone()
-    try:
-        policies = json.loads(pol_row["value"]) if pol_row else {}
-    except Exception:
-        policies = {}
-    if not isinstance(policies, dict):
-        policies = {}
-    if pid not in policies:
-        policies[pid] = "allow"
-        conn.execute(
-            "INSERT OR REPLACE INTO settings(key, value) VALUES ('scrape_window_policies', ?)",
-            (json.dumps(policies, ensure_ascii=False),),
-        )
-    win_row = conn.execute("SELECT value FROM settings WHERE key='agent_scrape_window'").fetchone()
-    cur_win = ""
-    if win_row:
-        try:
-            cur_win = str(json.loads(win_row["value"]) or "").strip()
-        except Exception:
-            cur_win = ""
-    if not cur_win:
-        conn.execute(
-            "INSERT OR REPLACE INTO settings(key, value) VALUES ('agent_scrape_window', ?)",
-            (json.dumps(DEFAULT_COLLECT_WINDOW_NAME, ensure_ascii=False),),
-        )
-    conn.execute(
-        "INSERT OR REPLACE INTO settings(key, value) VALUES ('default_collect_window_v2', ?)",
-        (json.dumps(True),),
-    )
-    return pid
 
 
 def ensure_default_email_window(conn: sqlite3.Connection, *, force: bool = False) -> str | None:
@@ -782,7 +668,7 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
 
 
 def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bool = False) -> int:
-    """One-time upgrade for pre-existing blank starter profiles (`pf_starter_*`, `pf_default_scraper`).
+    """One-time upgrade for pre-existing blank starter profiles (`pf_starter_*`).
 
     Only touches starter windows whose hardware fingerprint fields are still completely empty,
     preserving any bound proxy's language/timezone and never altering user-customized profiles.
@@ -802,7 +688,7 @@ def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bo
                COALESCE(pm.module, '') AS mod
         FROM profiles p
         LEFT JOIN profile_modules pm ON pm.profile_id = p.id
-        WHERE (p.id LIKE 'pf_starter_%' OR p.id = 'pf_default_scraper')
+        WHERE p.id LIKE 'pf_starter_%'
           AND p.engine = 'chromium'
           AND COALESCE(p.chromium_platform, '') = ''
           AND COALESCE(p.chromium_webgl, '') = ''
@@ -820,7 +706,7 @@ def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bo
         for r in rows:
             mods = parse_profile_modules(r["mod"])
             mod_key = "ai_web" if ("ai_web" in mods or str(r["id"]).startswith("pf_starter_ai_")) else (
-                "ecommerce" if "ecommerce" in mods else ("scraper" if "scraper" in mods else "social")
+                "ecommerce" if "ecommerce" in mods else "social"
             )
             plat_hint = str(r["social_platform"] or "").split(",")[0].strip().lower()
             fp = _build_starter_fingerprint_bundle(

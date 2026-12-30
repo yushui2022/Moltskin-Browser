@@ -201,30 +201,3 @@ def generate_hijack_warning_letter(item_id: str, brand_name: str = "Our Register
     ]
     return {"item_id": item_id, "sku_or_asin": item["sku_or_asin"], "letter": letter, "checklist": checklist}
 
-
-def dispatch_listing_review_scrape(item_id: str) -> dict[str, Any]:
-    """Create a Scraper Hub `ecommerce_product_reviews` job directly from a monitored listing."""
-    from .. import scraper_ops
-
-    with db.session() as conn:
-        item = conn.execute("SELECT * FROM ecommerce_listing_monitors WHERE id=?", (item_id,)).fetchone()
-    if item is None:
-        raise KeyError("监控商品不存在")
-    target_url = str(item["product_url"] or "").strip()
-    if not target_url:
-        raise ValueError("该监控条目未配置商品 URL，请先补充前台商品链接")
-
-    pool = [item["scout_profile_id"]] if item["scout_profile_id"] else []
-    job = scraper_ops.create_job(
-        {
-            "name": f"差评痛点拆解 · {item['sku_or_asin']}",
-            "template_key": "ecommerce_product_reviews",
-            "target_urls": [target_url],
-            "pool_profile_ids": pool,
-            "rotate_every_n_urls": 5,
-            "scroll_rounds": 3,
-            "swap_out_after": True,
-        }
-    )
-    return job
-

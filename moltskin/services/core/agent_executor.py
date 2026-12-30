@@ -37,9 +37,6 @@ from .agent_tools import (
     _extract_target_profile_ids,
     _needs_confirmation,
     _running_profile_dir,
-    _scrape_allowed_window,
-    _scrape_gate_cards,
-    _scrape_needs_window_choice,
     _summarize_gate_chip,
     bind_active_tool_context,
     coerce_bool,
@@ -831,21 +828,8 @@ class _AgentExecutorMixin:
             cid = m["call_id"]
             if cid in answered_ids:
                 return
-            if (
-                (m["tool"] == "screenshot_page" and out_i["ok"] and out_i.get("preview_image"))
-                or (
-                    m["tool"] == "run_scrape"
-                    and isinstance(out_i.get("card"), dict)
-                    and out_i["card"].get("screenshot")
-                    and isinstance(out_i.get("result"), dict)
-                    and out_i["result"].get("diagnosis_required")
-                )
-            ):
-                raw_img = str(
-                    out_i.get("preview_image")
-                    or (out_i["card"].get("screenshot") if isinstance(out_i.get("card"), dict) else "")
-                    or ""
-                )
+            if m["tool"] == "screenshot_page" and out_i["ok"] and out_i.get("preview_image"):
+                raw_img = str(out_i.get("preview_image") or "")
                 prof_meta = out_i.get("profile") or m["public_prof"] or {}
                 prof_label = str(
                     (prof_meta.get("name") if isinstance(prof_meta, dict) else "")
@@ -921,16 +905,6 @@ class _AgentExecutorMixin:
                         for tk in p_args["tasks"]
                     ]
             call_id = str(tc.get("id") or f"call_{idx}")
-            if t_name == "run_scrape" and not p_args.get("profile") and not p_args.get("new_window"):
-                if sess.scrape_window:
-                    p_args["profile"] = sess.scrape_window  # reuse this conversation's chosen collection window
-                    if sess.scrape_allow_ops:
-                        p_args["allow_account_window"] = True
-                else:
-                    allowed = _scrape_allowed_window()
-                    if allowed:
-                        p_args["profile"] = allowed["name"]  # 允许完全使用: no card, no question
-                        p_args["allow_account_window"] = True
             target_pids = _extract_target_profile_ids(t_name, p_args)
             parsed_specs.append(
                 {
@@ -983,43 +957,6 @@ class _AgentExecutorMixin:
                 call_id = spec["call_id"]
                 target_pids = spec["pids"]
                 sess.touched_profile_ids.update(target_pids)
-
-                if t_name == "run_scrape" and call_id not in approved_set and _scrape_needs_window_choice(parsed_args, sess):
-                    cards, default_id = _scrape_gate_cards()
-                    remaining = [s_["tc"] for s_ in parsed_specs[pos:]]
-                    confirm_id = f"cfm_{uuid.uuid4().hex[:10]}"
-                    question = "采集前请选择要使用的窗口（选定后本次对话内不再询问）："
-                    sess.pending = PendingConfirmation(
-                        confirm_id=confirm_id,
-                        confirm_kind="scrape_window",
-                        mode=mode,
-                        model=model,
-                        remaining_calls=remaining,
-                        profile=cards[0] if cards else None,
-                        profiles=cards,
-                        actions=[],
-                        question=question,
-                        allow_multiple=False,
-                        default_id=default_id,
-                        round_num=round_num,
-                        max_rounds=max_rounds,
-                    )
-                    paused_for_confirm = True
-                    yield _sse(
-                        {
-                            "type": "confirm_required",
-                            "confirm_id": confirm_id,
-                            "confirm_kind": "scrape_window",
-                            "question": question,
-                            "allow_multiple": False,
-                            "default_id": default_id,
-                            "profile": cards[0] if cards else None,
-                            "profiles": cards,
-                            "actions": [],
-                            "editable_drafts": [],
-                        }
-                    )
-                    return True
 
                 trusted_pids = sess.approved_profiles_in_turn | sess.approved_profiles_in_session
                 with bind_active_tool_context(

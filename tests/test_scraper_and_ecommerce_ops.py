@@ -1,17 +1,16 @@
-"""Tests for Scraper Hub (Pool Rotation, Circuit Breaker & Social Bridge) and E-Commerce Ops (Store Guard & Patrol)."""
+"""Tests for E-Commerce Ops (Store Guard, Patrol, Profit, VOC, Affiliates) and Email Windows."""
 
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
 import pytest
 
-from moltskin.services.core import cdp, db, ecommerce_ops, launcher, main, memory_governor, scraper_ops
+from moltskin.services.core import db, ecommerce_ops, main
 from moltskin.services.core.security import get_token
 
 
 @pytest.fixture
 def api(builtin_plugins):
-    scraper_ops._window_cooldown_until.clear()
     with TestClient(
         main.app,
         headers={"Authorization": f"Bearer {get_token()}"},
@@ -164,183 +163,6 @@ def test_ecommerce_dashboard_patrol_and_anti_hijack_monitor(api):
     assert "GlowBeauty US Shop" in csv_res.text
 
 
-def test_scraper_store_isolation_template_extraction_and_social_bridge(api):
-    guarded_shop = api.post("/api/v1/profiles", json={"name": "Shopify-Main-Store", "social_platform": "shopify"}).json()["data"]
-    scout = api.post("/api/v1/profiles", json={"name": "Scraper-Scout-01", "social_platform": "tiktok"}).json()["data"]
-    api.post(f"/api/v1/ecommerce-ops/profiles/{guarded_shop['id']}/store-guard", json={"store_guard_enabled": True})
-
-    # Guarded store profile must be rejected from scraper rotation pool
-    rejected = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "name": "Bad Pool Job",
-            "template_key": "kol_contact",
-            "target_urls": ["https://www.tiktok.com/@creator1"],
-            "pool_profile_ids": [guarded_shop["id"]],
-        },
-    )
-    assert rejected.status_code == 422
-
-    # Valid KOL job
-    job = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "name": "US Desk Setup KOL Discovery",
-            "template_key": "kol_contact",
-            "target_urls": ["https://www.tiktok.com/@minimal_mac_desk", "https://www.tiktok.com/@ergoworkflow"],
-            "pool_profile_ids": [scout["id"]],
-            "rotate_every_n_urls": 2,
-            "swap_out_after": True,
-        },
-    ).json()["data"]
-    assert job["progress_total"] == 2
-
-    rec = api.post(
-        f"/api/v1/scraper-ops/jobs/{job['id']}/records",
-        json={
-            "source_url": "https://www.tiktok.com/@minimal_mac_desk",
-            "profile_id": scout["id"],
-            "title": "Minimal Mac Desk (@minimal_mac_desk) | TikTok",
-            "text": "215.4K Followers · 3.8M Likes\nBusiness & sponsorships: partnerships@minimalmacdesk.io\nDaily studio setups & Thunderbolt dock reviews.",
-        },
-    ).json()["data"]
-    assert rec["data"]["handle"] == "@minimal_mac_desk"
-    assert rec["data"]["followers"] == "215.4K"
-    assert rec["data"]["email"] == "partnerships@minimalmacdesk.io"
-    assert rec["exported_to_social"] is False
-
-    # Export CSV & JSONL
-    csv_text = api.get("/api/v1/scraper-ops/records/export.csv").text
-    jsonl_text = api.get("/api/v1/scraper-ops/records/export.jsonl").text
-    assert "partnerships@minimalmacdesk.io" in csv_text
-    assert "@minimal_mac_desk" in jsonl_text
-
-    # Push scraped KOL directly into Social Ops `#page-social-radar`
-    pushed = api.post(
-        "/api/v1/scraper-ops/records/push-to-social",
-        json={"record_ids": [rec["id"]]},
-    ).json()["data"]
-    assert pushed["pushed_count"] == 1
-
-    # Duplicate push should skip cleanly
-    pushed_again = api.post(
-        "/api/v1/scraper-ops/records/push-to-social",
-        json={"record_ids": [rec["id"]]},
-    ).json()["data"]
-    assert pushed_again["pushed_count"] == 0
-    assert pushed_again["skipped_already"] == 1
-
-    signals = api.get("/api/v1/social-ops/signals?sentiment=high_intent").json()["data"]
-    assert any(s["author_handle"] == "@minimal_mac_desk" and "partnerships@minimalmacdesk.io" in s["content"] for s in signals)
-
-
-def test_scraper_pool_rotation_swap_out_and_cooldown_circuit_breaker(api, monkeypatch):
-    w1 = api.post("/api/v1/profiles", json={"name": "Scout-A", "social_platform": "reddit"}).json()["data"]
-    w2 = api.post("/api/v1/profiles", json={"name": "Scout-B", "social_platform": "reddit"}).json()["data"]
-
-    launched_pids: list[str] = []
-    hibernated_pids: list[str] = []
-
-    def _fake_launch(pid: str, actor: str = "local", background: bool = False):
-        launched_pids.append(pid)
-        with db.session() as conn:
-            conn.execute(
-                "INSERT INTO sessions(id, profile_id, pid, state, started_at) VALUES (?, ?, 999950, 'running', ?)",
-                (f"ss_{len(launched_pids)}", pid, db.now()),
-            )
-            conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
-        return {"profile_id": pid, "state": "running"}
-
-    def _fake_hibernate(pid: str, *, reason: str = "idle", force: bool = False):
-        hibernated_pids.append(pid)
-        with db.session() as conn:
-            conn.execute("UPDATE sessions SET state='stopped', ended_at=? WHERE profile_id=?", (db.now(), pid))
-            conn.execute("UPDATE profiles SET status='ready', hibernated_at=? WHERE id=?", (db.now(), pid))
-        return {"hibernated": True}
-
-    current_url = {"val": ""}
-
-    def _fake_navigate(_dir, url: str, **_kw):
-        current_url["val"] = url
-        return {"url": url, "title": "Thread", "ready_state": "complete"}
-
-    call_counter = {"n": 0}
-
-    def _fake_snapshot(_dir, **_kw):
-        call_counter["n"] += 1
-        # Simulate Scout-B hitting a 429 rate-limit on its first attempt -> must enter cooldown & rotate back to Scout-A!
-        if call_counter["n"] == 2:
-            return {
-                "url": current_url["val"],
-                "title": "429 Too Many Requests",
-                "text": "429 Too Many Requests - rate limit exceeded, please wait.",
-                "elements": [],
-            }
-        return {
-            "url": current_url["val"],
-            "title": "Looking for multi-account social browser | Reddit",
-            "text": "Posted by u/saas_founder · 1.2K upvotes\nCurrent tool is too expensive and wish it had lower RAM usage. How much is enterprise pricing?",
-            "elements": [],
-        }
-
-    monkeypatch.setattr(launcher, "launch", _fake_launch)
-    monkeypatch.setattr(memory_governor, "hibernate_profile", _fake_hibernate)
-    monkeypatch.setattr(cdp, "navigate", _fake_navigate)
-    monkeypatch.setattr(cdp, "scroll", lambda *_a, **_k: {})
-    monkeypatch.setattr(cdp, "snapshot", _fake_snapshot)
-    monkeypatch.setattr("time.sleep", lambda _s: None)
-
-    job = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "name": "Reddit Pain Point Wave",
-            "template_key": "social_pain_points",
-            "target_urls": [
-                "https://www.reddit.com/r/saas/comments/1",
-                "https://www.reddit.com/r/saas/comments/2",
-                "https://www.reddit.com/r/saas/comments/3",
-            ],
-            "pool_profile_ids": [w1["id"], w2["id"]],
-            "rotate_every_n_urls": 1,
-            "scroll_rounds": 1,
-            "swap_out_after": True,
-        },
-    ).json()["data"]
-
-    res = api.post(f"/api/v1/scraper-ops/jobs/{job['id']}/run", json={"async_run": False}).json()["data"]
-    assert res["status"] == "completed"
-    assert res["captured_count"] == 3
-    assert res["progress_done"] == 3
-    assert w1["id"] in launched_pids and w2["id"] in launched_pids
-    assert len(hibernated_pids) >= 3
-
-    # Now test full pool cooldown pause when every window encounters a verification gate (never bypassing CAPTCHAs!)
-    monkeypatch.setattr(
-        cdp,
-        "snapshot",
-        lambda *_a, **_k: {
-            "url": "https://example.com/challenge",
-            "title": "Security Check",
-            "text": "Verify you are human before continuing",
-            "elements": [],
-        },
-    )
-    scraper_ops._window_cooldown_until.clear()
-    job2 = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "name": "Gated Target Test",
-            "template_key": "b2b_lead_directory",
-            "target_urls": ["https://example.com/directory"],
-            "pool_profile_ids": [w1["id"]],
-            "scroll_rounds": 0,
-        },
-    ).json()["data"]
-    res2 = api.post(f"/api/v1/scraper-ops/jobs/{job2['id']}/run", json={"async_run": False}).json()["data"]
-    assert res2["status"] == "paused_cooldown"
-    assert "验证" in res2["cooldown_reason"] or "冷却" in res2["cooldown_reason"]
-
-
 def test_ecommerce_profit_calculator_cease_desist_voc_compliance_and_affiliates(api):
     # 1. Live unit-economics & break-even ROAS calculator + saved SKU pipeline
     calc = api.post(
@@ -403,10 +225,6 @@ def test_ecommerce_profit_calculator_cease_desist_voc_compliance_and_affiliates(
     assert "FastDealZ Store" in letter_res["letter"]
     assert "VoltCraft" in letter_res["letter"]
     assert len(letter_res["checklist"]) == 3
-
-    rev_job = api.post(f"/api/v1/ecommerce-ops/listings/{lst['id']}/scrape-reviews")
-    assert rev_job.status_code == 201
-    assert rev_job.json()["data"]["template_key"] == "ecommerce_product_reviews"
 
     # 3. VOC After-Sales SLA + Platform Compliance Red-Line Blocker (no review manipulation!)
     voc = api.post(
@@ -650,184 +468,6 @@ def test_ecommerce_preflight_isp_purity_live_2fa_and_workbench_gate(api, monkeyp
     assert bound_rep.json()["data"]["exit_ip"] == "203.0.113.55"
 
 
-def test_scraper_capture_live_window_and_store_protection(api, monkeypatch):
-    shop_win = api.post(
-        "/api/v1/ecommerce-ops/stores",
-        json={"platform": "Amazon", "region": "US", "store_guard_enabled": True},
-    ).json()["data"]
-    scout_win = api.post(
-        "/api/v1/profiles",
-        json={"name": "TikTok 找达人小号 #1", "social_platform": "tiktok"},
-    ).json()["data"]
-
-    # 1. Store-guarded window must be rejected
-    rej_shop = api.post("/api/v1/scraper-ops/capture-live", json={"profile_id": shop_win["profile_id"]})
-    assert rej_shop.status_code == 422
-
-    # 2. Stopped window must prompt operator to open window first
-    rej_stopped = api.post("/api/v1/scraper-ops/capture-live", json={"profile_id": scout_win["id"]})
-    assert rej_stopped.status_code == 422
-
-    # 3. Mark scout_win running and mock cdp.snapshot -> extracts creator handle, followers & email
-    with db.session() as conn:
-        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (scout_win["id"],))
-
-    monkeypatch.setattr(
-        cdp,
-        "snapshot",
-        lambda *_a, **_k: {
-            "url": "https://www.tiktok.com/@techdesk_studio",
-            "title": "TechDesk Studio (@techdesk_studio) | TikTok",
-            "text": "@techdesk_studio · 245.8K Followers · Business inquiries: partner@techdesk.io · Minimalist Mac desk setups.",
-            "elements": [{"href": "https://www.youtube.com/@techdesk_studio"}],
-        },
-    )
-    ok_res = api.post(
-        "/api/v1/scraper-ops/capture-live",
-        json={"profile_id": scout_win["id"], "template_key": "kol_contact", "save_record": True},
-    )
-    assert ok_res.status_code == 200
-    cap = ok_res.json()["data"]
-    assert cap["saved"] is True
-    assert cap["blocked_by_verification"] is False
-    assert "partner@techdesk.io" in cap["emails"]
-    assert cap["extracted"]["followers"] == "245.8K"
-    assert cap["extracted"]["handle"] == "@techdesk_studio"
-
-    dash = api.get("/api/v1/scraper-ops/dashboard").json()["data"]
-    assert dash["summary"]["total_records"] >= 1
-    assert dash["summary"]["email_records_count"] >= 1
-    assert dash["summary"]["running_pool_windows"] >= 1
-
-    # 4. Verification / rate-limit page triggers circuit breaker without saving garbage
-    monkeypatch.setattr(
-        cdp,
-        "snapshot",
-        lambda *_a, **_k: {
-            "url": "https://www.tiktok.com/verify/challenge",
-            "title": "Security Check",
-            "text": "Please verify you are a human to continue.",
-            "elements": [],
-        },
-    )
-    blocked_res = api.post(
-        "/api/v1/scraper-ops/capture-live",
-        json={"profile_id": scout_win["id"], "template_key": "kol_contact", "save_record": True},
-    ).json()["data"]
-    assert blocked_res["blocked_by_verification"] is True
-    assert blocked_res["saved"] is False
-
-    # 5. AI chat window & brand-name normalization + single-URL capture
-    ai_win = api.post(
-        "/api/v1/profiles",
-        json={"name": "ChatGPT · 防封稳定窗", "social_platform": "chatgpt"},
-    ).json()["data"]
-    li_win = api.post(
-        "/api/v1/profiles",
-        json={"name": "LinkedIn · B2B 品牌号", "social_platform": "shopify"},
-    ).json()["data"]
-
-    dash2 = api.get("/api/v1/scraper-ops/dashboard").json()["data"]
-    elig_ids = {p["id"] for p in dash2["eligible_profiles"]}
-    assert ai_win["id"] not in elig_ids
-    li_entry = next(p for p in dash2["eligible_profiles"] if p["id"] == li_win["id"])
-    assert li_entry["social_platform"] == "linkedin"
-
-    monkeypatch.setattr(cdp, "navigate", lambda *_a, **_k: {"ok": True})
-    monkeypatch.setattr(
-        cdp,
-        "snapshot",
-        lambda *_a, **_k: {
-            "url": "https://acme-hardware.io/contact",
-            "title": "Acme Hardware | Contact Us",
-            "text": "Wholesale & OEM inquiries: sales@acme-hardware.io · Tel +1 415-555-0199",
-            "elements": [],
-        },
-    )
-    url_cap = api.post(
-        "/api/v1/scraper-ops/capture-live",
-        json={"profile_id": scout_win["id"], "target_url": "acme-hardware.io/contact", "template_key": "b2b_lead_directory"},
-    ).json()["data"]
-    assert url_cap["saved"] is True
-    assert "sales@acme-hardware.io" in url_cap["emails"]
-
-    # 6. Auto-named single/batch job creation + pagination expansion + keyword search + AI/Markdown/Screenshot
-    paged_job = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={"template_key": "list_table_items", "target_urls": "https://example.com/list?page={1..4}"},
-    ).json()["data"]
-    assert len(paged_job["target_urls"]) == 4
-    assert paged_job["target_urls"][-1] == "https://example.com/list?page=4"
-
-    kw_job = api.post(
-        "/api/v1/scraper-ops/jobs",
-        json={
-            "source_mode": "search",
-            "search_platform": "google",
-            "keywords": "portable monitor wholesale\ndesk dock supplier",
-            "template_key": "ai_prompt",
-            "ai_prompt": "提取套餐价格和合作邮箱",
-            "follow_sublinks": True,
-            "max_sublinks": 2,
-            "save_markdown": True,
-            "save_screenshot": True,
-        },
-    )
-    assert kw_job.status_code == 201
-    kw_data = kw_job.json()["data"]
-    assert len(kw_data["target_urls"]) == 2
-    assert "google.com/search" in kw_data["target_urls"][0]
-
-    import base64
-    tiny_png = base64.b64encode(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").decode("ascii")
-    monkeypatch.setattr(cdp, "screenshot", lambda *_a, **_k: {"data_base64": tiny_png, "mime_type": "image/png"})
-    monkeypatch.setattr(
-        launcher,
-        "launch",
-        lambda pid, **_k: {"profile_id": pid, "session_id": f"sess_{pid}", "state": "running"},
-    )
-    monkeypatch.setattr(
-        cdp,
-        "snapshot",
-        lambda *_a, **_k: {
-            "url": "https://supplier-demo.io/pricing",
-            "title": "Supplier Demo Pricing",
-            "text": "套餐价格：$49/mo · 商务邮箱：hi@supplier-demo.io · 支持全球一件代发。",
-            "elements": [{"href": "https://supplier-demo.io/about"}],
-        },
-    )
-    run_kw = api.post(f"/api/v1/scraper-ops/jobs/{kw_data['id']}/run", json={}).json()["data"]
-    assert run_kw["status"] == "completed"
-    assert run_kw["captured_count"] >= 2  # search page + followed sublink!
-
-    md_exp = api.get(f"/api/v1/scraper-ops/records/export.md?job_id={kw_data['id']}")
-    assert md_exp.status_code == 200
-    assert "hi@supplier-demo.io" in md_exp.text
-
-    recs_kw = api.get(f"/api/v1/scraper-ops/records?job_id={kw_data['id']}").json()["data"]
-    shot_file = recs_kw[0]["data"].get("screenshot_file")
-    assert shot_file and shot_file.startswith("shot_")
-    shot_resp = api.get(f"/api/v1/scraper-ops/screenshots/{shot_file}")
-    assert shot_resp.status_code == 200
-
-    html = api.get("/").text
-    tokens_css = api.get("/styles/tokens.css").text
-    assert "/styles/tokens.css" in html
-    assert "[hidden] { display: none !important; }" in tokens_css
-    for expected in (
-        'id="page-scraper-hub"',
-        'id="page-scraper-results"',
-        'id="sjSourceModeTabs"',
-        "按关键词搜索",
-        "抓目录子链接",
-        "AI 按要求自由提取",
-        "导出全部 Excel",
-    ):
-        assert expected in html
-    for forbidden in ("零 Runtime.enable", "无痕隔离域", "运行波次", "轮转数据采集工作台", "提取网页快照", 'id="page-scraper-live"'):
-        assert forbidden not in html
-
-
 def test_email_window_platforms_credentials_and_isolation(api):
     from moltskin.services.core import social_accounts
 
@@ -876,15 +516,10 @@ def test_email_window_platforms_credentials_and_isolation(api):
     cp = combo_win.json()["data"]
     assert cp["social_platforms"] == ["tiktok", "outlook"]
 
-    # 3. Dedicated email window is excluded from E-commerce stores AND auto-scraper pools
+    # 3. Dedicated email window is excluded from E-commerce stores
     ec_dash = api.get("/api/v1/ecommerce-ops/dashboard").json()["data"]
     ec_ids = {s["id"] for s in ec_dash["stores"]}
     assert gp["id"] not in ec_ids
-
-    scr_dash = api.get("/api/v1/scraper-ops/dashboard").json()["data"]
-    scr_pool_ids = {p["id"] for p in scr_dash["eligible_profiles"]}
-    assert gp["id"] not in scr_pool_ids
-    assert cp["id"] in scr_pool_ids  # multi-platform social+email window remains usable for social scraping
 
     # 4. Both panel shell + modular JS and workbench.html contain all 5 email vector icons & labels
     from pathlib import Path
@@ -898,80 +533,9 @@ def test_email_window_platforms_credentials_and_isolation(api):
     assert "创建独立邮箱窗口" in profiles_js
     for wb_expected in ("gmail:", "outlook:", "protonmail:", "yahoo:", "email:", "https://mail.google.com/"):
         assert wb_expected in wb_html
-
-
-def test_scraper_multi_platform_site_cli_hub_endpoints_and_ui(api, monkeypatch):
-    from moltskin import site_cli
-
-    # 1. Directory endpoint returns 11 platforms, 185 actions, and enriched Chinese metadata
-    dir_resp = api.get("/api/v1/scraper-ops/site-cli/directory")
-    assert dir_resp.status_code == 200
-    dir_data = dir_resp.json()["data"]
-    assert dir_data["platforms_count"] == 11
-    assert dir_data["actions_count"] == 185
-    site_keys = {s["platform"] for s in dir_data["sites"]}
-    assert "douyin" not in site_keys and "xhs" not in site_keys and "bilibili" not in site_keys
-    assert "tiktok" in site_keys
-    yt_site = next(s for s in dir_data["sites"] if s["platform"] == "youtube")
-    assert any(m["key"] == "channel" and m["label"] == "频道作品与粉丝" for m in yt_site["actions_meta"])
-    all_meta = [m for s in dir_data["sites"] for m in s["actions_meta"]]
-    assert len(all_meta) == 185
-    assert all(m["category"] in {c["key"] for c in dir_data["categories"]} for m in all_meta)
-    assert all(m["route"] in ("api", "browser") and m["login"] in ("none", "recommended", "required") for m in all_meta)
-    hn_top = next(m for s in dir_data["sites"] if s["platform"] == "hn" for m in s["actions_meta"] if m["key"] == "top")
-    assert hn_top["route"] == "api" and hn_top["requires_query"] is False and hn_top["endpoint"] == "/site/hn/top"
-    x_home = next(m for s in dir_data["sites"] if s["platform"] == "x" for m in s["actions_meta"] if m["key"] == "home")
-    assert x_home["requires_query"] is False
-
-    # 2. Run endpoint executes site_cli action and returns cli_command + markdown_preview
-    monkeypatch.setattr(
-        site_cli,
-        "run_site_action",
-        lambda _sess, platform, action, **kw: {
-            "platform": platform,
-            "action": action,
-            "query": kw.get("query", ""),
-            "mode": "isolated_browser",
-            "elapsed_ms": 185,
-            "profile": "YouTube · 频道主号",
-            "url": "https://www.youtube.com/@JeffSu/videos",
-            "title": "Jeff Su - YouTube",
-            "profile_meta": {"name": "Jeff Su", "subscribers": "1.28M subscribers", "videos": "290 videos"},
-            "count": 2,
-            "items": [
-                {"title": "Master AI Agents in 15 Minutes", "url": "https://www.youtube.com/watch?v=abc1", "views": "320K views"},
-                {"title": "Prompt Engineering Workflow", "url": "https://www.youtube.com/watch?v=abc2", "views": "190K views"},
-            ],
-        },
-    )
-    run_resp = api.post(
-        "/api/v1/scraper-ops/site-cli/run",
-        json={"platform": "youtube", "action": "channel", "query": "@JeffSu", "limit": 8},
-    )
-    assert run_resp.status_code == 200
-    run_data = run_resp.json()["data"]
-    assert run_data["elapsed_ms"] == 185
-    assert 'moltskin-browser site youtube channel "@JeffSu"' in run_data["cli_command"]
-    assert "Master AI Agents in 15 Minutes" in run_data["markdown_preview"]
-
-    # 3. Save-records endpoint persists creator meta + items into scraper_records for CSV/MD export
-    save_resp = api.post("/api/v1/scraper-ops/site-cli/save-records", json=run_data)
-    assert save_resp.status_code == 201
-    save_data = save_resp.json()["data"]
-    assert save_data["saved_count"] == 3  # 1 profile_meta + 2 video items
-    assert "YouTube" in save_data["job_name"]
-
-    csv_exp = api.get(f"/api/v1/scraper-ops/records/export.csv?job_id={save_data['job_id']}")
-    assert csv_exp.status_code == 200
-    assert "Master AI Agents in 15 Minutes" in csv_exp.text
-
-    # 4. Panel shell + modular ws-scraper.js expose #page-scraper-cli without breaking CSP
-    html = api.get("/").text
-    ws_js = api.get("/ext/scraper/js/ws-scraper.js").text
-    for expected in ('id="page-scraper-cli"', 'id="scliPlatformGrid"', 'id="scliEndpointGrid"', 'id="scliDrawer"', 'id="scliRunBtn"', "采集接口市场"):
-        assert expected in html
-    assert "loadScraperCliHub" in ws_js
     assert "onclick=" not in html
+    assert 'id="page-scraper-hub"' not in html
+    assert 'id="page-scraper-cli"' not in html
 
 
 

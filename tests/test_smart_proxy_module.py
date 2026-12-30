@@ -355,10 +355,9 @@ def test_starter_groups_and_social_profiles_seed_once_and_respect_user_deletion(
             "社媒 · 冷启动养号",
             "社媒 · 社群私域",
             "电商 · 独立防关联店铺",
-            "采集 · 轮转号池",
         ]
         all_prof_rows = conn.execute("SELECT id FROM profiles ORDER BY id ASC").fetchall()
-        assert len(all_prof_rows) == 22
+        assert len(all_prof_rows) == 21
         prof_rows = conn.execute(
             "SELECT p.id, p.name, p.social_platform, p.startup_page, p.startup_urls, p.user_data_dir, g.name AS group_name "
             "FROM profiles p LEFT JOIN groups g ON g.id = p.group_id "
@@ -379,15 +378,15 @@ def test_starter_groups_and_social_profiles_seed_once_and_respect_user_deletion(
             assert r["startup_page"] == "custom"
             assert Path(r["user_data_dir"]).is_dir()
 
-        conn.execute("DELETE FROM groups WHERE id='grp_preset_scraper_pool'")
+        conn.execute("DELETE FROM groups WHERE id='grp_preset_ecom_stores'")
         conn.execute("DELETE FROM profiles WHERE id='pf_starter_soc_10'")
 
     # Re-running init_db must NOT resurrect a starter group or starter social window deleted by the user
     db.init_db()
     with db.session() as conn:
         names_after = [r["name"] for r in conn.execute("SELECT name FROM groups ORDER BY sort_order").fetchall()]
-        assert "采集 · 轮转号池" not in names_after
-        assert len(names_after) == 4
+        assert "电商 · 独立防关联店铺" not in names_after
+        assert len(names_after) == 3
         profs_after = [r["id"] for r in conn.execute("SELECT id FROM profiles WHERE id LIKE 'pf_starter_soc_%' ORDER BY id ASC").fetchall()]
         assert "pf_starter_soc_10" not in profs_after
         assert len(profs_after) == 9
