@@ -507,3 +507,9 @@ def test_socks5_tls_underscore_alias_in_url_parsers():
 
     with proxy_checker.routed_proxy_url("socks5_tls://u:p@proxy.example.com:443#us") as routed:
         assert routed.startswith("http://127.0.0.1:")
+
+
+def test_routed_proxy_url_safe_before_db_init(data_dir):
+    """routed_proxy_url must not crash when called before db.init_db() creates the settings table."""
+    with proxy_checker.routed_proxy_url("socks5_tls://u:p@proxy.example.com:443#us") as routed:
+        assert routed.startswith("http://127.0.0.1:")

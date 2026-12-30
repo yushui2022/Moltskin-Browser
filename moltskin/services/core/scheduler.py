@@ -714,12 +714,11 @@ def _execute_profile_in_schedule(
         return "failed", f"{profile['name']}: {exc}"[:160]
 
 
-def _execute_schedule(
-    schedule: dict[str, Any], *, target_profile_ids: list[str] | None = None
-) -> tuple[dict[str, Any], list[str]]:
+def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     action = str(schedule["action"])
     cfg = schedule["task_config"]
     perms = schedule["permissions"]
+    target_profile_ids = schedule.get("_due_profile_ids")
     executed_pids: list[str] = []
 
     if action == "proxy_check":
@@ -815,7 +814,8 @@ def _execute_schedule(
             result["summary"] = f"{busy} 个窗口仍被其他任务占用，重试后已跳过{name_hint}"
             if busy == len(profiles):
                 result["reason"] = "profile_busy"
-    return result, executed_pids
+    schedule["_executed_profile_ids"] = executed_pids
+    return result
 
 
 def load_schedule(row: Any) -> dict[str, Any]:
@@ -911,8 +911,10 @@ def _finish_schedule(
 def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now: datetime | None = None) -> dict[str, Any]:
     schedule, due_profile_ids = _claim_schedule(schedule, scheduled_only, now=now)
     run_ts = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if now is not None else None
+    if due_profile_ids is not None:
+        schedule["_due_profile_ids"] = due_profile_ids
     try:
-        result, executed_pids = _execute_schedule(schedule, target_profile_ids=due_profile_ids)
+        result = _execute_schedule(schedule)
     except Exception:
         # Some actions may already have taken effect. Pause rather than re-running them.
         try:
@@ -925,6 +927,8 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now:
         except Exception:
             _log.exception("Failed to record interrupted state for schedule %s", schedule["id"])
         raise
+    executed_pids = schedule.pop("_executed_profile_ids", None)
+    schedule.pop("_due_profile_ids", None)
     try:
         _finish_schedule(schedule, result, executed_profile_ids=executed_pids, run_ts=run_ts)
     except task_state.TaskConflict:

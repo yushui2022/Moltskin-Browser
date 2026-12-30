@@ -373,3 +373,91 @@ def test_ui_selectors_and_19_language_packs_have_google_channel():
         static = json.loads(lf.read_text(encoding="utf-8")).get("static", {})
         assert "Google 视角（归属地 + 送中检测）" in static, f"{lf.name} missing Google channel translation"
         assert "疑似 Google 送中" in static, f"{lf.name} missing Google CN-drift translation"
+
+
+def test_google_channel_accepted_by_test_assign_and_preproxy_endpoints(data_dir, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from moltskin.services.core import security
+    from moltskin.services.core.main import app
+
+    seen: list[tuple[str, str]] = []
+
+    def _fake_check_proxy(protocol, host, port, username=None, password=None, *, channel="ipinfo", **kw):
+        seen.append(("test", channel))
+        return {
+            "status": "ok",
+            "exit_ip": "198.51.100.77",
+            "country": "US",
+            "google_country": "US",
+            "google_status": "match",
+            "google_captcha": False,
+            "google_label": "Google 一致 (US)",
+            "latency_ms": 42,
+        }
+
+    def _fake_check_and_save(proxy, *, channel="ipinfo", **kw):
+        seen.append(("assign", channel))
+        return {
+            "status": "ok",
+            "exit_ip": "198.51.100.77",
+            "country": "US",
+            "google_country": "US",
+            "google_status": "match",
+            "google_captcha": False,
+            "google_label": "Google 一致 (US)",
+            "latency_ms": 42,
+        }
+
+    def _fake_probe_preproxy(relay_url=None, *, channel="ipinfo"):
+        seen.append(("preproxy", channel))
+        return {
+            "status": "ok",
+            "exit_ip": "198.51.100.77",
+            "country": "US",
+            "google_country": "US",
+            "google_status": "match",
+            "google_captcha": False,
+            "google_label": "Google 一致 (US)",
+        }
+
+    monkeypatch.setattr(proxy_checker, "check_proxy", _fake_check_proxy)
+    monkeypatch.setattr(proxy_checker, "check_and_save", _fake_check_and_save)
+    monkeypatch.setattr(proxy_checker, "probe_preproxy", _fake_probe_preproxy)
+
+    with TestClient(app, base_url="http://127.0.0.1:7878") as client:
+        hdr = {"Authorization": f"Bearer {security.get_token()}"}
+
+        r1 = client.post(
+            "/api/v1/proxies/test",
+            headers=hdr,
+            json={"protocol": "http", "host": "198.51.100.1", "port": 8080, "channel": "google"},
+        )
+        assert r1.status_code == 200, r1.text
+        assert r1.json()["data"]["google_status"] == "match"
+
+        prof = client.post("/api/v1/profiles", headers=hdr, json={"name": "GoogleChWin"}).raise_for_status().json()["data"]
+        r2 = client.put(
+            f"/api/v1/profiles/{prof['id']}/proxy",
+            headers=hdr,
+            json={
+                "mode": "custom",
+                "protocol": "http",
+                "host": "198.51.100.2",
+                "port": 8080,
+                "channel": "google",
+                "auto_check": True,
+            },
+        )
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["data"]["check"]["google_status"] == "match"
+
+        r3 = client.post(
+            "/api/v1/proxies/preproxy/probe",
+            headers=hdr,
+            json={"relay_url": "http://127.0.0.1:7897", "channel": "google"},
+        )
+        assert r3.status_code == 200, r3.text
+        assert r3.json()["data"]["google_status"] == "match"
+
+    assert seen == [("test", "google"), ("assign", "google"), ("preproxy", "google")]

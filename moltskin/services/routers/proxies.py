@@ -33,7 +33,7 @@ class ProxyTestRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
-    channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
+    channel: Literal["ipinfo", "google", "decodo", "ipapi", "ipify"] = "ipinfo"
     exclude_profile_id: str | None = Field(default=None, max_length=80)
 
 
@@ -50,7 +50,7 @@ class ProfileProxyAssignRequest(BaseModel):
     password: str | None = None
     refresh_url: str | None = Field(default=None, max_length=2048)
     auto_refresh: bool | None = None
-    channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
+    channel: Literal["ipinfo", "google", "decodo", "ipapi", "ipify"] = "ipinfo"
     auto_check: bool = True
 
 
@@ -62,7 +62,7 @@ class ProxyRefreshUrlRequest(BaseModel):
 class PreproxyProbeRequest(BaseModel):
     model_config = {"extra": "forbid"}
     relay_url: str | None = Field(default=None, max_length=1024)
-    channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
+    channel: Literal["ipinfo", "google", "decodo", "ipapi", "ipify"] = "ipinfo"
 
 
 class BatchProxyAssignRequest(BaseModel):

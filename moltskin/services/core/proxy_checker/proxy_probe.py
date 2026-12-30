@@ -318,10 +318,14 @@ def check_proxy(
         can_relay = True
         allow_local_relay = True
     else:
-        eff_relay_mode = proxy_settings.normalize_relay_mode(
-            relay_mode if relay_mode is not None else db.get_setting("proxy_relay_mode", "auto"),
-            default="auto",
-        )
+        if relay_mode is not None:
+            raw_relay_mode = relay_mode
+        else:
+            try:
+                raw_relay_mode = db.get_setting("proxy_relay_mode", "auto")
+            except Exception:  # noqa: BLE001 - safe before DB init
+                raw_relay_mode = "auto"
+        eff_relay_mode = proxy_settings.normalize_relay_mode(raw_relay_mode, default="auto")
         custom_relay = None if relay_url is not None else proxy_settings.configured_relay_url()
         sys_proxy = relay_url if relay_url is not None else (custom_relay or sys_proxy_fn())
         relay_source = "custom" if (relay_url is None and custom_relay) else ("system" if sys_proxy else "none")
