@@ -161,10 +161,10 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 Issues, feature suggestions, and Pull Requests are very welcome at [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) and [Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) — please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. Moltskin will remain **permanently open-source with zero paid add-ons**, built and maintained together with the community.
 
 - **Discord Community**: Join our official Discord server at **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)** for real-time discussion, Agent/MCP workflows, and release updates.
-- **WeChat Groups**: Scan below for technical discussion and feedback (Group 1 is full; if Group 2 reaches the 200-member QR scan cap, scan Group 3; if a QR code expires, open an Issue for a refreshed invite):
+- **QQ & WeChat Groups**: Scan below for technical discussion and feedback — **QQ Group (`1107954733`, never expires)** or **WeChat Group 3** (WeChat Groups 1 & 2 are full; if the WeChat QR code expires, join the QQ Group or open an Issue for a refreshed invite):
 
 <p align="center">
-  <img src="docs/wechat-group-2-qr.png" width="210" alt="Moltskin Browser WeChat Community Group 2 QR Code">
+  <img src="docs/qq-group-qr.png" width="210" alt="Moltskin Browser QQ Community Group QR Code (1107954733)">
   &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="docs/wechat-group-3-qr.png" width="210" alt="Moltskin Browser WeChat Community Group 3 QR Code">
 </p>

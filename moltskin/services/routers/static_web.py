@@ -364,6 +364,11 @@ def _serve_wechat_qr(filename: str) -> FileResponse:
     return FileResponse(chosen, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/assets/qq-group-qr.png")
+def qq_group_qr_png():
+    return _serve_wechat_qr("qq-group-qr.png")
+
+
 @router.get("/assets/wechat-group-qr.png")
 def wechat_group_qr_png():
     # Group 1 is full; fall back to Group 3 for older cached views.
@@ -375,7 +380,11 @@ def wechat_group_qr_png():
 
 @router.get("/assets/wechat-group-2-qr.png")
 def wechat_group_2_qr_png():
-    return _serve_wechat_qr("wechat-group-2-qr.png")
+    # Group 2 is full; fall back to Group 3 for older cached views.
+    try:
+        return _serve_wechat_qr("wechat-group-2-qr.png")
+    except HTTPException:
+        return _serve_wechat_qr("wechat-group-3-qr.png")
 
 
 @router.get("/assets/wechat-group-3-qr.png")
