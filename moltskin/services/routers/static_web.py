@@ -327,6 +327,7 @@ AI_PROVIDER_LOGOS = frozenset({
     "openrouter", "siliconcloud", "aihubmix", "ai302", "newapi", "ollama", "lmstudio", "vllm",
     "windsurf", "openclaw", "opencode", "cline", "agents",
     "pi", "omp", "amp", "copilot", "roo", "kilo", "kiro", "droid", "goose",
+    "workbuddy", "codebuddy", "hermes", "minimax", "zcode", "qoder", "cc-switch", "cherry-studio",
 })
 
 

@@ -279,6 +279,24 @@ def normalize_agent_name(raw: str | None) -> str:
         return "goose"
     if "openclaw" in val:
         return "openclaw"
+    if "workbuddy" in val or "work-buddy" in val or "work_buddy" in val:
+        return "workbuddy"
+    if "codebuddy" in val or "code-buddy" in val or "code_buddy" in val:
+        return "codebuddy"
+    if val in ("grok", "grok-build", "grok_build", "grok-cli") or val.startswith("grok-"):
+        return "grok"
+    if "hermes" in val:
+        return "hermes"
+    if "minimax" in val or val in ("mcode", "mcode-cli"):
+        return "minimax"
+    if "zcode" in val or val in ("z-code", "z_code"):
+        return "zcode"
+    if "qoder" in val:
+        return "qoder"
+    if "cc-switch" in val or "cc_switch" in val or val == "ccswitch":
+        return "cc-switch"
+    if "cherry-studio" in val or "cherry_studio" in val or val == "cherrystudio":
+        return "cherry-studio"
     if "moltskin" in val:
         return "moltskin"
     if "mcp" in val:

@@ -198,7 +198,82 @@ AGENT_META: tuple[dict[str, Any], ...] = (
         "home_dir": ".openclaw",
         "cli_bins": ("openclaw",),
         "skill_supported": True,
+        "mcp_format": "nested_mcp_json",
+        "featured": True,
+    },
+    {
+        "id": "workbuddy",
+        "name": "WorkBuddy",
+        "home_dir": ".workbuddy",
+        "alt_home_dirs": (".workbuddy-ai",),
+        "cli_bins": ("workbuddy",),
+        "skill_supported": True,
+        "mcp_format": "json",
+        "featured": True,
+    },
+    {
+        "id": "codebuddy",
+        "name": "CodeBuddy CLI",
+        "home_dir": ".codebuddy",
+        "cli_bins": ("codebuddy",),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "grok",
+        "name": "Grok Build",
+        "home_dir": ".grok",
+        "cli_bins": ("grok", "grok-build"),
+        "skill_supported": True,
+        "mcp_format": "toml",
+    },
+    {
+        "id": "hermes",
+        "name": "Hermes",
+        "home_dir": ".hermes",
+        "cli_bins": ("hermes",),
+        "skill_supported": True,
+        "mcp_format": "hermes_yaml",
+    },
+    {
+        "id": "minimax",
+        "name": "MiniMax Code",
+        "home_dir": ".minimax",
+        "cli_bins": ("mcode", "minimax-code"),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "zcode",
+        "name": "ZCode",
+        "home_dir": ".zcode",
+        "cli_bins": ("zcode",),
+        "skill_supported": True,
+        "mcp_format": "nested_mcp_json",
+    },
+    {
+        "id": "qoder",
+        "name": "Qoder CLI",
+        "home_dir": ".qoder",
+        "cli_bins": ("qodercli", "qoder"),
+        "skill_supported": True,
+        "mcp_format": "json",
+    },
+    {
+        "id": "cc-switch",
+        "name": "CC Switch",
+        "home_dir": ".cc-switch",
+        "skill_supported": True,
         "mcp_format": "",
+        "mcp_copy_supported": True,
+    },
+    {
+        "id": "cherry-studio",
+        "name": "Cherry Studio",
+        "home_dir": "",
+        "skill_supported": False,
+        "mcp_format": "",
+        "mcp_copy_supported": True,
     },
     {
         "id": "agents",
@@ -258,6 +333,31 @@ AGENT_TARGET_ALIASES: dict[str, str] = {
     "block-goose": "goose",
     "claude_desktop": "claude-desktop",
     "claudedesktop": "claude-desktop",
+    "work-buddy": "workbuddy",
+    "work_buddy": "workbuddy",
+    "code-buddy": "codebuddy",
+    "code_buddy": "codebuddy",
+    "codebuddy-cli": "codebuddy",
+    "codebuddy_cli": "codebuddy",
+    "codebuddy-code": "codebuddy",
+    "grok-build": "grok",
+    "grok_build": "grok",
+    "grok-cli": "grok",
+    "hermes-agent": "hermes",
+    "hermes_agent": "hermes",
+    "minimax-code": "minimax",
+    "minimax_code": "minimax",
+    "mcode": "minimax",
+    "z-code": "zcode",
+    "z_code": "zcode",
+    "qoder-cli": "qoder",
+    "qoder_cli": "qoder",
+    "qodercli": "qoder",
+    "ccswitch": "cc-switch",
+    "cc_switch": "cc-switch",
+    "cherrystudio": "cherry-studio",
+    "cherry_studio": "cherry-studio",
+    "cherry": "cherry-studio",
     "universal": "agents",
     "agent-skills": "agents",
     "agent_skills": "agents",
@@ -406,6 +506,77 @@ def _claude_desktop_dir(h: Path, *, use_env: bool = False) -> Path:
     return h / ".config" / "Claude"
 
 
+def _desktop_app_data_dir(h: Path, folder: str, *, use_env: bool = False) -> Path:
+    if sys.platform == "darwin":
+        return h / "Library" / "Application Support" / folder
+    if sys.platform == "win32":
+        appdata = Path(os.environ["APPDATA"]) if (use_env and os.environ.get("APPDATA")) else (h / "AppData" / "Roaming")
+        return appdata / folder
+    return h / ".config" / folder
+
+
+def _workbuddy_home_dir(home: Path | None = None) -> Path:
+    h = home or Path.home()
+    if (h / ".workbuddy-ai").exists() and not (h / ".workbuddy").exists():
+        return h / ".workbuddy-ai"
+    return h / ".workbuddy"
+
+
+def _workbuddy_mcp_config_path(home: Path | None = None) -> Path:
+    base = _workbuddy_home_dir(home)
+    if (base / ".mcp.json").is_file():
+        return base / ".mcp.json"
+    if (base / "mcp.json").is_file():
+        return base / "mcp.json"
+    return base / ".mcp.json"
+
+
+def _codebuddy_home_dir(home: Path | None = None) -> Path:
+    if home is None:
+        env_dir = os.environ.get("CODEBUDDY_CONFIG_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser()
+        return Path.home() / ".codebuddy"
+    return home / ".codebuddy"
+
+
+def _codebuddy_mcp_config_path(home: Path | None = None) -> Path:
+    base = _codebuddy_home_dir(home)
+    if (base / ".mcp.json").is_file():
+        return base / ".mcp.json"
+    if (base / "mcp.json").is_file():
+        return base / "mcp.json"
+    return base / ".mcp.json"
+
+
+def _grok_home_dir(home: Path | None = None) -> Path:
+    if home is None:
+        env_home = os.environ.get("GROK_HOME", "").strip()
+        if env_home:
+            return Path(env_home).expanduser()
+        return Path.home() / ".grok"
+    return home / ".grok"
+
+
+def _hermes_home_dir(home: Path | None = None) -> Path:
+    if home is None:
+        env_home = os.environ.get("HERMES_HOME", "").strip()
+        if env_home:
+            return Path(env_home).expanduser()
+        return Path.home() / ".hermes"
+    return home / ".hermes"
+
+
+def _minimax_home_dir(home: Path | None = None) -> Path:
+    if home is None:
+        for var in ("MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"):
+            env_dir = os.environ.get(var, "").strip()
+            if env_dir:
+                return Path(env_dir).expanduser()
+        return Path.home() / ".minimax"
+    return home / ".minimax"
+
+
 def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
     h = home or Path.home()
     dsh_home = _dsh_home_dir(home)
@@ -432,6 +603,14 @@ def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
         "kimi": _kimi_home_dir(h) / "skills" / "moltskin-browser",
         "goose": h / ".config" / "goose" / "skills" / "moltskin-browser",
         "openclaw": h / ".openclaw" / "skills" / "moltskin-browser",
+        "workbuddy": _workbuddy_home_dir(home) / "skills" / "moltskin-browser",
+        "codebuddy": _codebuddy_home_dir(home) / "skills" / "moltskin-browser",
+        "grok": _grok_home_dir(home) / "skills" / "moltskin-browser",
+        "hermes": _hermes_home_dir(home) / "skills" / "moltskin-browser",
+        "minimax": _minimax_home_dir(home) / "skills" / "moltskin-browser",
+        "zcode": h / ".zcode" / "skills" / "moltskin-browser",
+        "qoder": h / ".qoder" / "skills" / "moltskin-browser",
+        "cc-switch": h / ".cc-switch" / "skills" / "moltskin-browser",
         "agents": h / ".agents" / "skills" / "moltskin-browser",
     }
 
@@ -442,7 +621,10 @@ def _extra_skill_targets(home: Path | None = None) -> dict[str, list[Path]]:
     shared = h / ".agents" / "skills" / "moltskin-browser"
     return {
         aid: [shared]
-        for aid in ("codex", "dsh", "pi", "omp", "opencode", "amp", "copilot", "kilo", "kimi", "goose")
+        for aid in (
+            "codex", "dsh", "pi", "omp", "opencode", "amp", "copilot", "kilo", "kimi", "goose",
+            "workbuddy", "codebuddy", "grok", "hermes", "minimax", "zcode", "qoder",
+        )
     }
 
 
@@ -470,6 +652,14 @@ def default_mcp_config_paths(home: Path | None = None) -> dict[str, Path]:
         "kimi": _kimi_mcp_config_path(h),
         "goose": h / ".config" / "goose" / "config.yaml",
         "claude-desktop": _claude_desktop_dir(h, use_env=use_env) / "claude_desktop_config.json",
+        "openclaw": h / ".openclaw" / "openclaw.json",
+        "workbuddy": _workbuddy_mcp_config_path(home),
+        "codebuddy": _codebuddy_mcp_config_path(home),
+        "grok": _grok_home_dir(home) / "config.toml",
+        "hermes": _hermes_home_dir(home) / "config.yaml",
+        "minimax": _minimax_home_dir(home) / "mcp.json",
+        "zcode": h / ".zcode" / "cli" / "config.json",
+        "qoder": h / ".qoder" / "settings.json",
     }
 
 
@@ -486,6 +676,32 @@ def _is_agent_detected(meta: dict[str, Any], h: Path, *, home_is_default: bool) 
             return True
     elif aid == "claude-desktop":
         return _claude_desktop_dir(h, use_env=home_is_default).exists()
+    elif aid == "cherry-studio":
+        return _desktop_app_data_dir(h, "CherryStudio", use_env=home_is_default).exists()
+    elif aid == "workbuddy":
+        if (
+            _workbuddy_home_dir(None if home_is_default else h).exists()
+            or _desktop_app_data_dir(h, "WorkBuddy", use_env=home_is_default).exists()
+        ):
+            return True
+    elif aid == "codebuddy":
+        if _codebuddy_home_dir(None if home_is_default else h).exists():
+            return True
+    elif aid == "grok":
+        if _grok_home_dir(None if home_is_default else h).exists():
+            return True
+    elif aid == "hermes":
+        if _hermes_home_dir(None if home_is_default else h).exists():
+            return True
+    elif aid == "minimax":
+        if _minimax_home_dir(None if home_is_default else h).exists():
+            return True
+    elif aid == "cc-switch":
+        if (
+            (h / ".cc-switch").exists()
+            or _desktop_app_data_dir(h, "cc-switch", use_env=home_is_default).exists()
+        ):
+            return True
     elif aid == "cline":
         if (h / ".cline").exists() or _cline_vscode_storage_dir(h, use_env=home_is_default).exists():
             return True
@@ -572,6 +788,21 @@ def _build_mcp_server_entry(
     return entry
 
 
+def build_mcp_json_snippet(
+    home: Path | None = None,
+    *,
+    toolset: str = "safe",
+    auto_start: bool = True,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Return a standard ``{"mcpServers": {"moltskin": ...}}`` payload for GUI JSON import (Cherry Studio / CC Switch)."""
+    h = home or Path.home()
+    entry = _facade_attr("_build_mcp_server_entry", _build_mcp_server_entry)(
+        h, toolset=toolset, auto_start=auto_start, token=token
+    )
+    return {"mcpServers": {"moltskin": entry}}
+
+
 def _mcp_command_preview(home: Path, *, toolset: str = "safe") -> str:
     mcp_bin = _mcp_bin_path(home)
     eff_toolset = _normalize_mcp_toolset(toolset, default="safe")
@@ -603,6 +834,14 @@ def _mcp_commands_by_agent(home: Path, *, toolset: str = "safe") -> dict[str, st
         "kimi": f"moltskin-browser install-skills --targets kimi --with-mcp --toolset {eff_toolset}",
         "goose": f"moltskin-browser install-skills --targets goose --with-mcp --toolset {eff_toolset}",
         "claude-desktop": f"moltskin-browser install-mcp --targets claude-desktop --toolset {eff_toolset}",
+        "openclaw": f"moltskin-browser install-skills --targets openclaw --with-mcp --toolset {eff_toolset}",
+        "workbuddy": f"moltskin-browser install-skills --targets workbuddy --with-mcp --toolset {eff_toolset}",
+        "codebuddy": f"moltskin-browser install-skills --targets codebuddy --with-mcp --toolset {eff_toolset}",
+        "grok": f"moltskin-browser install-skills --targets grok --with-mcp --toolset {eff_toolset}",
+        "hermes": f"moltskin-browser install-skills --targets hermes --with-mcp --toolset {eff_toolset}",
+        "minimax": f"moltskin-browser install-skills --targets minimax --with-mcp --toolset {eff_toolset}",
+        "zcode": f"moltskin-browser install-skills --targets zcode --with-mcp --toolset {eff_toolset}",
+        "qoder": f"moltskin-browser install-skills --targets qoder --with-mcp --toolset {eff_toolset}",
     }
 
 
@@ -655,6 +894,7 @@ def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
                 "skill_path": str(dest) if dest is not None else "",
                 "extra_skill_paths": [str(p) for p in extra_list],
                 "mcp_supported": mcp_supported,
+                "mcp_copy_supported": bool(meta.get("mcp_copy_supported", False)),
                 "mcp_format": mcp_format,
                 "mcp_installed": bool(mcp_info["installed"]),
                 "mcp_toolset": str(mcp_info["toolset"]),

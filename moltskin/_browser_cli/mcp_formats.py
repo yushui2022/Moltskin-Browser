@@ -1,12 +1,14 @@
 """Per-agent MCP configuration format adapters:
-- Standard JSON/JSONC (`mcpServers`: Claude Code, Antigravity, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop, Pi, OMP, Roo Code, Kiro, Kimi)
+- Standard JSON/JSONC (`mcpServers`: Claude Code, Antigravity, Gemini CLI, Cursor, Windsurf, Cline, Claude Desktop, Pi, OMP, Roo Code, Kiro, Kimi, WorkBuddy, CodeBuddy CLI, MiniMax Code, Qoder CLI)
 - Standard JSON/JSONC with `type: "stdio"` (`mcpServers`: GitHub Copilot CLI, Factory Droid)
-- Codex TOML (`[mcp_servers.moltskin]`)
+- Nested JSON/JSONC (`mcp.servers.moltskin`: OpenClaw, ZCode)
+- Codex / Grok Build TOML (`[mcp_servers.moltskin]`)
 - DeepSeek Harness Cordis YAML (`@deepseek-ai/dsh-mcp-client`)
-- OpenCode JSON/JSONC (`mcp.servers.moltskin`)
+- OpenCode JSON/JSONC (`mcp.servers.moltskin` with `type: "local"` command list)
 - Amp JSON/JSONC (`amp.mcpServers.moltskin`)
 - Kilo Code JSON/JSONC (`mcp.moltskin`)
 - Goose YAML (`extensions.moltskin`)
+- Hermes YAML (`mcp_servers.moltskin`)
 """
 
 from __future__ import annotations
@@ -28,7 +30,13 @@ _GOOSE_BLOCK_RE = re.compile(
     r"(?ms)^  # BEGIN MOLTSKIN MCP[^\n]*\n.*?^  # END MOLTSKIN MCP[^\n]*\n?"
 )
 
+_HERMES_BEGIN_MARKER = "  # BEGIN MOLTSKIN MCP (managed by Moltskin)"
+_HERMES_END_MARKER = "  # END MOLTSKIN MCP"
+_HERMES_BLOCK_RE = _GOOSE_BLOCK_RE
+
 _STDIO_TYPED_JSON_AGENTS = frozenset({"copilot", "droid"})
+_TOML_MCP_AGENTS = frozenset({"codex", "grok"})
+_NESTED_MCP_SERVERS_JSON_AGENTS = frozenset({"openclaw", "zcode"})
 
 
 def strip_jsonc_comments(raw: str) -> str:
@@ -230,6 +238,74 @@ def inspect_goose_yaml_mcp(raw: str) -> dict[str, Any]:
     }
 
 
+def render_hermes_mcp_block(command: str, args: list[str], token: str = "") -> str:
+    """Render an indented Hermes `mcp_servers:` YAML entry for moltskin-mcp."""
+    args_yaml = ", ".join(json.dumps(a) for a in args)
+    lines = [
+        _HERMES_BEGIN_MARKER,
+        "  moltskin:",
+        f"    command: {json.dumps(command)}",
+        f"    args: [{args_yaml}]",
+    ]
+    if token:
+        lines.append("    env:")
+        lines.append(f"      MOLTSKIN_TOKEN: {json.dumps(token)}")
+    lines.append(_HERMES_END_MARKER)
+    return "\n".join(lines) + "\n"
+
+
+def upsert_hermes_yaml_mcp(existing: str, block: str) -> str:
+    """Insert or replace Moltskin under Hermes's top-level `mcp_servers:` mapping."""
+    if _HERMES_BLOCK_RE.search(existing):
+        updated = _HERMES_BLOCK_RE.sub(lambda _m: block, existing, count=1)
+        return updated if updated.endswith("\n") else updated + "\n"
+    m_empty = re.search(r"(?m)^mcp_servers\s*:\s*\{\s*\}\s*(?:#.*)?$", existing)
+    if m_empty:
+        updated = existing[: m_empty.start()] + "mcp_servers:\n" + block + existing[m_empty.end() :].lstrip("\n")
+        return updated if updated.endswith("\n") else updated + "\n"
+    m_sec = re.search(r"(?m)^mcp_servers\s*:\s*(?:#.*)?\r?\n", existing)
+    if m_sec:
+        updated = existing[: m_sec.end()] + block + existing[m_sec.end() :]
+        return updated if updated.endswith("\n") else updated + "\n"
+    cleaned = existing.rstrip()
+    if not cleaned:
+        return "mcp_servers:\n" + block
+    return cleaned + "\n\nmcp_servers:\n" + block
+
+
+def remove_hermes_yaml_mcp(raw: str) -> str:
+    if not _HERMES_BLOCK_RE.search(raw):
+        return raw
+    updated = _HERMES_BLOCK_RE.sub("", raw)
+    stripped = updated.strip()
+    return (stripped + "\n") if stripped else ""
+
+
+def inspect_hermes_yaml_mcp(raw: str) -> dict[str, Any]:
+    empty = {"installed": False, "toolset": "", "scoped": False, "token_prefix": ""}
+    m_block = _HERMES_BLOCK_RE.search(raw)
+    body = m_block.group(0) if m_block else ""
+    if not body:
+        m_sec = re.search(r"(?ms)^mcp_servers\s*:\s*\n(.*?)(?=^\S|\Z)", raw)
+        if not m_sec:
+            return empty
+        m_entry = re.search(r"(?ms)^  moltskin\s*:\s*\n(.*?)(?=^  \S|\Z)", m_sec.group(1))
+        if not m_entry:
+            return empty
+        body = m_entry.group(0)
+    m_ts = re.search(r"""['"]?--toolset['"]?\s*(?:,|\n\s*-\s*)\s*['"]?(safe|core|full)['"]?""", body)
+    toolset = m_ts.group(1) if m_ts else "full"
+    m_tok = re.search(r"""^\s*MOLTSKIN_TOKEN\s*:\s*['"]?([^\s'"#]+)['"]?""", body, re.MULTILINE)
+    tok = m_tok.group(1).strip() if m_tok else ""
+    scoped = tok.startswith("msk_")
+    return {
+        "installed": True,
+        "toolset": toolset,
+        "scoped": scoped,
+        "token_prefix": tok[:12] if scoped else "",
+    }
+
+
 def _inspect_standard_entry(entry: dict[str, Any]) -> dict[str, Any]:
     args_list = entry.get("args") if isinstance(entry.get("args"), list) else []
     toolset = extract_toolset_from_args(args_list)
@@ -268,7 +344,7 @@ def inspect_mcp_config(agent_id: str, cfg_path: Path) -> dict[str, Any]:
         raw = cfg_path.read_text(encoding="utf-8")
     except OSError:
         return empty
-    if agent_id == "codex":
+    if agent_id in _TOML_MCP_AGENTS:
         m_sec = re.search(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n(.*?)(?=^\[|\Z)", raw)
         if not m_sec:
             return empty
@@ -292,12 +368,19 @@ def inspect_mcp_config(agent_id: str, cfg_path: Path) -> dict[str, Any]:
         return inspect_dsh_cordis_mcp(raw)
     if agent_id == "goose":
         return inspect_goose_yaml_mcp(raw)
+    if agent_id == "hermes":
+        return inspect_hermes_yaml_mcp(raw)
     try:
         data = loads_json_or_jsonc(raw)
     except ValueError:
         return empty
     if not isinstance(data, dict):
         return empty
+    if agent_id in _NESTED_MCP_SERVERS_JSON_AGENTS:
+        mcp_root = data.get("mcp")
+        servers_map = mcp_root.get("servers") if isinstance(mcp_root, dict) else None
+        entry = servers_map.get("moltskin") if isinstance(servers_map, dict) else None
+        return _inspect_standard_entry(entry) if isinstance(entry, dict) else empty
     if agent_id == "opencode":
         mcp_root = data.get("mcp")
         if not isinstance(mcp_root, dict):
@@ -334,7 +417,7 @@ def _load_json_dict(cfg_path: Path) -> dict[str, Any]:
 
 def write_mcp_config_entry(agent_id: str, cfg_path: Path, agent_entry: dict[str, Any], agent_tok: str) -> None:
     """Write or update Moltskin's MCP entry in the agent's native config format."""
-    if agent_id == "codex":
+    if agent_id in _TOML_MCP_AGENTS:
         existing = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
         args_toml = ", ".join(json.dumps(a) for a in agent_entry["args"])
         block = (
@@ -374,6 +457,30 @@ def write_mcp_config_entry(agent_id: str, cfg_path: Path, agent_entry: dict[str,
             token=agent_tok,
         )
         cfg_path.write_text(upsert_goose_yaml_mcp(existing, block), encoding="utf-8")
+        return
+
+    if agent_id == "hermes":
+        existing = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+        block = render_hermes_mcp_block(
+            str(agent_entry["command"]),
+            list(agent_entry["args"]),
+            token=agent_tok,
+        )
+        cfg_path.write_text(upsert_hermes_yaml_mcp(existing, block), encoding="utf-8")
+        return
+
+    if agent_id in _NESTED_MCP_SERVERS_JSON_AGENTS:
+        data = _load_json_dict(cfg_path)
+        mcp_root = data.get("mcp")
+        if not isinstance(mcp_root, dict):
+            mcp_root = {}
+            data["mcp"] = mcp_root
+        servers = mcp_root.get("servers")
+        if not isinstance(servers, dict):
+            servers = {}
+            mcp_root["servers"] = servers
+        servers["moltskin"] = dict(agent_entry)
+        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return
 
     if agent_id == "opencode":
@@ -445,7 +552,7 @@ def remove_mcp_config_entry(agent_id: str, cfg_path: Path) -> bool:
     """Remove Moltskin's MCP entry from the agent's config file. Returns True if modified."""
     if not cfg_path.is_file():
         return False
-    if agent_id == "codex":
+    if agent_id in _TOML_MCP_AGENTS:
         raw = cfg_path.read_text(encoding="utf-8")
         updated = re.sub(r"(?ms)^\[mcp_servers\.moltskin\.env\]\s*\n.*?(?=^\[|\Z)", "", raw)
         updated = re.sub(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n.*?(?=^\[|\Z)", "", updated)
@@ -465,6 +572,25 @@ def remove_mcp_config_entry(agent_id: str, cfg_path: Path) -> bool:
         updated = remove_goose_yaml_mcp(raw)
         if updated != raw:
             cfg_path.write_text(updated, encoding="utf-8")
+            return True
+        return False
+    if agent_id == "hermes":
+        raw = cfg_path.read_text(encoding="utf-8")
+        updated = remove_hermes_yaml_mcp(raw)
+        if updated != raw:
+            cfg_path.write_text(updated, encoding="utf-8")
+            return True
+        return False
+    if agent_id in _NESTED_MCP_SERVERS_JSON_AGENTS:
+        data = loads_json_or_jsonc(cfg_path.read_text(encoding="utf-8"))
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("mcp"), dict)
+            and isinstance(data["mcp"].get("servers"), dict)
+            and "moltskin" in data["mcp"]["servers"]
+        ):
+            del data["mcp"]["servers"]["moltskin"]
+            cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             return True
         return False
     if agent_id == "opencode":

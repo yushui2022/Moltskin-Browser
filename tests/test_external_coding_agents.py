@@ -508,4 +508,220 @@ def test_normalize_agent_name_no_substring_collisions():
     assert memory_governor.normalize_agent_name("factory-droid") == "droid"
     assert memory_governor.normalize_agent_name("kimi-cli") == "kimi"
     assert memory_governor.normalize_agent_name("goose") == "goose"
+    assert memory_governor.normalize_agent_name("workbuddy") == "workbuddy"
+    assert memory_governor.normalize_agent_name("codebuddy-cli") == "codebuddy"
+    assert memory_governor.normalize_agent_name("grok-build") == "grok"
+    assert memory_governor.normalize_agent_name("hermes-agent") == "hermes"
+    assert memory_governor.normalize_agent_name("mcode") == "minimax"
+    assert memory_governor.normalize_agent_name("minimax-code") == "minimax"
+    assert memory_governor.normalize_agent_name("z-code") == "zcode"
+    assert memory_governor.normalize_agent_name("qodercli") == "qoder"
+    assert memory_governor.normalize_agent_name("cc-switch") == "cc-switch"
+    assert memory_governor.normalize_agent_name("cherry-studio") == "cherry-studio"
+
+
+def test_openclaw_workbuddy_codebuddy_grok_hermes_minimax_zcode_qoder_lifecycle(tmp_path: Path, monkeypatch):
+    # Pre-seed native config dirs and existing user settings to verify non-destructive merging
+    (tmp_path / ".openclaw").mkdir(parents=True)
+    oc_cfg = tmp_path / ".openclaw" / "openclaw.json"
+    oc_cfg.write_text(
+        '// OpenClaw JSON5-compatible config\n{"gateway": {"port": 18789}, "mcp": {"servers": {"keep": {"command": "echo"}}},}\n',
+        encoding="utf-8",
+    )
+
+    (tmp_path / ".workbuddy").mkdir(parents=True)
+    (tmp_path / ".codebuddy").mkdir(parents=True)
+    cb_cfg = tmp_path / ".codebuddy" / ".mcp.json"
+    cb_cfg.write_text('{"mcpServers": {"keep_cb": {"command": "echo"}}}\n', encoding="utf-8")
+
+    (tmp_path / ".grok").mkdir(parents=True)
+    grok_cfg = tmp_path / ".grok" / "config.toml"
+    grok_cfg.write_text('model = "grok-4"\n\n[mcp_servers.existing]\ncommand = "npx"\n', encoding="utf-8")
+
+    (tmp_path / ".hermes").mkdir(parents=True)
+    hermes_cfg = tmp_path / ".hermes" / "config.yaml"
+    hermes_cfg.write_text(
+        "model: nous/hermes\n"
+        "mcp_servers:\n"
+        "  time:\n"
+        '    command: "uvx"\n'
+        '    args: ["mcp-server-time"]\n',
+        encoding="utf-8",
+    )
+
+    (tmp_path / ".minimax").mkdir(parents=True)
+    (tmp_path / ".zcode" / "cli").mkdir(parents=True)
+    zcode_cfg = tmp_path / ".zcode" / "cli" / "config.json"
+    zcode_cfg.write_text('{"theme": "dark", "mcp": {"servers": {"existing_z": {"command": "node"}}}}\n', encoding="utf-8")
+
+    (tmp_path / ".qoder").mkdir(parents=True)
+    qoder_cfg = tmp_path / ".qoder" / "settings.json"
+    qoder_cfg.write_text('{"language": "zh", "mcpServers": {"existing_q": {"command": "echo"}}}\n', encoding="utf-8")
+
+    assert browser_cli.normalize_agent_targets(
+        ["work-buddy", "codebuddy-cli", "grok-build", "hermes-agent", "mcode", "z-code", "qodercli", "openclaw"]
+    ) == ["workbuddy", "codebuddy", "grok", "hermes", "minimax", "zcode", "qoder", "openclaw"]
+
+    targets = ["openclaw", "workbuddy", "codebuddy", "grok", "hermes", "minimax", "zcode", "qoder"]
+    sk = browser_cli.install_skills(targets=targets, home=tmp_path, install_bin=True)
+    assert set(sk["installed"].keys()) == set(targets)
+    assert (tmp_path / ".agents" / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+
+    mcp_res = browser_cli.install_mcp_configs(
+        targets=targets,
+        home=tmp_path,
+        toolset="safe",
+        tokens_by_agent={"*": "msk_new_harness_12345"},
+    )
+    assert set(mcp_res["configured"].keys()) == set(targets)
+
+    # 1. OpenClaw: nested mcp.servers.moltskin preserves gateway + keep
+    oc_parsed = json.loads(oc_cfg.read_text(encoding="utf-8"))
+    assert oc_parsed["gateway"]["port"] == 18789
+    assert "keep" in oc_parsed["mcp"]["servers"]
+    assert oc_parsed["mcp"]["servers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_new_harness_12345"
+
+    # 2. WorkBuddy & CodeBuddy CLI: .mcp.json preserves existing entries
+    wb_parsed = json.loads((tmp_path / ".workbuddy" / ".mcp.json").read_text(encoding="utf-8"))
+    assert wb_parsed["mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_new_harness_12345"
+    cb_parsed = json.loads(cb_cfg.read_text(encoding="utf-8"))
+    assert "keep_cb" in cb_parsed["mcpServers"]
+    assert cb_parsed["mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_new_harness_12345"
+
+    # 3. Grok Build: TOML [mcp_servers.moltskin] preserves model + existing
+    grok_raw = grok_cfg.read_text(encoding="utf-8")
+    assert 'model = "grok-4"' in grok_raw
+    assert "[mcp_servers.existing]" in grok_raw
+    assert "[mcp_servers.moltskin]" in grok_raw
+    assert 'MOLTSKIN_TOKEN = "msk_new_harness_12345"' in grok_raw
+
+    # 4. Hermes: YAML mcp_servers preserves time server & idempotently replaces on re-install
+    hermes_raw = hermes_cfg.read_text(encoding="utf-8")
+    assert hermes_raw.count("mcp_servers:") == 1
+    assert "  time:" in hermes_raw
+    assert "  moltskin:" in hermes_raw
+    assert 'MOLTSKIN_TOKEN: "msk_new_harness_12345"' in hermes_raw
+    browser_cli.install_mcp_configs(targets=["hermes"], home=tmp_path, toolset="core", tokens_by_agent={"hermes": "msk_hermes_v2"})
+    hermes_raw2 = hermes_cfg.read_text(encoding="utf-8")
+    assert hermes_raw2.count("  moltskin:") == 1
+    assert "msk_hermes_v2" in hermes_raw2 and "msk_new_harness_12345" not in hermes_raw2
+    assert "  time:" in hermes_raw2
+
+    # 5. MiniMax Code, ZCode, Qoder CLI
+    mm_parsed = json.loads((tmp_path / ".minimax" / "mcp.json").read_text(encoding="utf-8"))
+    assert mm_parsed["mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_new_harness_12345"
+    zc_parsed = json.loads(zcode_cfg.read_text(encoding="utf-8"))
+    assert zc_parsed["theme"] == "dark" and "existing_z" in zc_parsed["mcp"]["servers"]
+    assert zc_parsed["mcp"]["servers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_new_harness_12345"
+    qd_parsed = json.loads(qoder_cfg.read_text(encoding="utf-8"))
+    assert qd_parsed["language"] == "zh" and "existing_q" in qd_parsed["mcpServers"]
+    assert qd_parsed["mcpServers"]["moltskin"]["env"]["MOLTSKIN_TOKEN"] == "msk_new_harness_12345"
+
+    # Detection reports every harness accurately
+    det = {a["id"]: a for a in browser_cli.detect_agent_skills(home=tmp_path)["agents"]}
+    for aid in targets:
+        assert det[aid]["detected"] is True, aid
+        assert det[aid]["installed"] is True, aid
+        assert det[aid]["mcp_supported"] is True, aid
+        assert det[aid]["mcp_installed"] is True, aid
+        assert det[aid]["mcp_scoped"] is True, aid
+    assert det["hermes"]["mcp_toolset"] == "core"
+
+    # Clean uninstall removes Moltskin while keeping user configs intact
+    browser_cli.uninstall_skills(targets=["openclaw", "grok", "hermes", "zcode", "qoder"], home=tmp_path, remove_mcp=True)
+    assert "moltskin" not in json.loads(oc_cfg.read_text(encoding="utf-8"))["mcp"]["servers"]
+    assert "keep" in json.loads(oc_cfg.read_text(encoding="utf-8"))["mcp"]["servers"]
+    assert "[mcp_servers.moltskin]" not in grok_cfg.read_text(encoding="utf-8")
+    assert "[mcp_servers.existing]" in grok_cfg.read_text(encoding="utf-8")
+    assert "  moltskin:" not in hermes_cfg.read_text(encoding="utf-8")
+    assert "  time:" in hermes_cfg.read_text(encoding="utf-8")
+    assert "moltskin" not in json.loads(zcode_cfg.read_text(encoding="utf-8"))["mcp"]["servers"]
+    assert "existing_z" in json.loads(zcode_cfg.read_text(encoding="utf-8"))["mcp"]["servers"]
+    assert "moltskin" not in json.loads(qoder_cfg.read_text(encoding="utf-8"))["mcpServers"]
+    assert "existing_q" in json.loads(qoder_cfg.read_text(encoding="utf-8"))["mcpServers"]
+
+    # Caller env detection for new harnesses
+    for var in (
+        "MOLTSKIN_AGENT", "MOLTSKIN_AGENT_CLIENT", "ANTIGRAVITY_AGENT", "GEMINI_CLI",
+        "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_CI", "CODEX_SANDBOX", "OPENAI_CODEX",
+        "DSH_SESSION_ID", "DSH_AGENT", "DEEPSEEK_HARNESS", "OMP_SESSION_ID", "OMP_AGENT",
+        "PI_SESSION_ID", "PI_AGENT", "PI_CODING_AGENT", "OPENCODE", "OPENCODE_SESSION_ID",
+        "AMP_THREAD_ID", "AMP_CLI", "GITHUB_COPILOT_CLI", "COPILOT_CLI",
+        "CURSOR_AGENT", "CURSOR_TRACE_ID", "WINDSURF_AGENT", "CODEIUM_AGENT",
+        "CLINE_TASK_ID", "CLINE_ACTIVE", "ROO_CODE", "ROO_TASK_ID",
+        "KILO_CODE", "KILO_SESSION_ID", "KIRO_AGENT", "KIRO_CLI",
+        "FACTORY_DROID", "DROID_SESSION_ID", "KIMI_CLI", "KIMI_CODE",
+        "GOOSE_SESSION_ID", "GOOSE_CLI", "OPENCLAW_AGENT", "OPENCLAW_SESSION",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    for env_key, expected in (
+        ("WORKBUDDY_AGENT", "workbuddy"),
+        ("CODEBUDDY_CLI", "codebuddy"),
+        ("GROK_BUILD", "grok"),
+        ("HERMES_SESSION_ID", "hermes"),
+        ("MINIMAX_CODE", "minimax"),
+        ("ZCODE_CLI", "zcode"),
+        ("QODER_CLI", "qoder"),
+    ):
+        monkeypatch.setenv(env_key, "1")
+        assert client_mod.detect_caller_agent() == expected
+        monkeypatch.delenv(env_key)
+
+
+def test_cc_switch_and_cherry_studio_detection_mcp_snippet_and_new_svgs(data_dir: Path, tmp_path: Path, monkeypatch):
+    db.init_db()
+    fake_home = tmp_path / "home"
+    (fake_home / ".cc-switch").mkdir(parents=True)
+    if sys.platform == "darwin":
+        cs_dir = fake_home / "Library" / "Application Support" / "CherryStudio"
+    elif sys.platform == "win32":
+        cs_dir = fake_home / "AppData" / "Roaming" / "CherryStudio"
+    else:
+        cs_dir = fake_home / ".config" / "CherryStudio"
+    cs_dir.mkdir(parents=True)
+    monkeypatch.setattr(browser_cli.Path, "home", classmethod(lambda cls: fake_home))
+
+    api = TestClient(
+        main.app,
+        base_url="http://127.0.0.1:8765",
+        headers={"Authorization": f"Bearer {security.get_token()}"},
+        raise_server_exceptions=True,
+    )
+
+    det_data = api.get("/api/v1/agent-skills").raise_for_status().json()["data"]
+    by_id = {a["id"]: a for a in det_data["agents"]}
+    assert by_id["cc-switch"]["detected"] is True
+    assert by_id["cc-switch"]["skill_supported"] is True
+    assert by_id["cc-switch"]["mcp_copy_supported"] is True
+    assert by_id["cherry-studio"]["detected"] is True
+    assert by_id["cherry-studio"]["skill_supported"] is False
+    assert by_id["cherry-studio"]["mcp_copy_supported"] is True
+
+    # CC Switch skill installation works cleanly
+    inst = api.post(
+        "/api/v1/agent-skills/install",
+        json={"targets": ["ccswitch"], "install_mcp": False},
+    ).raise_for_status().json()["data"]
+    assert next(a for a in inst["agents"] if a["id"] == "cc-switch")["installed"] is True
+    assert (fake_home / ".cc-switch" / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+
+    # Cherry Studio & CC Switch scoped MCP JSON snippet minting
+    for alias, canon in (("cherry", "cherry-studio"), ("ccswitch", "cc-switch")):
+        snip = api.post(
+            "/api/v1/agent-skills/mcp-snippet",
+            json={"agent": alias, "toolset": "safe", "use_scoped_token": True},
+        ).raise_for_status().json()["data"]
+        assert snip["agent"] == canon
+        assert snip["toolset"] == "safe"
+        assert snip["minted_token"]["agent"] == canon
+        parsed_json = json.loads(snip["json_text"])
+        entry = parsed_json["mcpServers"]["moltskin"]
+        assert "--toolset" in entry["args"] and "safe" in entry["args"]
+        assert entry["env"]["MOLTSKIN_TOKEN"].startswith("msk_")
+
+    # All 8 new SVG assets + grok.svg are served cleanly
+    for icon in ("workbuddy", "codebuddy", "grok", "hermes", "minimax", "zcode", "qoder", "cc-switch", "cherry-studio"):
+        r = api.get(f"/assets/ai-providers/{icon}.svg")
+        assert r.status_code == 200, icon
+        assert "svg" in r.headers.get("content-type", "")
 

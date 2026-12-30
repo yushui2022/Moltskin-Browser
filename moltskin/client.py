@@ -169,6 +169,20 @@ def detect_caller_agent(explicit: str | None = None) -> str:
         return "goose"
     if os.environ.get("OPENCLAW_AGENT") or os.environ.get("OPENCLAW_SESSION"):
         return "openclaw"
+    if os.environ.get("WORKBUDDY_SESSION_ID") or os.environ.get("WORKBUDDY_AGENT") or os.environ.get("WORKBUDDY_HOME"):
+        return "workbuddy"
+    if os.environ.get("CODEBUDDY_SESSION_ID") or os.environ.get("CODEBUDDY_CLI") or os.environ.get("CODEBUDDY_AGENT"):
+        return "codebuddy"
+    if os.environ.get("GROK_BUILD") or os.environ.get("GROK_SESSION_ID") or os.environ.get("GROK_AGENT"):
+        return "grok"
+    if os.environ.get("HERMES_SESSION_ID") or os.environ.get("HERMES_AGENT"):
+        return "hermes"
+    if os.environ.get("MINIMAX_CODE") or os.environ.get("MCODE_SESSION_ID") or os.environ.get("MINIMAX_AGENT"):
+        return "minimax"
+    if os.environ.get("ZCODE_SESSION_ID") or os.environ.get("ZCODE_AGENT") or os.environ.get("ZCODE_CLI"):
+        return "zcode"
+    if os.environ.get("QODER_CLI") or os.environ.get("QODER_SESSION_ID") or os.environ.get("QODER_AGENT"):
+        return "qoder"
     return ""
 
 

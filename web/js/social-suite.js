@@ -158,6 +158,41 @@ const AGENT_CTRL_META = {
     color: "#f97316",
     svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/openclaw.svg" alt="OpenClaw">`,
   },
+  workbuddy: {
+    label: "WorkBuddy",
+    color: "#22c55e",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/workbuddy.svg" alt="WorkBuddy">`,
+  },
+  codebuddy: {
+    label: "CodeBuddy CLI",
+    color: "#16a34a",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/codebuddy.svg" alt="CodeBuddy CLI">`,
+  },
+  grok: {
+    label: "Grok Build",
+    color: "#18181b",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/grok.svg" alt="Grok Build">`,
+  },
+  hermes: {
+    label: "Hermes",
+    color: "#334155",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/hermes.svg" alt="Hermes">`,
+  },
+  minimax: {
+    label: "MiniMax Code",
+    color: "#ef4444",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/minimax.svg" alt="MiniMax Code">`,
+  },
+  zcode: {
+    label: "ZCode",
+    color: "#18181b",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/zcode.svg" alt="ZCode">`,
+  },
+  qoder: {
+    label: "Qoder CLI",
+    color: "#0f172a",
+    svg: `<img class="ag-ctrl-icon" src="/assets/ai-providers/qoder.svg" alt="Qoder CLI">`,
+  },
   moltskin: {
     label: "内置中控",
     color: "#4f46e5",

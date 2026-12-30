@@ -57,6 +57,7 @@ from ._browser_cli.installer import (  # noqa: F401
     _resolve_skill_source_dir,
     _skill_bin_path,
     _write_cli_wrapper,
+    build_mcp_json_snippet,
     default_mcp_config_paths,
     default_skill_targets,
     detect_agent_skills,

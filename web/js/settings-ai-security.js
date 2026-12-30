@@ -20,11 +20,21 @@ const AGENT_LOGO_SRC = {
   goose: "/assets/ai-providers/goose.svg",
   "claude-desktop": "/assets/agents/claude.png",
   openclaw: "/assets/ai-providers/openclaw.svg",
+  workbuddy: "/assets/ai-providers/workbuddy.svg",
+  codebuddy: "/assets/ai-providers/codebuddy.svg",
+  grok: "/assets/ai-providers/grok.svg",
+  hermes: "/assets/ai-providers/hermes.svg",
+  minimax: "/assets/ai-providers/minimax.svg",
+  zcode: "/assets/ai-providers/zcode.svg",
+  qoder: "/assets/ai-providers/qoder.svg",
+  "cc-switch": "/assets/ai-providers/cc-switch.svg",
+  "cherry-studio": "/assets/ai-providers/cherry-studio.svg",
   agents: "/assets/ai-providers/agents.svg",
 };
 const AGENT_MONO_IDS = new Set([
   "windsurf", "opencode", "cline", "agents",
   "pi", "omp", "amp", "copilot", "roo", "kilo", "kiro", "droid", "goose",
+  "codebuddy", "grok", "hermes", "qoder",
 ]);
 function agentLogoImg(a) {
   const src = AGENT_LOGO_SRC[a?.id];
@@ -56,6 +66,8 @@ function renderAgentSkillsList(data) {
     amp_json: "Amp JSON",
     kilo_json: "Kilo JSON",
     goose_yaml: "Goose YAML",
+    hermes_yaml: "Hermes YAML",
+    nested_mcp_json: "MCP JSON",
     toml: "TOML",
   };
   const renderRow = (a) => {
@@ -89,15 +101,21 @@ function renderAgentSkillsList(data) {
       } else {
         mcpBtn = `<button class="btn small" type="button" style="margin-left:6px" data-agent-mcp-install="${esc(a.id)}">安全接入 MCP</button>`;
       }
+    } else if (a.mcp_copy_supported) {
+      mcpBtn = `<button class="btn small" type="button" style="margin-left:6px" data-agent-mcp-copy="${esc(a.id)}" title="签发受限令牌并复制可直接粘贴导入的标准 MCP JSON">复制 MCP JSON</button>`;
     }
-    const fmtTag = formatLabels[a.mcp_format] ? ` · ${formatLabels[a.mcp_format]}` : (!skillSupported ? " · 仅 MCP" : "");
+    const fmtTag = formatLabels[a.mcp_format]
+      ? ` · ${formatLabels[a.mcp_format]}`
+      : (a.mcp_copy_supported ? " · MCP JSON 导入" : (!skillSupported ? " · 仅 MCP" : ""));
     const hint = a.is_universal
-      ? "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / Amp 等共享）"
+      ? "跨工具通用标准（Codex / dsh / Pi / omp / OpenCode / WorkBuddy 等共享）"
       : (a.detected ? `已检测到本机配置${fmtTag}` : `未检测到配置目录（点击安装会自动创建）${fmtTag}`);
     const extraInfo = Array.isArray(a.extra_skill_paths) && a.extra_skill_paths.length
       ? ` · 同步 ${a.extra_skill_paths.join(", ")}`
       : "";
-    const primaryPath = skillSupported ? (a.skill_path || "") : (a.mcp_config_path || "");
+    const primaryPath = skillSupported
+      ? (a.skill_path || "")
+      : (a.mcp_config_path || (a.mcp_copy_supported ? "客户端内通过「从 JSON 导入 MCP」粘贴配置（支持一键签发受限令牌）" : ""));
     return `
       <div class="km-row">
         <div class="km-main">
@@ -145,6 +163,8 @@ document.addEventListener("click", (ev) => {
   if (instA) { installAgentSkills([instA.dataset.agentSkillInstall]); return; }
   const instMcp = target.closest("[data-agent-mcp-install]");
   if (instMcp) { installAgentMcp([instMcp.dataset.agentMcpInstall]); return; }
+  const copyMcp = target.closest("[data-agent-mcp-copy]");
+  if (copyMcp) { copyAgentMcpSnippet(copyMcp.dataset.agentMcpCopy); return; }
   const revokeTok = target.closest("[data-revoke-ai-token]");
   if (revokeTok) { revokeAiScopedToken(revokeTok.dataset.revokeAiToken); }
 });
@@ -251,6 +271,28 @@ async function installAgentMcp(targets = null) {
       : `已为外部 AI Agent 写入受限 MCP 令牌（${toolset}）`);
   } catch (err) {
     toast(err.message, true);
+  }
+}
+
+async function copyAgentMcpSnippet(agentId) {
+  try {
+    const toolset = selectedAgentMcpToolset();
+    const data = await api("/agent-skills/mcp-snippet", {
+      method: "POST",
+      body: JSON.stringify({ agent: agentId, toolset, use_scoped_token: true }),
+    });
+    const text = String(data?.json_text || "");
+    if (!text) throw new Error("未能生成 MCP JSON 配置");
+    await navigator.clipboard.writeText(text);
+    loadAiScopedTokens(true);
+    const guide = agentId === "cherry-studio"
+      ? "请在 Cherry Studio「设置 → MCP 服务器 → 从 JSON 导入」直接粘贴"
+      : (agentId === "cc-switch"
+        ? "请在 CC Switch 的 MCP 管理中直接粘贴导入"
+        : "可在目标客户端 MCP 配置中直接粘贴导入");
+    toast(`已签发受限令牌（${toolset}）并复制 MCP JSON：${guide}`);
+  } catch (err) {
+    toast(err.message || "复制失败", true);
   }
 }
 

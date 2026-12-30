@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -171,6 +172,60 @@ def install_agent_mcp(payload: dict[str, Any] | None = None):
             422, detail={"code": "AGENT_MCP_INSTALL_ERROR", "message": str(exc)}
         ) from exc
     return {"data": {**_with_skill_prefs(browser_cli.detect_agent_skills()), "result": mcp_res}}
+
+
+@router.post("/api/v1/agent-skills/mcp-snippet")
+def build_agent_mcp_snippet(payload: dict[str, Any] | None = None):
+    """Mint/rotate a least-privilege scoped token and return ready-to-paste MCP JSON (Cherry Studio / CC Switch)."""
+    body = payload or {}
+    raw_agent = str(body.get("agent") or "cherry-studio").strip().lower()
+    norm = browser_cli.normalize_agent_targets([raw_agent]) or [raw_agent or "cherry-studio"]
+    agent_id = norm[0]
+    toolset = str(body.get("toolset") or "safe").strip().lower()
+    eff_toolset = toolset if toolset in MCP_PERMISSION_PRESETS else "safe"
+    use_scoped = bool(body.get("use_scoped_token", True))
+    exp_raw = body.get("expires_in_seconds")
+    exp_sec = int(exp_raw) if isinstance(exp_raw, int) and exp_raw > 0 else None
+    minted_meta: dict[str, Any] | None = None
+    token_str = ""
+    if use_scoped:
+        eff_scopes = _resolve_mcp_scopes(eff_toolset, body.get("scopes"))
+        raw_pids = body.get("profile_ids")
+        eff_profile_ids = (
+            [str(p).strip() for p in raw_pids if str(p or "").strip()]
+            if isinstance(raw_pids, list)
+            else []
+        )
+        tok_item = security.mint_or_rotate_agent_mcp_token(
+            agent_id,
+            scopes=eff_scopes,
+            profile_ids=eff_profile_ids or None,
+            expires_in_seconds=exp_sec,
+        )
+        token_str = str(tok_item["token"])
+        minted_meta = {
+            "agent": agent_id,
+            "id": tok_item["id"],
+            "name": tok_item["name"],
+            "token_prefix": tok_item["token_prefix"],
+            "scopes": tok_item["scopes"],
+            "profile_ids": tok_item["profile_ids"],
+            "expires_at": tok_item["expires_at"],
+        }
+    config_obj = browser_cli.build_mcp_json_snippet(
+        toolset=eff_toolset,
+        auto_start=bool(body.get("auto_start", True)),
+        token=token_str or None,
+    )
+    return {
+        "data": {
+            "agent": agent_id,
+            "toolset": eff_toolset,
+            "config": config_obj,
+            "json_text": json.dumps(config_obj, ensure_ascii=False, indent=2),
+            "minted_token": minted_meta,
+        }
+    }
 
 
 @router.post("/api/v1/agent-skills/uninstall")
