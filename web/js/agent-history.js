@@ -1314,7 +1314,7 @@ function collectAgentFormPayload(scope) {
   const rawKey = (keyInput?.value || "").trim();
   const modeVal = isSettings ? ($("sAgentDefaultMode")?.value || agentState.mode) : agentState.mode;
   const customName = isSettings && isCustomProv ? ($("sAgentCustomName")?.value || "").trim() : undefined;
-  const customProtocol = isSettings && isCustomProv ? ($("sAgentCustomProtocol")?.value || "openai") : undefined;
+  const customProtocol = isSettings && canEditAgentProtocol(provObj) ? $("sAgentCustomProtocol")?.value : undefined;
   return { prov, finalModel, baseUrl, rawKey, keyInput, modeVal, customName, customProtocol };
 }
 
@@ -1405,7 +1405,7 @@ async function fetchAgentModelsFrom(scope, btn) {
   labelNode.textContent = "拉取中…";
   try {
     const provObj = findAgentProvider(prov);
-    const customProtocol = isSettings && isCustomAgentProvider(provObj) ? ($("sAgentCustomProtocol")?.value || "openai") : undefined;
+    const customProtocol = isSettings && canEditAgentProtocol(provObj) ? $("sAgentCustomProtocol")?.value : undefined;
     const res = await api("/agent/fetch-models", {
       method: "POST",
       body: JSON.stringify({

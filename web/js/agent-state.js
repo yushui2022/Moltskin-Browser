@@ -253,6 +253,10 @@ function isCustomAgentProvider(prov) {
   return pid === "custom" || pid.startsWith("custom_");
 }
 
+function canEditAgentProtocol(prov) {
+  return prov?.id === "openai" || isCustomAgentProvider(prov);
+}
+
 function renderComposerModelSelect() {
   const sel = $("agentModelSelect");
   if (!sel) return;
@@ -338,8 +342,11 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
     if (modelField) modelField.hidden = isCustomProv && !hasFetched && !hasCuratedPreset;
     if (nameWrap) nameWrap.hidden = !isCustomProv;
     if (nameInput && isCustomProv) nameInput.value = prov.name || "";
-    if (protoWrap) protoWrap.hidden = !isCustomProv;
-    if (protoSel && isCustomProv) {
+    const showProtocol = canEditAgentProtocol(prov);
+    if (protoWrap) protoWrap.hidden = !showProtocol;
+    if (protoSel && showProtocol) {
+      const anthropic = protoSel.querySelector('option[value="anthropic"]');
+      anthropic.hidden = anthropic.disabled = !isCustomProv;
       protoSel.value = ["openai", "responses", "anthropic"].includes(prov.protocol) ? prov.protocol : "openai";
     }
     if (delBtn) delBtn.hidden = true;

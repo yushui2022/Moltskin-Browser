@@ -576,6 +576,12 @@ def _is_custom_provider_id(provider_id: str) -> bool:
     return pid == "custom" or _is_user_custom_provider_id(pid)
 
 
+def _editable_protocols(provider_id: str) -> tuple[str, ...]:
+    if provider_id == "openai":
+        return ("openai", "responses")
+    return VALID_PROTOCOLS if _is_custom_provider_id(provider_id) else ()
+
+
 def _derive_badge(name: str, protocol: str = "openai") -> str:
     clean = (name or "").strip()
     ascii_alnum = "".join(ch for ch in clean if ch.isascii() and ch.isalnum())

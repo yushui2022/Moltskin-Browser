@@ -627,7 +627,9 @@ All page endpoints reject `Runtime.enable`, `Debugger.enable`, and `Console.enab
 
 The Side Agent sends function definitions with chat requests. Functions perform actions such as listing windows or reading a skill with `load_skill`. A skill supplies instructions and does not grant permission to perform actions.
 
-When using GPT-6 tools on `api.openai.com`, the agent streams from `/v1/responses` with `store: false` and replays encrypted reasoning in memory across tool calls. Compatible gateways keep using Chat Completions unless they explicitly report a tool and reasoning conflict. In that case the agent tries Responses on the same gateway. A successful connectivity test alone does not establish support for tool calls.
+In **Settings → Import API-Key**, the built-in OpenAI provider and custom providers let you choose Chat Completions (`protocol: "openai"`) or Responses (`protocol: "responses"`). Use a base URL such as `https://api.openai.com/v1`. Selecting Responses routes connection tests and chats, including turns without tools, to `/v1/responses`. You can also set `{"provider":"openai","protocol":"responses"}` through `PUT /agent/config`.
+
+Existing OpenAI configurations default to Chat Completions. The agent still uses Responses for GPT-6 tool calls on `api.openai.com` or when a compatible gateway reports a tool and reasoning conflict. It sends `store: false` and replays encrypted reasoning in memory across Responses tool calls. A successful connectivity test alone does not establish support for tool calls.
 
 For multi-step calls, the agent returns provider-specific fields such as Gemini thought signatures, Claude signed content blocks and DeepSeek reasoning to the same provider, base URL and model. This replay state stays in memory. If a restarted session cannot continue a tool call, start a new conversation. Support depends on the selected model and on the gateway preserving these fields.
 

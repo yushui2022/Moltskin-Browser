@@ -447,6 +447,64 @@ def test_responses_protocol_probe_models_stream_and_sop(data_dir, monkeypatch):
     assert seen[-1][1] == "https://rs.relay.example/gw/v1/responses"
 
 
+def test_builtin_openai_protocol_survives_save_probe_and_chat_without_tools(endpoint, monkeypatch):
+    requests, replies = endpoint
+    monkeypatch.setattr(agent_stream, "get_active_agent_tools", lambda: [])
+    base = "https://relay.example/tenant/v1"
+    assert agent.get_agent_config()["protocol"] == "openai"
+    agent.update_agent_config({"provider": "openai", "base_url": base, "protocol": "responses"})
+    assert agent.resolve_model_target("openai::gpt-4.1")["protocol"] == "responses"
+    replies.extend([
+        httpx.Response(200, json=_completed(_message("pong"))["response"]),
+        _sse(_completed(_message("hi"))),
+    ])
+    assert agent.test_deepseek_connection(provider_override="openai")["ok"]
+    assert _run([{"role": "user", "content": "hello"}], "gpt-4.1")[-1]["message"]["content"] == "hi"
+    assert [url for url, _ in requests] == [f"{base}/responses"] * 2
+    assert requests[1][1]["input"] == [{"role": "user", "content": "hello"}]
+
+    cfg = agent.update_agent_config({"provider": "openai", "protocol": "openai"})
+    line = next(p for p in cfg["providers"] if p["id"] == "openai")
+    assert line["protocol"] == "openai" and line["last_test_ok"] is None
+    assert line["has_api_key"] and not line["is_custom"] and not line["deletable"]
+    replies.append(httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]}))
+    assert _run([{"role": "user", "content": "hello"}], "gpt-4.1")[-1]["message"]["content"] == "ok"
+    assert requests[-1][0] == f"{base}/chat/completions"
+
+
+def test_builtin_openai_discovery_keeps_selected_protocol(data_dir, monkeypatch):
+    db.init_db()
+    original = httpx.Client
+
+    def handle(request):
+        assert request.method == "GET" and request.url.path == "/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "example/model"}]})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    agent.fetch_provider_models(
+        provider_override="openai", base_url_override="http://127.0.0.1:8080/v1", protocol_override="responses"
+    )
+    with pytest.raises(ValueError, match="anthropic"):
+        agent.update_agent_config({"provider": "openai", "protocol": "anthropic"})
+    assert agent.get_agent_config()["provider"] == "deepseek"
+    target = agent.resolve_model_target("", provider_override="openai")
+    assert target["protocol"] == "responses" and target["model"] == "example/model"
+    assert agent.duplicate_provider("openai")["provider"]["protocol"] == "responses"
+    agent.clear_provider_config("openai")
+    assert agent.resolve_model_target("", provider_override="openai")["protocol"] == "openai"
+
+
+def test_quick_import_openai_responses_preserves_detected_protocol(data_dir):
+    db.init_db()
+    agent.update_agent_config({"provider": "openai", "base_url": "https://relay.example/v1", "activate": False})
+    result = agent.quick_import_provider(
+        "https://api.openai.com/v1/responses sk-proj-sample00000000000000", fetch_models=False
+    )
+    assert result["id"] == "openai" and not result["created"]
+    assert result["provider"]["base_url"] == "https://api.openai.com/v1"
+    assert result["provider"]["protocol"] == result["detected"]["protocol"] == "responses"
+
+
 def test_openai_line_with_explicit_responses_url_probes_responses(data_dir, monkeypatch):
     db.init_db()
     agent.update_agent_config(

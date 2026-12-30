@@ -20,8 +20,8 @@ from .catalog import (
     AgentError,
     _NON_CHAT_MODEL_TOKENS,
     _VAULT_LOCK,
+    _editable_protocols,
     _facade,
-    _is_custom_provider_id,
     _is_local_url,
     _is_user_custom_provider_id,
     _should_trust_env,
@@ -30,6 +30,7 @@ from .vault import (
     _all_provider_metas,
     _load_provider_api_key,
     _load_provider_vault,
+    _set_provider_protocol,
     get_agent_config,
     resolve_model_target,
 )
@@ -228,8 +229,8 @@ def _persist_fetched_models(
     if prov_id not in all_metas:
         return
     entry = dict(vault.get(prov_id) or {})
-    if _is_custom_provider_id(prov_id) and proto in VALID_PROTOCOLS:
-        entry["protocol"] = proto
+    if proto in _editable_protocols(prov_id):
+        _set_provider_protocol(entry, all_metas[prov_id], proto)
     default_u = all_metas[prov_id]["default_base_url"]
     effective_base = (base_url_override or "").strip() or str(entry.get("base_url") or "").strip()
     if effective_base and effective_proto in ("openai", "responses"):

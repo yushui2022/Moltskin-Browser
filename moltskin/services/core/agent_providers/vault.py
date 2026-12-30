@@ -30,6 +30,7 @@ from .catalog import (
     _PRESET_BY_ID,
     _TELEMETRY_KEYS,
     _derive_badge,
+    _editable_protocols,
     _facade,
     _is_custom_provider_id,
     _is_local_url,
@@ -82,19 +83,19 @@ def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[s
         m["preset_id"] = pid if pid in _PRESET_BY_ID else ""
         m["is_custom"] = pid == "custom"
         m["deletable"] = False
-        if pid == "custom":
-            entry = v.get("custom")
-            if isinstance(entry, dict):
+        entry = v.get(pid)
+        if isinstance(entry, dict):
+            proto = str(entry.get("protocol") or "").strip().lower()
+            if proto in _editable_protocols(pid):
+                m["protocol"] = proto
+            if pid == "custom":
                 custom_name = str(entry.get("name") or "").strip()[:48]
                 if custom_name:
                     m["name"] = custom_name
-                    m["badge"] = _derive_badge(custom_name, str(entry.get("protocol") or "openai"))
-                proto = str(entry.get("protocol") or "").strip().lower()
-                if proto in VALID_PROTOCOLS:
-                    m["protocol"] = proto
-                    if proto == "anthropic":
-                        m["default_base_url"] = "https://api.anthropic.com/v1"
-                        m["key_placeholder"] = "sk-ant-…"
+                    m["badge"] = _derive_badge(custom_name, m["protocol"])
+                if m["protocol"] == "anthropic":
+                    m["default_base_url"] = "https://api.anthropic.com/v1"
+                    m["key_placeholder"] = "sk-ant-…"
         metas[pid] = m
 
     dynamic_entries: list[tuple[float, str, dict[str, Any]]] = []
@@ -596,6 +597,13 @@ def delete_custom_provider(provider_id: str) -> dict[str, Any]:
     return {"deleted": pid, "config": get_agent_config()}
 
 
+def _set_provider_protocol(entry: dict[str, Any], meta: dict[str, Any], protocol: str) -> None:
+    if protocol != meta["protocol"]:
+        for key in _TELEMETRY_KEYS:
+            entry.pop(key, None)
+    entry["protocol"] = protocol
+
+
 @_vault_locked
 def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
     vault = _load_provider_vault()
@@ -616,8 +624,6 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
         if target_prov not in all_metas:
             raise ValueError(f"不支持的模型服务商：{target_prov}")
         current_prov = target_prov
-        if payload.get("activate", True):
-            db.set_setting(SETTING_PROVIDER, current_prov)
 
     entry = dict(vault.get(current_prov) or {})
 
@@ -626,12 +632,12 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
             clean_name = str(payload["name"]).strip()[:48]
             if clean_name:
                 entry["name"] = clean_name
-        if "protocol" in payload and payload["protocol"] is not None:
-            proto = str(payload["protocol"]).strip().lower()
-            if proto:
-                if proto not in VALID_PROTOCOLS:
-                    raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / responses / anthropic）")
-                entry["protocol"] = proto
+    proto = str(payload.get("protocol") or "").strip().lower()
+    allowed = _editable_protocols(current_prov)
+    if proto and allowed:
+        if proto not in allowed:
+            raise ValueError(f"不支持的兼容协议：{proto}（仅支持 {' / '.join(allowed)}）")
+        _set_provider_protocol(entry, all_metas[current_prov], proto)
 
     if "base_url" in payload and payload["base_url"] is not None:
         b_url = str(payload["base_url"]).strip()
@@ -671,6 +677,8 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
 
     vault[current_prov] = entry
     db.set_setting(SETTING_PROVIDER_VAULT, vault)
+    if target_prov and payload.get("activate", True):
+        db.set_setting(SETTING_PROVIDER, current_prov)
 
     if "mode" in payload and payload["mode"]:
         mode = str(payload["mode"]).strip()

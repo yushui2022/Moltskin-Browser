@@ -172,8 +172,11 @@ def quick_import_provider(text: str, *, activate: bool | None = None, fetch_mode
             payload: dict[str, Any] = {"provider": builtin, "activate": should_activate}
             if info["api_key"]:
                 payload["api_key"] = info["api_key"]
-            if info["base_url"] and info["base_url"].rstrip("/") != str(bp["default_base_url"]).rstrip("/"):
+            if info["base_url"]:
+                # An explicit endpoint also replaces a previously edited base URL.
                 payload["base_url"] = info["base_url"]
+                if builtin == "openai":
+                    payload["protocol"] = info["protocol"]
             update_agent_config(payload)
             pid = builtin
 

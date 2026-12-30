@@ -37,6 +37,36 @@ def panel(data_dir):
         browser.close()
 
 
+def test_openai_protocol_selector_persists_and_is_scoped_to_provider(panel):
+    panel.goto("http://panel.test/#/settings")
+    panel.locator('[data-st-tab="ai"]').click()
+    panel.locator("#sOpenPresetBtn").click()
+    panel.locator('[data-preset-id="openai"]').click()
+    protocol = panel.locator("#sAgentCustomProtocol")
+    expect(protocol).to_be_visible()
+    expect(protocol).to_have_value("openai")
+    expect(panel.locator("#sAgentCustomNameWrap")).to_be_hidden()
+    anthropic = protocol.locator('option[value="anthropic"]')
+    expect(anthropic).to_be_disabled()
+    protocol.select_option("responses")
+    panel.locator("#sAgentBaseUrl").fill("http://127.0.0.1:8080/v1")
+    with panel.expect_response(
+        lambda response: response.request.method == "PUT" and response.url.endswith("/api/v1/agent/config")
+    ) as saved:
+        panel.locator("#sSaveDeepseekBtn").click()
+    assert saved.value.json()["data"]["protocol"] == "responses"
+    card = panel.locator('[data-pcard-id="openai"]')
+    expect(card).to_contain_text("Responses")
+    card.locator('[data-pcard-act="edit"]').click()
+    expect(protocol).to_have_value("responses")
+
+    panel.locator("#sOpenPresetBtn").click()
+    panel.locator('[data-preset-id="__blank__"]').click()
+    expect(panel.locator("#sAgentCustomNameWrap")).to_be_visible()
+    expect(anthropic).to_be_enabled()
+    expect(protocol).to_have_value("openai")
+
+
 def test_team_sync_confirmations_target_the_displayed_owner_and_version(panel):
     recorded = {}
     lock = {"profile_id": "test", "holder": "Alice", "lock_token": "first", "active": True}
