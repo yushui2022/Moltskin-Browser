@@ -221,6 +221,7 @@ def _resolve_macos_panel_app(data_dir: Path | None = None) -> Path | None:
             ["/bin/ps", "-ww", "-p", str(pid), "-o", "comm="],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=2.0,
             check=False,
         )
@@ -288,6 +289,7 @@ def set_panel_window_bounds(bounds: dict[str, Any]) -> dict[str, Any]:
                 ],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=3.0,
                 check=False,
             )

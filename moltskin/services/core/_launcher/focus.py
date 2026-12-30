@@ -34,6 +34,7 @@ def capture_frontmost_pid() -> int:
                 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier',
             ],
             text=True,
+            errors="replace",
             timeout=1.5,
             stderr=subprocess.DEVNULL,
         ).strip()

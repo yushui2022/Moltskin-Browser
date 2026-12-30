@@ -939,3 +939,139 @@ def test_screenshot_page_text_only_and_unknown_model_400_fallback(api, monkeypat
     finally:
         c_server.shutdown()
         c_server.server_close()
+
+
+def test_zhipu_glm_vision_classification_and_http400_content_type_fallback(api, monkeypatch):
+    """Regression for #339: Zhipu text-only GLM variants & HTTP 400 content.type ['text'] auto-fallback."""
+    for text_model in (
+        "glm-4",
+        "glm-4-plus",
+        "glm-4-air",
+        "glm-4-airx",
+        "glm-4-flash",
+        "glm-4-flashx",
+        "glm-4-0520",
+        "glm-4.5",
+        "glm-4.5-air",
+        "glm-4.5-airx",
+        "glm-4.5-flash",
+        "glm-4.5-flashx",
+        "glm-4.6",
+        "glm-4.7",
+        "glm-4.7-flash",
+        "glm-4.8",
+        "glm-5",
+        "glm-5-pro",
+        "glm-5-turbo",
+        "glm-5.1",
+        "glm-z1-air",
+        "glm-z1-flash",
+        "codegeex-4",
+    ):
+        assert agent_vision.model_vision_support("zhipu", text_model) == "no", text_model
+
+    for vision_model in (
+        "glm-4v",
+        "glm-4v-plus",
+        "glm-4v-flash",
+        "glm-4.1v-thinking-flash",
+        "glm-4.5v",
+        "glm-4.6v",
+        "glm-4.6v-flash",
+        "glm-4.7v",
+        "glm-5v",
+        "glm-5.1v",
+        "autoglm-phone",
+    ):
+        assert agent_vision.model_vision_support("zhipu", vision_model) == "yes", vision_model
+
+    # Exact Zhipu error string from user report (#339)
+    assert agent_vision.is_vision_unsupported_error(
+        "智谱 GLM API 错误 (HTTP 400): messages.content.type 参数非法，取值范围 ['text']"
+    ) is True
+    assert agent_vision.is_vision_unsupported_error(
+        '智谱 GLM API 错误 (HTTP 400): messages.content.type 参数非法，取值范围["text"]'
+    ) is True
+    assert agent_vision.is_vision_unsupported_error(
+        "智谱 GLM API 错误 (HTTP 400): invalid api key"
+    ) is False
+
+    # End-to-end auto-fallback when an unknown future GLM model rejects image_url with Zhipu's exact HTTP 400
+    seen_bodies: list[dict[str, Any]] = []
+
+    class _MockZhipuTextOnly(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            seen_bodies.append(body)
+            has_image = any(
+                isinstance(m.get("content"), list)
+                and any(isinstance(b, dict) and b.get("type") == "image_url" for b in m["content"])
+                for m in body.get("messages", [])
+            )
+            if has_image:
+                err = json.dumps(
+                    {"error": {"code": "1214", "message": "messages.content.type 参数非法，取值范围 ['text']"}},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+            sse_body = (
+                f'data: {json.dumps({"choices": [{"delta": {"content": "当前智谱模型不支持图片，已自动降级为纯文本回复。"}}]}, ensure_ascii=False)}\n\n'
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(sse_body)))
+            self.end_headers()
+            self.wfile.write(sse_body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), _MockZhipuTextOnly)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        api.put(
+            "/api/v1/agent/config",
+            json={
+                "provider": "custom",
+                "model": "glm-6-preview",
+                "base_url": f"http://127.0.0.1:{port}/api/paas/v4",
+                "api_key": "zhipu-test-key",
+            },
+        )
+        png_bytes = _make_png_bytes(200, 140, color=(40, 120, 90))
+        up = api.post(
+            "/api/v1/social-ops/media?filename=zhipu_probe.png",
+            content=png_bytes,
+            headers={"Content-Type": "image/png"},
+        )
+        assert up.status_code == 201
+        asset = up.json()["data"]
+
+        res = api.post(
+            "/api/v1/agent/chat",
+            json={
+                "message": "这张图里写了什么？",
+                "model": "custom::glm-6-preview",
+                "attached_media": [{"url": asset["url"], "filename": asset["filename"], "kind": "image"}],
+            },
+        )
+        assert res.status_code == 200
+        evs = _parse_sse(res.text)
+        assert not any(e["type"] == "error" for e in evs)
+        notices = [e for e in evs if e["type"] == "notice"]
+        assert len(notices) == 1 and notices[0]["code"] == "VISION_UNSUPPORTED"
+        assert "已自动降级为纯文本回复" in "".join(e.get("delta", "") for e in evs if e["type"] == "text")
+        assert len(seen_bodies) == 2
+        assert isinstance(seen_bodies[0]["messages"][-1]["content"], list)
+        assert isinstance(seen_bodies[1]["messages"][-1]["content"], str)
+    finally:
+        server.shutdown()
+        server.server_close()

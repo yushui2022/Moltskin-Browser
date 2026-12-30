@@ -62,6 +62,8 @@ class PosixPlatformAdapter(PlatformAdapter):
             output = subprocess.check_output(
                 ["ps", "-ww", "-axo", "pid=,command="],
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=10,
             )
         except (OSError, subprocess.SubprocessError) as exc:

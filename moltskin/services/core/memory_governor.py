@@ -372,6 +372,7 @@ def _frontmost_os_pid() -> int | None:
             front = subprocess.check_output(
                 ["lsappinfo", "front"],
                 text=True,
+                errors="replace",
                 timeout=0.6,
                 stderr=subprocess.DEVNULL,
             ).strip()
@@ -380,6 +381,7 @@ def _frontmost_os_pid() -> int | None:
             info = subprocess.check_output(
                 ["lsappinfo", "info", "-only", "pid", front],
                 text=True,
+                errors="replace",
                 timeout=0.6,
                 stderr=subprocess.DEVNULL,
             )
@@ -397,6 +399,7 @@ def _frontmost_os_pid() -> int | None:
             out = subprocess.check_output(
                 ["xdotool", "getactivewindow", "getwindowpid"],
                 text=True,
+                errors="replace",
                 timeout=0.5,
                 stderr=subprocess.DEVNULL,
             ).strip()
@@ -418,6 +421,7 @@ def _pid_ancestors(front_pid: int | None) -> frozenset[int]:
                 out = subprocess.check_output(
                     ["ps", "-o", "ppid=", "-p", str(cur)],
                     text=True,
+                    errors="replace",
                     timeout=0.4,
                     stderr=subprocess.DEVNULL,
                 ).strip()
@@ -620,6 +624,7 @@ def _measure_posix_tree_rss_mb(root_pids: dict[str, int]) -> dict[str, int]:
         out = subprocess.check_output(
             ["ps", "-axo", "pid=,ppid=,rss="],
             text=True,
+            errors="replace",
             timeout=1.5,
             stderr=subprocess.DEVNULL,
         )

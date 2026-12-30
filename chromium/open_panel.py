@@ -307,7 +307,7 @@ def _process_command(pid: int) -> str:
     try:
         command = subprocess.run(
             ["ps", "-ww", "-p", str(pid), "-o", "command="],
-            capture_output=True, text=True, timeout=5, check=False,
+            capture_output=True, text=True, errors="replace", timeout=5, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -366,6 +366,7 @@ def _ensure_panel_dock_shim(data: Path) -> Path | None:
             ],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=30,
             check=False,
         )
@@ -422,7 +423,7 @@ def open_manager(port: int, data: Path) -> None:
                 # A double click can arrive after the Chromium lock but before its first window.
                 result = subprocess.run(
                     ["/usr/bin/osascript", "-l", "JavaScript", "-e", ACTIVATE_MANAGER, pid, "3000"],
-                    capture_output=True, text=True, timeout=5, check=False,
+                    capture_output=True, text=True, errors="replace", timeout=5, check=False,
                 )
                 if result.returncode == 0 and result.stdout.strip() == "yes":
                     return
@@ -435,7 +436,8 @@ def open_manager(port: int, data: Path) -> None:
                 # LaunchServices can launch the app directly using a different
                 # profile. Its main process and helpers also need the old bundle.
                 processes = subprocess.run(
-                    ["/bin/ps", "-axww", "-o", "comm="], capture_output=True, text=True, timeout=5, check=True,
+                    ["/bin/ps", "-axww", "-o", "comm="],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=True,
                 )
                 prefix = str(panel_app.resolve() / "Contents") + "/"
                 busy_panel = any(line.lstrip().startswith(prefix) for line in processes.stdout.splitlines())
@@ -529,7 +531,7 @@ def _has_visible_macos_window(pid: int) -> bool:
     try:
         result = subprocess.run(
             ["/usr/bin/osascript", "-l", "JavaScript", "-e", HAS_MANAGER_WINDOW, str(pid)],
-            capture_output=True, text=True, timeout=2.5, check=False,
+            capture_output=True, text=True, errors="replace", timeout=2.5, check=False,
         )
         if result.returncode == 0:
             return result.stdout.strip() == "yes"
@@ -569,7 +571,13 @@ def _sweep_bundle_residual_processes() -> None:
     my_pid = os.getpid()
     parent_pid = os.getppid()
     try:
-        out = subprocess.check_output(["/bin/ps", "-axo", "pid=,command="], text=True, timeout=3.0)
+        out = subprocess.check_output(
+            ["/bin/ps", "-axo", "pid=,command="],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3.0,
+        )
     except Exception:  # noqa: BLE001
         return
     stragglers: list[int] = []

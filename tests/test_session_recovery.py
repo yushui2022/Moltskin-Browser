@@ -128,3 +128,44 @@ def test_chromium_process_owner_ignores_directory_text_inside_user_agent(tmp_pat
     with subprocess.Popen(argv, stdin=subprocess.PIPE) as proc:
         assert chromium.matches_process(owner, proc.pid)
         assert not chromium.matches_process(other, proc.pid)
+
+
+def test_posix_process_list_tolerates_invalid_utf8_bytes(monkeypatch):
+    """Regression for #338: ps output with non-UTF-8 bytes in unrelated processes must not crash startup."""
+    from pathlib import Path
+
+    from moltskin._platforms import posix
+    from moltskin._platforms.macos import MacOSPlatform
+
+    real_check_output = subprocess.check_output
+
+    def fake_check_output(cmd, **kwargs):
+        assert cmd[:2] == ["ps", "-ww"]
+        assert kwargs.get("errors") == "replace"
+        # Exercise Python's real subprocess TextIOWrapper decoding on raw invalid UTF-8 (0xe3).
+        return real_check_output(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write(b'  101 /Applications/Legacy\\xe3App --flag\\n  202 /opt/Moltskin/Chromium --user-data-dir=/tmp/ok\\n')",
+            ],
+            **kwargs,
+        )
+
+    monkeypatch.setattr(posix.subprocess, "check_output", fake_check_output)
+    rows = MacOSPlatform().process_list()
+    assert len(rows) == 2
+    assert rows[0][0] == 101 and "\ufffd" in rows[0][1]
+    assert rows[1] == (202, "/opt/Moltskin/Chromium --user-data-dir=/tmp/ok")
+
+    # Verify desktop panel launcher ps invocations also decode with errors="replace".
+    open_panel_src = (Path(__file__).resolve().parents[1] / "chromium" / "open_panel.py").read_text(encoding="utf-8")
+    assert '"/bin/ps", "-axww", "-o", "comm="' in open_panel_src
+    for anchor in (
+        '["ps", "-ww", "-p", str(pid), "-o", "command="]',
+        '["/bin/ps", "-axww", "-o", "comm="]',
+        '["/bin/ps", "-axo", "pid=,command="]',
+    ):
+        pos = open_panel_src.find(anchor)
+        assert pos != -1, f"missing {anchor}"
+        assert 'errors="replace"' in open_panel_src[pos : pos + 220], f'missing errors="replace" near {anchor}'

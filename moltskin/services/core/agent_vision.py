@@ -58,6 +58,16 @@ _VISION_ERROR_PATTERNS = (
     "expected a string",
     "invalid_type",
     "unsupported content type",
+    "messages.content.type",
+    "content.type",
+    "取值范围 ['text']",
+    '取值范围 ["text"]',
+    "取值范围['text']",
+    '取值范围["text"]',
+    "only supports text",
+    "only support text",
+    "text only",
+    "text-only",
     "cannot read image",
     "no vision",
     "不支持图片",
@@ -65,6 +75,8 @@ _VISION_ERROR_PATTERNS = (
     "不支持多模态",
     "不支持视觉",
     "仅支持文本",
+    "仅支持纯文本",
+    "只支持文本",
 )
 
 
@@ -205,6 +217,8 @@ def model_vision_support(provider: str, model: str) -> str:
     )
     if any(tok in raw or tok in leaf for tok in vision_tokens):
         return "yes"
+    if re.search(r"(?:^|[-_/])glm-\d+(?:\.\d+)?v(?:$|[-_])", leaf) or "autoglm-phone" in leaf:
+        return "yes"
 
     # DeepSeek V4.1 lineup (verified live against api.deepseek.com):
     # - deepseek-flash (DeepSeek-V4.1-Flash) natively supports image_url vision.
@@ -227,7 +241,7 @@ def model_vision_support(provider: str, model: str) -> str:
         return "no"
     if leaf.startswith(("doubao-1-5-pro", "doubao-1-5-lite", "doubao-1.5-pro", "doubao-1.5-lite", "doubao-pro", "doubao-lite")):
         return "no"
-    if re.match(r"^glm-(?:4(?:\.[5-7])?|5)(?:$|-(?!v)(?:plus|air|flash|long|x|turbo))", leaf):
+    if re.match(r"^glm-(?:[345](?:\.\d+)?|z\d+)(?:$|-)", leaf) or leaf.startswith("codegeex"):
         return "no"
 
     # Known mainstream multimodal families
@@ -260,6 +274,12 @@ _STRONG_VISION_UNSUPPORTED_PATTERNS = (
     "不支持多模态",
     "不支持视觉",
     "仅支持文本",
+    "仅支持纯文本",
+    "只支持文本",
+    "取值范围 ['text']",
+    '取值范围 ["text"]',
+    "取值范围['text']",
+    '取值范围["text"]',
 )
 
 
