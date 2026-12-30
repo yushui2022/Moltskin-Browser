@@ -85,7 +85,8 @@ jobs:
               dst = Path("moltskin/_chromium") / fname
               assert src.read_bytes() == dst.read_bytes(), f"{dst} differs from {src}"
 
-          assert not Path("extensions/sales_pro").exists(), "Refusing publish: extensions/sales_pro present"
+          ext_root = Path("extensions")
+          assert not (ext_root.is_dir() and any(ext_root.iterdir())), "Refusing publish: private extensions/ present"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"version={ver}\n")
@@ -116,7 +117,6 @@ jobs:
           assert len(whls) == 1 and len(tars) == 1, (whls, tars)
 
           forbidden = (
-              "sales_pro",
               "extensions/",
               ".mp4",
               "HANDOFF.md",
@@ -282,7 +282,7 @@ jobs:
           test -f "$TGZ"
           FILES=$(tar -tzf "$TGZ")
           echo "$FILES"
-          for tok in sales_pro extensions/ .mp4 HANDOFF.md proxy.key api.token .env moltskin.db; do
+          for tok in extensions/ .mp4 HANDOFF.md proxy.key api.token .env moltskin.db; do
             if printf '%s\n' "$FILES" | grep -Fq "$tok"; then
               echo "Forbidden entry matching ${tok} found in tarball" >&2
               exit 1

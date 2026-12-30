@@ -684,33 +684,6 @@ def test_quota_probe_safe_request_blocks_cross_origin_cookie_leak():
         assert visited == [("https://chatgpt.com/cross-host", "s=secret")]
 
 
-def test_sales_pro_and_ai_accounts_coexist_with_no_duplicate_dom_ids(data_dir: Path, monkeypatch):
-    sales_dir = Path(__file__).resolve().parents[1] / "extensions" / "sales_pro"
-    if not (sales_dir / "moltskin_extension.py").is_file():
-        pytest.skip("private sales_pro extension not present in workspace")
-    monkeypatch.delenv("MOLTSKIN_DISABLE_EXTENSIONS", raising=False)
-    monkeypatch.setattr(extensions_loader.importlib_metadata, "entry_points", lambda **kw: ())
-    db.init_db()
-    extensions_loader.mount_all_extensions(app, force_reload=True)
-    headers = {"Authorization": f"Bearer {security.get_token()}"}
-    try:
-        with TestClient(app, headers=headers) as client:
-            res = client.get("/api/v1/plugins").raise_for_status().json()["data"]
-            ids = {p["id"] for p in res["plugins"]}
-            assert {"sales_pro", "ai_accounts"}.issubset(ids)
-            html = client.get("/").raise_for_status().text
-            assert 'data-ws-group="sales"' in html
-            assert 'data-ws-group="ai_accounts"' in html
-            scanner = _IdScanner()
-            scanner.feed(html)
-            scanner.close()
-            dups = {k: v for k, v in scanner.ids.items() if v > 1}
-            assert not dups, f"Duplicate HTML IDs with sales_pro + ai_accounts: {dups}"
-    finally:
-        monkeypatch.setenv("MOLTSKIN_DISABLE_EXTENSIONS", "1")
-        extensions_loader.discover_all_records(force_reload=True)
-
-
 def test_new_zero_cookie_account_starts_pending_login_not_logged_out(plugin_client: TestClient):
     """Brand-new 0-Cookie accounts stay in ``unknown`` (pending login) with 0 alerts,
     while previously authenticated accounts whose cookies disappear become ``logged_out``."""

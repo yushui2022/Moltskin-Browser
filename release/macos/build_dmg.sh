@@ -174,16 +174,6 @@ DMG_BG_PNG="$WORK_DIR/dmg-background.png"
 ICONSET="$WORK_DIR/App.iconset"
 mkdir -p "$ICONSET"
 PANEL_LOGO="${MOLTSKIN_PANEL_LOGO:-}"
-if [[ -z "$PANEL_LOGO" && -n "${MOLTSKIN_EXTENSION_BUNDLE_DIR:-}" ]]; then
-  for cand in \
-    "$MOLTSKIN_EXTENSION_BUNDLE_DIR/assets/logo-panel-pro.png" \
-    "$MOLTSKIN_EXTENSION_BUNDLE_DIR"/*/assets/logo-panel-pro.png; do
-    if [[ -f "$cand" ]]; then
-      PANEL_LOGO="$cand"
-      break
-    fi
-  done
-fi
 [[ -n "$PANEL_LOGO" && -f "$PANEL_LOGO" ]] || PANEL_LOGO="$ROOT/web/logo-panel.png"
 [[ -f "$PANEL_LOGO" ]] || PANEL_LOGO="$ROOT/web/logo.png"
 for sz in 16 32 128 256 512; do
@@ -290,12 +280,12 @@ rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/skills" "$APP_CODE_DIR
 [[ -f "$APP_CODE_DIR/skills/moltskin-browser/SKILL.md" ]] || { echo "ERROR: Missing skills/moltskin-browser/SKILL.md in DMG staging" >&2; exit 1; }
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/web" "$APP_CODE_DIR/"
 python3 "$ROOT/scripts/verify_panel_assets.py" "$APP_CODE_DIR/web"
-if [[ -n "${MOLTSKIN_EXTENSION_BUNDLE_DIR:-}" && -d "$MOLTSKIN_EXTENSION_BUNDLE_DIR" ]]; then
-  echo "==> Bundling optional extensions from $MOLTSKIN_EXTENSION_BUNDLE_DIR..."
-  mkdir -p "$APP_CODE_DIR/extensions"
-  rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '.git' \
-    "$MOLTSKIN_EXTENSION_BUNDLE_DIR/" "$APP_CODE_DIR/extensions/"
+# Community builds never bundle private extensions (single open-source edition).
+if [[ -n "${MOLTSKIN_EXTENSION_BUNDLE_DIR:-}" ]]; then
+  echo "ERROR: MOLTSKIN_EXTENSION_BUNDLE_DIR is no longer supported; only the community edition is built." >&2
+  exit 1
 fi
+rm -rf "$APP_CODE_DIR/extensions"
 cp "$ROOT/run.py" "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_CODE_DIR/"
 
 ditto "$CHROMIUM" "$RES_DIR/Moltskin Browser.app"

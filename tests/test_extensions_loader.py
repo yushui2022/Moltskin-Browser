@@ -25,8 +25,7 @@ def test_core_runs_cleanly_with_extensions_disabled(data_dir: Path, monkeypatch)
         assert 'data-ws-group="sales"' not in html
         assert 'id="page-sales-outreach"' not in html
         assert '<option value="sales">' not in html
-        assert "/ext/sales_pro/" not in html
-        assert client.get("/ext/sales_pro/styles/sales.css").status_code == 404
+        assert "/ext/" not in html
 
     cp_tool = next(t for t in agent_tools_schema.get_active_agent_tools() if t["function"]["name"] == "create_profile")
     assert "sales" not in cp_tool["function"]["parameters"]["properties"]["module"]["enum"]

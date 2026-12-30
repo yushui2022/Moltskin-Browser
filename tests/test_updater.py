@@ -159,13 +159,13 @@ def _make_fake_app(root, name: str, bundle_id: str, extensions: tuple[str, ...] 
     return app
 
 
-def test_custom_pro_edition_blocks_public_oss_update_checks_and_install(api, tmp_path, monkeypatch):
-    pro_app = _make_fake_app(tmp_path, "Moltskin Pro.app", "org.moltskin.pro", ("sales_pro",))
+def test_custom_edition_blocks_public_oss_update_checks_and_install(api, tmp_path, monkeypatch):
+    custom_app = _make_fake_app(tmp_path, "Moltskin Custom.app", "org.example.custom", ("acme_ext",))
     monkeypatch.delenv("MOLTSKIN_UPDATE_API_URL", raising=False)
-    monkeypatch.setattr(updater, "detect_enclosing_app_bundle", lambda *_a, **_kw: pro_app)
+    monkeypatch.setattr(updater, "detect_enclosing_app_bundle", lambda *_a, **_kw: custom_app)
 
     def _forbid_network(*_a, **_kw):
-        raise AssertionError("custom/Pro edition must never contact public OSS GitHub feed")
+        raise AssertionError("custom edition must never contact public OSS GitHub feed")
 
     monkeypatch.setattr(updater.httpx, "Client", _forbid_network)
 
@@ -189,9 +189,9 @@ def test_custom_pro_edition_blocks_public_oss_update_checks_and_install(api, tmp
 
 
 def test_custom_feed_never_falls_back_to_public_oss_atom(tmp_path, monkeypatch):
-    pro_app = _make_fake_app(tmp_path, "Moltskin Pro.app", "org.moltskin.pro", ("sales_pro",))
-    monkeypatch.setenv("MOLTSKIN_UPDATE_API_URL", "https://updates.example.test/pro/releases")
-    monkeypatch.setattr(updater, "detect_enclosing_app_bundle", lambda *_a, **_kw: pro_app)
+    custom_app = _make_fake_app(tmp_path, "Moltskin Custom.app", "org.example.custom", ("acme_ext",))
+    monkeypatch.setenv("MOLTSKIN_UPDATE_API_URL", "https://updates.example.test/custom/releases")
+    monkeypatch.setattr(updater, "detect_enclosing_app_bundle", lambda *_a, **_kw: custom_app)
 
     seen_urls: list[str] = []
 
@@ -209,13 +209,13 @@ def test_custom_feed_never_falls_back_to_public_oss_atom(tmp_path, monkeypatch):
     mgr = updater.UpdateManager()
     with pytest.raises(httpx.HTTPStatusError):
         mgr.check_for_updates()
-    assert seen_urls == ["https://updates.example.test/pro/releases"]
+    assert seen_urls == ["https://updates.example.test/custom/releases"]
 
 
 def test_macos_dmg_apply_blocks_mismatched_bundle_name_id_and_missing_extensions(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    pro_app = _make_fake_app(tmp_path / "apps", "Moltskin Pro.app", "org.moltskin.pro", ("sales_pro",))
+    custom_app = _make_fake_app(tmp_path / "apps", "Moltskin Custom.app", "org.example.custom", ("acme_ext",))
     mgr = updater.UpdateManager()
     detached: list[str] = []
 
@@ -234,12 +234,12 @@ def test_macos_dmg_apply_blocks_mismatched_bundle_name_id_and_missing_extensions
 
         monkeypatch.setattr(updater.subprocess, "run", fake_run)
         with pytest.raises(RuntimeError, match=expected_match):
-            mgr._apply_macos_dmg_update(tmp_path / f"{fake_mnt.split('/')[-1]}.dmg", pro_app, "1.0.10")
+            mgr._apply_macos_dmg_update(tmp_path / f"{fake_mnt.split('/')[-1]}.dmg", custom_app, "1.0.10")
         assert mnt_dir.as_posix() in detached
 
-    # 1. OSS DMG containing Moltskin.app instead of Moltskin Pro.app
-    _run_case(tmp_path / "Volumes" / "m1", lambda d: _make_fake_app(d, "Moltskin.app", "org.moltskin.app"), "未找到 Moltskin Pro.app")
+    # 1. OSS DMG containing Moltskin.app instead of Moltskin Custom.app
+    _run_case(tmp_path / "Volumes" / "m1", lambda d: _make_fake_app(d, "Moltskin.app", "org.moltskin.app"), "未找到 Moltskin Custom.app")
     # 2. Same .app filename, wrong CFBundleIdentifier
-    _run_case(tmp_path / "Volumes" / "m2", lambda d: _make_fake_app(d, "Moltskin Pro.app", "org.moltskin.app", ("sales_pro",)), "Bundle ID 不匹配")
+    _run_case(tmp_path / "Volumes" / "m2", lambda d: _make_fake_app(d, "Moltskin Custom.app", "org.moltskin.app", ("acme_ext",)), "Bundle ID 不匹配")
     # 3. Same .app filename and Bundle ID, missing bundled extension
-    _run_case(tmp_path / "Volumes" / "m3", lambda d: _make_fake_app(d, "Moltskin Pro.app", "org.moltskin.pro", ()), "缺少当前已安装的扩展.*sales_pro")
+    _run_case(tmp_path / "Volumes" / "m3", lambda d: _make_fake_app(d, "Moltskin Custom.app", "org.example.custom", ()), "缺少当前已安装的扩展.*acme_ext")

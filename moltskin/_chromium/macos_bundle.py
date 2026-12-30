@@ -210,31 +210,19 @@ def _file_digest(path: Path) -> str:
 
 
 def resolve_panel_branding() -> tuple[str, str, Path]:
-    """Resolve Control Panel Dock name, bundle ID, and PNG icon (OSS default or Pro extension)."""
+    """Resolve Control Panel Dock name, bundle ID, and PNG icon (community default, env-overridable)."""
     default_icon = PANEL_ICON_PNG if PANEL_ICON_PNG.is_file() else (ROOT / "web" / "logo.png")
     env_icon = os.environ.get("MOLTSKIN_PANEL_ICON_PNG", "").strip()
-    pro_icon: Path | None = Path(env_icon).expanduser() if env_icon else None
-    if (pro_icon is None or not pro_icon.is_file()) and os.environ.get("MOLTSKIN_DISABLE_EXTENSIONS") != "1":
-        pro_icon = None
-        ext_root = ROOT / "extensions"
-        if ext_root.is_dir():
-            for cand in sorted(ext_root.glob("*/assets/logo-panel-pro.png")) + sorted(
-                ext_root.glob("*/*/web/assets/logo-panel-pro.png")
-            ):
-                if cand.is_file():
-                    pro_icon = cand
-                    break
-    if pro_icon is not None and pro_icon.is_file():
-        app_name = os.environ.get("MOLTSKIN_PANEL_APP_NAME", "").strip() or "Moltskin Pro"
-        bundle_id = os.environ.get("MOLTSKIN_PANEL_BUNDLE_ID", "").strip() or "org.moltskin.pro.panel"
-        return app_name, bundle_id, pro_icon
+    icon = Path(env_icon).expanduser() if env_icon else None
+    if icon is None or not icon.is_file():
+        icon = default_icon
     app_name = os.environ.get("MOLTSKIN_PANEL_APP_NAME", "").strip() or PANEL_APP_NAME
     bundle_id = os.environ.get("MOLTSKIN_PANEL_BUNDLE_ID", "").strip() or PANEL_BUNDLE_ID
-    return app_name, bundle_id, default_icon
+    return app_name, bundle_id, icon
 
 
 def ensure_panel_app(browser_binary: Path, data_dir: Path) -> Path:
-    """Return a dedicated `Moltskin.app` (or `Moltskin Pro.app`) executable for the Control Panel window."""
+    """Return a dedicated `Moltskin.app` executable for the Control Panel window."""
     if sys.platform != "darwin":
         return browser_binary
     source_app = enclosing_app_bundle(browser_binary)

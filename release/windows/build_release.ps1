@@ -19,7 +19,6 @@ param(
     [string]$Version = "",
     [string]$OutputRoot = "",
     [string]$IconPath = "",
-    [string]$ExtensionBundleDir = "",
     [switch]$SkipInstaller,
 
     # Optional Authenticode signing (none | azure | pfx | thumbprint)
@@ -97,15 +96,11 @@ New-Item -ItemType Directory -Force -Path $BuildTmp | Out-Null
 $ResFile = Join-Path $BuildTmp "launcher.res"
 $LauncherExe = Join-Path $BuildTmp "Moltskin.exe"
 
-if ([string]::IsNullOrWhiteSpace($ExtensionBundleDir) -and $env:MOLTSKIN_EXTENSION_BUNDLE_DIR) {
-    $ExtensionBundleDir = $env:MOLTSKIN_EXTENSION_BUNDLE_DIR
+if ($env:MOLTSKIN_EXTENSION_BUNDLE_DIR) {
+    throw "MOLTSKIN_EXTENSION_BUNDLE_DIR is no longer supported; only the community edition is built."
 }
 if ([string]::IsNullOrWhiteSpace($IconPath) -and $env:MOLTSKIN_WINDOWS_ICO) {
     $IconPath = $env:MOLTSKIN_WINDOWS_ICO
-}
-if ([string]::IsNullOrWhiteSpace($IconPath) -and -not [string]::IsNullOrWhiteSpace($ExtensionBundleDir)) {
-    $ProIco = Join-Path $ExtensionBundleDir "assets\moltskin-pro.ico"
-    if (Test-Path $ProIco) { $IconPath = $ProIco }
 }
 
 Push-Location $WinDir
@@ -152,11 +147,8 @@ try {
     if (-not (Test-Path (Join-Path $BundleDir "skills\moltskin-browser\SKILL.md"))) {
         throw "Skill assets are missing from the bundle"
     }
-    if (-not [string]::IsNullOrWhiteSpace($ExtensionBundleDir) -and (Test-Path $ExtensionBundleDir)) {
-        $ExtDest = Join-Path $BundleDir "extensions"
-        New-Item -ItemType Directory -Force -Path $ExtDest | Out-Null
-        Copy-Item -Recurse -Force (Join-Path $ExtensionBundleDir "*") $ExtDest
-    }
+    $StagedExt = Join-Path $BundleDir "extensions"
+    if (Test-Path $StagedExt) { Remove-Item -Recurse -Force $StagedExt }
     if (-not [string]::IsNullOrWhiteSpace($IconPath) -and (Test-Path $IconPath)) {
         Copy-Item -Force $IconPath (Join-Path $BundleDir "moltskin.ico")
     }
