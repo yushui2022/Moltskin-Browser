@@ -87,11 +87,27 @@ def create_account(payload: dict[str, Any]) -> dict[str, Any]:
                 proxy_timezone=timezone_str or px_tz,
                 exclude_signatures=existing_hw or None,
             )
-            eff_lang = str(preset.get("browser_language") or ("zh-CN" if not prov.overseas else "en-US"))
-            eff_tz = timezone_str or str(preset.get("browser_timezone") or ("Asia/Shanghai" if not prov.overseas else "America/Los_Angeles"))
-            if not px_country and not timezone_str:
-                eff_lang = "zh-CN" if not prov.overseas else "en-US"
-                eff_tz = "Asia/Shanghai" if not prov.overseas else "America/Los_Angeles"
+            from moltskin.services.core import profile_defaults
+
+            eff_lang = str(preset.get("browser_language") or "").strip()
+            eff_tz = timezone_str or str(preset.get("browser_timezone") or "").strip()
+            if timezone_str:
+                eff_locale_auto = 0
+                eff_lang = eff_lang or ("zh-CN" if not prov.overseas else "en-US")
+            elif proxy_id:
+                if not px_country:
+                    eff_lang = ""
+                    eff_tz = ""
+                eff_locale_auto = 1
+            else:
+                ip_lang, ip_tz = profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True)
+                if ip_lang and ip_tz:
+                    eff_lang = ip_lang
+                    eff_tz = ip_tz
+                else:
+                    eff_lang = ""
+                    eff_tz = ""
+                eff_locale_auto = 1
 
             use_noise = 1 if fp_mode == "isolated_persona" else 0
             profile_id = f"pf_{os.urandom(6).hex()}"
@@ -113,8 +129,6 @@ def create_account(payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 grp = conn.execute("SELECT id FROM groups WHERE id = ?", (ai_web_ops.AI_WEB_GROUP_ID,)).fetchone()
             gid = str(grp["id"]) if grp else None
-
-            from moltskin.services.core import profile_defaults
 
             policies = profile_defaults.normalize_new_profile_policies(
                 has_proxy=bool(proxy_id),
@@ -164,7 +178,7 @@ def create_account(payload: dict[str, Any]) -> dict[str, Any]:
                     preset["browser_window_size"],
                     eff_lang,
                     eff_tz,
-                    0 if timezone_str else 1,
+                    eff_locale_auto,
                     eff_local_fonts,
                     eff_webrtc,
                     preset["chromium_hardware_concurrency"],

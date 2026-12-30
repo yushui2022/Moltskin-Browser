@@ -53,7 +53,7 @@ class PendingConfirmation:
     remaining_calls: list[dict[str, Any]]
     profile: dict[str, Any] | None
     profiles: list[dict[str, Any]]
-    actions: list[dict[str, str]]
+    actions: list[dict[str, Any]]
     question: str = ""
     allow_multiple: bool = True
     editable_drafts: list[dict[str, Any]] = field(default_factory=list)

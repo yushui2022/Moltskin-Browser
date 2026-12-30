@@ -1074,13 +1074,13 @@ function buildInteractiveConfirmCard(ev, botContainer) {
   }).join("");
 
   const showPlanList = !(actionsArr.length === 1 && actionsArr[0].tool === "autofill_login");
-  const planItemsHtml = showPlanList ? actionsArr.slice(0, 6).map((a, idx) => {
+  const renderPlanStep = (a, idx) => {
     const cleanTitle = String(a.title || a.chip || a.tool || "").replace(/\s*·\s*#\d+\s+.+$/, "");
     const hasFullArgs = typeof a.args_json === "string" && a.args_json.length > 0;
     const extra = hasFullArgs ? "" : (a.url || a.selector || a.detail || "");
     const showExtra = extra && extra !== "Page.createIsolatedWorld" && !cleanTitle.includes(extra);
     const totalChars = Number(a.args_total_chars || (a.args_json ? a.args_json.length : 0));
-    const truncNote = a.args_truncated ? "，已截断至 8192 字符" : "";
+    const truncNote = a.args_truncated ? `，已截断至 ${a.args_json.length} 字符` : "";
     const isMcp = String(a.tool || "").startsWith("mcp__");
     const argsBlockHtml = hasFullArgs
       ? `<details class="agent-plan-args"${isMcp ? " open" : ""}>
@@ -1096,8 +1096,14 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       </div>
       ${argsBlockHtml}
     </li>`;
-  }).join("") : "";
-  const moreStepsCount = showPlanList ? Math.max(0, actionsArr.length - 6) : 0;
+  };
+  const visibleActions = showPlanList ? actionsArr.slice(0, 6) : [];
+  const overflowActions = showPlanList ? actionsArr.slice(6) : [];
+  const planItemsHtml = visibleActions.map((a, idx) => renderPlanStep(a, idx)).join("");
+  const hasOverflowMcp = overflowActions.some((a) => String(a.tool || "").startsWith("mcp__") || (typeof a.args_json === "string" && a.args_json.length > 0));
+  const overflowHtml = overflowActions.length
+    ? `<details class="agent-plan-more"${hasOverflowMcp ? " open" : ""}><summary>其余 ${overflowActions.length} 步按序执行</summary><ol class="agent-plan-list" start="7">${overflowActions.map((a, idx) => renderPlanStep(a, idx + 6)).join("")}</ol></details>`
+    : "";
 
   const drafts = ev.editable_drafts || [];
   const draftsHtml = drafts.map((d) => {
@@ -1116,7 +1122,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     ${agentCardHead(headTitle, "")}
     <div class="agent-card-body">
       ${gateRowsHtml ? `<div class="agent-gate-list">${gateRowsHtml}</div>` : ""}
-      ${planItemsHtml ? `<div class="agent-gate-plan">${actionsArr.length > 1 ? `<div class="agent-sub-label">执行步骤（${actionsArr.length}）</div>` : ""}<ol class="agent-plan-list">${planItemsHtml}</ol>${moreStepsCount ? `<div class="agent-plan-more">其余 ${moreStepsCount} 步按序执行</div>` : ""}</div>` : ""}
+      ${planItemsHtml ? `<div class="agent-gate-plan">${actionsArr.length > 1 ? `<div class="agent-sub-label">执行步骤（${actionsArr.length}）</div>` : ""}<ol class="agent-plan-list">${planItemsHtml}</ol>${overflowHtml}</div>` : ""}
       ${draftsHtml ? `<div style="display:flex;flex-direction:column;gap:8px"><div class="agent-sub-label">草稿内容</div>${draftsHtml}</div>` : ""}
     </div>
     <div class="agent-card-foot agent-confirm-btns">

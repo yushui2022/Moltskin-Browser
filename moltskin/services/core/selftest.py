@@ -42,19 +42,39 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
     if proxy:
         resolved_proxy = dict(proxy)
         resolved_proxy["password"] = decrypt(resolved_proxy.get("password"))
+        per_mode = proxy_settings.normalize_per_proxy_relay_mode(resolved_proxy.get("relay_mode"), default="inherit")
         relay_mode, eff_relay_url, eff_relay_src = proxy_settings.resolve_proxy_relay(resolved_proxy)
+        target_is_local = proxy_settings.is_local_or_non_global_host(str(resolved_proxy.get("host") or ""))
+        if per_mode == "inherit" and target_is_local:
+            relay_mode, eff_relay_url, eff_relay_src = "off", None, "none"
+        if relay_mode == "always":
+            can_relay_now = bool(
+                eff_relay_url
+                and proxy_settings.can_relay_target(
+                    str(resolved_proxy.get("host") or ""),
+                    int(resolved_proxy.get("port") or 0),
+                    eff_relay_url,
+                )
+            )
+            if not can_relay_now:
+                from .proxy_bridge import ProxyBridgeError
+
+                raise ProxyBridgeError(
+                    "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
+                )
         preproxy_port = proxy_settings.socks5_preproxy_port(resolved_proxy["protocol"], resolved_proxy["host"])
         needs_auth_bridge = bool(resolved_proxy.get("username") or resolved_proxy.get("password"))
         needs_protocol_bridge = resolved_proxy.get("protocol") == "socks5-tls"
         needs_relay_bridge = bool(
             relay_mode != "off"
-            and not proxy_settings.is_local_or_non_global_host(str(resolved_proxy.get("host") or ""))
-            and (relay_mode == "always" or eff_relay_url)
+            and (relay_mode == "always" or (not target_is_local and eff_relay_url))
         )
         if needs_auth_bridge or needs_protocol_bridge or needs_relay_bridge or preproxy_port is not None:
             bridge_kw: dict = {"relay_mode": relay_mode}
             if eff_relay_src in ("proxy_custom", "proxy_node") and eff_relay_url:
                 bridge_kw["relay_url"] = eff_relay_url
+            elif eff_relay_src in ("proxy_node_missing", "proxy_custom_invalid"):
+                bridge_kw["relay_url"] = ""
             bridge = ProxyBridge(resolved_proxy, **bridge_kw).start()
             proxy_server = bridge.url
         else:

@@ -137,10 +137,24 @@ def routed_proxy_url(proxy_url: str | None):
     except Exception:  # noqa: BLE001 - safe before DB init
         matched_proxy = None
 
+    per_mode = proxy_settings.normalize_per_proxy_relay_mode(
+        matched_proxy.get("relay_mode") if matched_proxy else None,
+        default="inherit",
+    )
     relay_mode, eff_relay, _ = proxy_settings.resolve_proxy_relay(
         matched_proxy,
         system_proxy_override=_facade("_system_proxy_url", _system_proxy_url)(),
     )
+    target_is_local = proxy_settings.is_local_or_non_global_host(host)
+    if per_mode == "inherit" and target_is_local:
+        relay_mode, eff_relay = "off", None
+    if relay_mode == "always":
+        if not (eff_relay and proxy_settings.can_relay_target(host, int(port), eff_relay)):
+            from ..proxy_bridge import ProxyBridgeError
+
+            raise ProxyBridgeError(
+                "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
+            )
     if relay_mode != "off" and eff_relay and proxy_settings.can_relay_target(host, int(port), eff_relay):
         bridge = bridge_cls(proxy_cfg, relay_mode=relay_mode, relay_url=eff_relay).start()
         try:
