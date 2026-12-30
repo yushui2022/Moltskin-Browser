@@ -42,19 +42,20 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
     if proxy:
         resolved_proxy = dict(proxy)
         resolved_proxy["password"] = decrypt(resolved_proxy.get("password"))
-        relay_mode = proxy_settings.normalize_relay_mode(
-            db.get_setting("proxy_relay_mode", "auto"), default="auto"
-        )
+        relay_mode, eff_relay_url, eff_relay_src = proxy_settings.resolve_proxy_relay(resolved_proxy)
         preproxy_port = proxy_settings.socks5_preproxy_port(resolved_proxy["protocol"], resolved_proxy["host"])
         needs_auth_bridge = bool(resolved_proxy.get("username") or resolved_proxy.get("password"))
         needs_protocol_bridge = resolved_proxy.get("protocol") == "socks5-tls"
         needs_relay_bridge = bool(
             relay_mode != "off"
             and not proxy_settings.is_local_or_non_global_host(str(resolved_proxy.get("host") or ""))
-            and (relay_mode == "always" or proxy_settings.system_proxy_url())
+            and (relay_mode == "always" or eff_relay_url)
         )
         if needs_auth_bridge or needs_protocol_bridge or needs_relay_bridge or preproxy_port is not None:
-            bridge = ProxyBridge(resolved_proxy, relay_mode=relay_mode).start()
+            bridge_kw: dict = {"relay_mode": relay_mode}
+            if eff_relay_src in ("proxy_custom", "proxy_node") and eff_relay_url:
+                bridge_kw["relay_url"] = eff_relay_url
+            bridge = ProxyBridge(resolved_proxy, **bridge_kw).start()
             proxy_server = bridge.url
         else:
             proxy_server = chromium_proxy_server(resolved_proxy)

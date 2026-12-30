@@ -243,3 +243,163 @@ if ($("savePreproxyBtn")) {
     }
   };
 }
+
+/* ---------------- 单条代理独立前置配置弹窗 ---------------- */
+let _editingRelayProxyId = null;
+
+function _syncProxyItemRelayFields() {
+  const mode = $("piRelayMode")?.value || "inherit";
+  const custom = mode === "always" || mode === "auto";
+  const src = $("piRelaySource")?.value || "url";
+  if ($("piRelayCustomBox")) $("piRelayCustomBox").hidden = !custom;
+  if ($("piRelayUrlWrap")) $("piRelayUrlWrap").hidden = !custom || src !== "url";
+  if ($("piRelayNodeWrap")) $("piRelayNodeWrap").hidden = !custom || src !== "node";
+}
+
+function openProxyItemRelayModal(proxyId) {
+  const px = (state.proxies || []).find((x) => x.id === proxyId);
+  if (!px) return;
+  _editingRelayProxyId = px.id;
+  if ($("proxyItemRelayTitle")) {
+    $("proxyItemRelayTitle").textContent = `单条代理前置配置 · ${px.name}`;
+  }
+  if ($("piRelayTargetInfo")) {
+    $("piRelayTargetInfo").textContent = `目标落地代理：${px.protocol}://${px.host}:${px.port}`;
+  }
+  const mode = px.relay_mode || "inherit";
+  if ($("piRelayMode")) $("piRelayMode").value = mode;
+  const src = px.relay_proxy_id ? "node" : (px.relay_url ? "url" : (mode === "always" || mode === "auto" ? "global" : "url"));
+  if ($("piRelaySource")) $("piRelaySource").value = src;
+  if ($("piRelayUrl")) $("piRelayUrl").value = px.relay_url || "";
+  if ($("piRelayAuthNote")) $("piRelayAuthNote").hidden = !px.has_relay_auth;
+  if ($("piRelayDetectedList")) {
+    $("piRelayDetectedList").hidden = true;
+    $("piRelayDetectedList").replaceChildren();
+  }
+  if ($("piRelayResult")) {
+    $("piRelayResult").hidden = true;
+    $("piRelayResult").textContent = "";
+  }
+  const sel = $("piRelayNodeSelect");
+  if (sel) {
+    const others = (state.proxies || []).filter((x) => x.id !== px.id);
+    sel.innerHTML = others.length
+      ? `<option value="">— 请选择代理池节点 —</option>` + others.map((o) => (
+          `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.protocol)}://${esc(o.host)}:${esc(o.port)})</option>`
+        )).join("")
+      : `<option value="">暂无其他可选代理节点</option>`;
+    sel.value = px.relay_proxy_id || "";
+  }
+  _syncProxyItemRelayFields();
+  openModal("proxyItemRelayMask", $("piRelayMode"));
+}
+
+$("piRelayMode")?.addEventListener("change", _syncProxyItemRelayFields);
+$("piRelaySource")?.addEventListener("change", () => {
+  _syncProxyItemRelayFields();
+  if ($("piRelaySource").value === "url" && $("piRelayUrl") && !$("piRelayUrl").value.trim()) {
+    $("piRelayScanBtn")?.click();
+  }
+});
+
+$("piRelayScanBtn")?.addEventListener("click", async () => {
+  const btn = $("piRelayScanBtn");
+  const box = $("piRelayDetectedList");
+  btn.disabled = true;
+  try {
+    const res = await api("/network/preproxy/detect");
+    const list = Array.isArray(res?.candidates) ? res.candidates : [];
+    if (!box) return;
+    if (!list.length) {
+      box.hidden = true;
+      box.replaceChildren();
+      toast("未扫描到运行中的本机代理端口，请手动输入地址", true);
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = list.map((c) => (
+      `<button type="button" class="preproxy-chip" data-pick-pi-relay="${esc(c.url)}"><code>${esc(c.url)}</code><span>${esc(c.label)}</span></button>`
+    )).join("");
+    if ($("piRelayUrl") && !$("piRelayUrl").value.trim()) {
+      $("piRelayUrl").value = list[0].url;
+    }
+    toast(`扫描到 ${list.length} 个本机代理端口`);
+  } catch (err) {
+    toast(err.message || "扫描失败", true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("piRelayDetectedList")?.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-pick-pi-relay]");
+  if (!chip || !$("piRelayUrl")) return;
+  $("piRelayUrl").value = chip.dataset.pickPiRelay || "";
+  $("piRelayUrl").focus();
+});
+
+async function _saveProxyItemRelay({ andCheck = false } = {}) {
+  const pid = _editingRelayProxyId;
+  if (!pid) return;
+  const mode = $("piRelayMode")?.value || "inherit";
+  const src = $("piRelaySource")?.value || "url";
+  const payload = { relay_mode: mode };
+  if (mode === "always" || mode === "auto") {
+    if (src === "node") {
+      const nodeId = $("piRelayNodeSelect")?.value || "";
+      if (!nodeId) return toast("请选择代理池前置节点", true);
+      payload.relay_proxy_id = nodeId;
+      payload.relay_url = "";
+    } else if (src === "url") {
+      const rawUrl = ($("piRelayUrl")?.value || "").trim();
+      if (!rawUrl) return toast("请填写专属前置地址（如 http://127.0.0.1:7898）", true);
+      payload.relay_url = rawUrl;
+      payload.relay_proxy_id = "";
+    } else {
+      payload.relay_url = "";
+      payload.relay_proxy_id = "";
+    }
+  } else {
+    payload.relay_url = "";
+    payload.relay_proxy_id = "";
+  }
+
+  const saveBtn = $("piRelaySaveBtn");
+  const checkBtn = $("piRelaySaveAndCheckBtn");
+  const out = $("piRelayResult");
+  if (saveBtn) saveBtn.disabled = true;
+  if (checkBtn) checkBtn.disabled = true;
+  try {
+    await api(`/proxies/${encodeURIComponent(pid)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    await refreshProxies();
+    if (!andCheck) {
+      closeModal("proxyItemRelayMask");
+      toast(mode === "off" ? "已设为强制直连（跳过全局前置）" : (mode === "inherit" ? "已恢复跟随全局前置" : "已保存单条代理专属前置配置"));
+      return;
+    }
+    if (out) {
+      out.hidden = false;
+      out.className = "proxy-check-pill";
+      out.textContent = "已保存，正在使用新前置策略检测连通性…";
+    }
+    const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
+    const r = await api(`/proxies/${encodeURIComponent(pid)}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
+    await refreshProxies();
+    if (out && typeof renderProbeResult === "function") {
+      renderProbeResult(out, r, false);
+    }
+    const ok = r && (r.status === "ok" || r.status === "slow");
+    toast(ok ? `检测通过：${r.exit_ip} (${r.latency_ms}ms)` : `检测失败：${r?.error || r?.status || "无法连通"}`, !ok);
+  } catch (err) {
+    toast(err.message || "保存失败", true);
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+    if (checkBtn) checkBtn.disabled = false;
+  }
+}
+
+$("piRelaySaveBtn")?.addEventListener("click", () => _saveProxyItemRelay({ andCheck: false }));
+$("piRelaySaveAndCheckBtn")?.addEventListener("click", () => _saveProxyItemRelay({ andCheck: true }));

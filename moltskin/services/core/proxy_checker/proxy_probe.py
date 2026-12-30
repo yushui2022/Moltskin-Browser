@@ -277,6 +277,8 @@ def check_proxy(
     channel: str | None = None,
     relay_mode: str | None = None,
     relay_url: str | None = None,
+    relay_proxy_id: str | None = None,
+    proxy_id: str | None = None,
     allow_local_relay: bool = False,
 ) -> dict[str, Any]:
     failed: dict[str, Any] = {
@@ -318,17 +320,13 @@ def check_proxy(
         can_relay = True
         allow_local_relay = True
     else:
-        if relay_mode is not None:
-            raw_relay_mode = relay_mode
-        else:
-            try:
-                raw_relay_mode = db.get_setting("proxy_relay_mode", "auto")
-            except Exception:  # noqa: BLE001 - safe before DB init
-                raw_relay_mode = "auto"
-        eff_relay_mode = proxy_settings.normalize_relay_mode(raw_relay_mode, default="auto")
-        custom_relay = None if relay_url is not None else proxy_settings.configured_relay_url()
-        sys_proxy = relay_url if relay_url is not None else (custom_relay or sys_proxy_fn())
-        relay_source = "custom" if (relay_url is None and custom_relay) else ("system" if sys_proxy else "none")
+        eff_relay_mode, sys_proxy, relay_source = proxy_settings.resolve_proxy_relay(
+            {"id": proxy_id} if proxy_id else None,
+            relay_mode_override=relay_mode,
+            relay_url_override=relay_url,
+            relay_proxy_id_override=relay_proxy_id,
+            system_proxy_override=sys_proxy_fn(),
+        )
         can_relay = proxy_settings.can_relay_target(
             clean_host, int(port), sys_proxy, allow_local=allow_local_relay
         )
@@ -412,12 +410,23 @@ def check_proxy(
                 last_error = r_err
 
     if parsed is None or latency_ms is None:
+        diag_sys_proxy = sys_proxy
+        diag_can_relay = can_relay
+        if eff_relay_mode == "off" and not diag_sys_proxy:
+            diag_sys_proxy = (
+                (relay_url if relay_url else None)
+                or proxy_settings.configured_relay_url()
+                or sys_proxy_fn()
+            )
+            diag_can_relay = proxy_settings.can_relay_target(
+                clean_host, int(port), diag_sys_proxy, allow_local=allow_local_relay
+            )
         failed["error"] = _friendly_proxy_error(
             last_error,
             relay_mode=eff_relay_mode,
-            sys_proxy=sys_proxy,
+            sys_proxy=diag_sys_proxy,
             tried_relay=tried_relay,
-            can_relay=can_relay,
+            can_relay=diag_can_relay,
         )
         return failed
 
@@ -444,13 +453,25 @@ def check_and_save(
     save_on_failure: bool = True,
 ) -> dict[str, Any]:
     check_fn = _facade("check_proxy", check_proxy)
+    check_kwargs: dict[str, Any] = {"channel": channel}
+    px_relay_mode = proxy_settings.normalize_per_proxy_relay_mode(proxy.get("relay_mode"), default="inherit")
+    px_relay_url = str(proxy.get("relay_url") or "").strip()
+    px_relay_node = str(proxy.get("relay_proxy_id") or "").strip()
+    if px_relay_mode != "inherit" or px_relay_url or px_relay_node:
+        check_kwargs["relay_mode"] = px_relay_mode
+        if px_relay_url:
+            check_kwargs["relay_url"] = px_relay_url
+        if px_relay_node:
+            check_kwargs["relay_proxy_id"] = px_relay_node
+        if proxy.get("id"):
+            check_kwargs["proxy_id"] = proxy["id"]
     result = check_fn(
         proxy["protocol"],
         proxy["host"],
         proxy["port"],
         proxy.get("username"),
         proxy.get("password"),
-        channel=channel,
+        **check_kwargs,
     )
     is_ok = result["status"] in ("ok", "slow")
     if is_ok and not result.get("timezone") and result.get("country"):

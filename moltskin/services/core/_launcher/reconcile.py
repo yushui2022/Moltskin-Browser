@@ -248,10 +248,11 @@ def _resume_session(row) -> None:
                 raise LaunchError("PROXY_CHANGED", message)
             upstream = dict(proxy)
             upstream["password"] = decrypt(proxy["password"])
-            resume_relay_mode = proxy_settings.normalize_relay_mode(
-                db.get_setting("proxy_relay_mode", "auto"), default="auto"
-            )
-            bridge = proxy_bridge_cls(upstream, bind_port=port, relay_mode=resume_relay_mode)
+            resume_relay_mode, resume_relay_url, resume_relay_src = proxy_settings.resolve_proxy_relay(upstream)
+            bridge_kwargs: dict = {"bind_port": port, "relay_mode": resume_relay_mode}
+            if resume_relay_src in ("proxy_custom", "proxy_node") and resume_relay_url:
+                bridge_kwargs["relay_url"] = resume_relay_url
+            bridge = proxy_bridge_cls(upstream, **bridge_kwargs)
             bridge.bind_browser(row["pid"])
             _active_bridges[sid] = bridge.start()
         with db.session() as conn:

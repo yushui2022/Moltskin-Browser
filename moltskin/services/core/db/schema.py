@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS proxies (
   google_country  TEXT,
   google_status   TEXT,
   google_captcha  INTEGER,
+  relay_mode      TEXT NOT NULL DEFAULT 'inherit',
+  relay_url       TEXT NOT NULL DEFAULT '',
+  relay_proxy_id  TEXT REFERENCES proxies(id) ON DELETE SET NULL,
   refresh_url     TEXT NOT NULL DEFAULT '',
   auto_refresh    INTEGER NOT NULL DEFAULT 0 CHECK (auto_refresh IN (0,1)),
   status          TEXT NOT NULL DEFAULT 'unchecked',
@@ -674,7 +677,7 @@ class DatabaseCorruptionError(RuntimeError):
 
 
 _log = logging.getLogger(__name__)
-_MIGRATION_REVISION = "2026-12-30-schedule-proxy-timezone"
+_MIGRATION_REVISION = "2026-12-30-per-proxy-preproxy"
 _SCHEMA_SIGNATURE_KEY = "_db_schema_signature"
 
 

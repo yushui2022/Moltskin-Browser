@@ -1258,6 +1258,8 @@ $("confirmProfile").onclick = async () => {
         $("fCustomPort").focus();
         throw new Error("自定义代理端口须在 1–65535 之间");
       }
+      const fRelayMode = $("fCustomRelayMode")?.value || "inherit";
+      const fRelayUrl = (fRelayMode === "always" || fRelayMode === "auto") ? ($("fCustomRelayUrl")?.value || "").trim() : "";
       const createdProxy = await api("/proxies", {
         method: "POST",
         body: JSON.stringify({
@@ -1267,6 +1269,8 @@ $("confirmProfile").onclick = async () => {
           port: pPort,
           username: $("fCustomUser").value.trim() || null,
           password: $("fCustomPass").value || null,
+          relay_mode: fRelayMode,
+          relay_url: fRelayUrl,
           refresh_url: ($("fCustomRefreshUrl")?.value || "").trim(),
           auto_refresh: Boolean($("fCustomAutoRefresh")?.checked),
         }),

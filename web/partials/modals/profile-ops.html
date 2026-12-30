@@ -156,6 +156,22 @@
         </div>
       </div>
 
+      <div class="field" id="qpRelayRow" hidden>
+        <label for="qpRelayMode">单条代理前置中转（可独立指定或跳过全局前置）</label>
+        <div style="display:grid;grid-template-columns:minmax(170px,220px) 1fr;gap:8px;align-items:center">
+          <select class="select" id="qpRelayMode">
+            <option value="inherit">跟随全局前置设置</option>
+            <option value="off">强制直连（跳过全局前置）</option>
+            <option value="always">专属前置（始终中转）</option>
+            <option value="auto">专属前置（智能回退）</option>
+          </select>
+          <input class="input mono" id="qpRelayUrl" dir="ltr" spellcheck="false" placeholder="专属前置地址（如 http://127.0.0.1:7898）" hidden>
+        </div>
+        <select class="select" id="qpRelayNodeSelect" style="margin-top:6px" hidden>
+          <option value="">— 或选代理池其他节点作为前置 —</option>
+        </select>
+      </div>
+
       <div class="field" id="qpRefreshUrlRow">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <label for="qpRefreshUrl" style="margin:0">刷新 URL（动态代理一键换 IP，可选）</label>

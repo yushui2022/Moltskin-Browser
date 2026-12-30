@@ -1,5 +1,50 @@
 /* ---------------- 代理列表渲染与基础增删测速 ---------------- */
+function renderProxyRelayBadgeHtml(p) {
+  const rm = String(p?.relay_mode || "inherit").toLowerCase();
+  if (rm === "inherit") return "";
+  if (rm === "off") {
+    return `<span class="px-relay-tag is-direct" title="此代理已设为强制直连，跳过全局前置代理">跳过前置 · 直连</span>`;
+  }
+  const modeHint = rm === "always" ? "始终中转" : "智能回退";
+  const cls = rm === "always" ? "is-custom" : "is-auto";
+  if (p?.relay_proxy_name) {
+    return `<span class="px-relay-tag ${cls}" title="专属前置节点（${modeHint}）：${esc(p.relay_proxy_name)}">前置: ${esc(p.relay_proxy_name)}</span>`;
+  }
+  if (p?.relay_url) {
+    return `<span class="px-relay-tag ${cls}" title="专属前置代理（${modeHint}）：${esc(p.relay_url)}">前置: ${esc(p.relay_url)}</span>`;
+  }
+  return `<span class="px-relay-tag ${cls}" title="覆盖中转策略：${modeHint}（沿用全局前置地址）">前置: ${modeHint}</span>`;
+}
+
+function syncAddProxyRelayFields() {
+  const mode = $("pRelayMode")?.value || "inherit";
+  const custom = mode === "always" || mode === "auto";
+  if ($("pRelayUrl")) $("pRelayUrl").hidden = !custom;
+  if ($("pRelayNode")) $("pRelayNode").hidden = !custom;
+}
+
+function populateAddProxyRelayNodes() {
+  const sel = $("pRelayNode");
+  if (!sel) return;
+  const cur = sel.value;
+  const opts = (state.proxies || []).map((px) => (
+    `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
+  )).join("");
+  sel.innerHTML = `<option value="">— 或选代理池前置节点 —</option>${opts}`;
+  if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
+}
+
+$("pRelayMode")?.addEventListener("change", syncAddProxyRelayFields);
+$("pRelayNode")?.addEventListener("change", () => {
+  if ($("pRelayNode").value && $("pRelayUrl")) $("pRelayUrl").value = "";
+});
+$("pRelayUrl")?.addEventListener("input", () => {
+  if ($("pRelayUrl").value.trim() && $("pRelayNode")) $("pRelayNode").value = "";
+});
+
 function renderProxies() {
+  populateAddProxyRelayNodes();
+  syncAddProxyRelayFields();
   const list = state.proxies || [];
   const query = $("proxySearch").value.trim().toLowerCase();
   const proto = $("proxyProtoFilter")?.value || "all";
@@ -44,7 +89,7 @@ function renderProxies() {
     const badgeHtml = `<span class="proxy-flag-badge${flagChar ? "" : " is-code"}" title="${esc(countryTxt || protoBadge)}">${flagChar || esc(protoBadge)}<span class="proxy-flag-dot ${esc(p.status || "unchecked")}"></span></span>`;
     return `<tr>
     <td class="proxy-id-cell"><div class="proxy-identity">${badgeHtml}<div class="proxy-lines"><strong title="${esc(p.name)}">${esc(p.name)}</strong>
-      <span class="mono proxy-detail" title="${esc(endpoint)}">${esc(endpoint)}</span></div></div></td>
+      <span class="mono proxy-detail" title="${esc(endpoint)}">${esc(endpoint)}</span>${renderProxyRelayBadgeHtml(p)}</div></div></td>
     <td class="proxy-exit-cell" data-label="出口 IP / 地区"><div class="proxy-lines"><span class="mono">${esc(p.exit_ip || "—")}</span>
       ${countryTxt ? `<span class="proxy-detail">${esc(countryTxt)}</span>` : ""}</div></td>
     <td class="proxy-purity-cell" data-label="IP 类型 / 纯净度">${renderIpPurityBadgeHtml(p)}</td>
@@ -54,6 +99,7 @@ function renderProxies() {
     <td class="proxy-time-cell mono" data-label="最近检测">${esc(fmtTime(p.last_checked_at))}</td>
     <td class="proxy-action-cell"><div class="action-cell">
       ${p.refresh_url ? `<button class="btn small" data-proxy-refresh="${p.id}" title="请求刷新 URL 切换新出口 IP 并复测">刷新IP</button>` : ""}
+      <button class="btn small" data-proxy-relay="${p.id}" title="单独配置此代理的前置中转或跳过全局前置">前置</button>
       <button class="btn small" data-check="${p.id}">检测</button>
       <button class="icon-btn danger" data-proxy-del="${p.id}" aria-label="删除代理">${icon("trash")}</button>
     </div></td>
@@ -86,6 +132,10 @@ $("refreshProxies").onclick = async () => { await refreshProxies(); toast("已�
 
 $("proxyForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const relayMode = $("pRelayMode")?.value || "inherit";
+  const relayCustom = relayMode === "always" || relayMode === "auto";
+  const relayNodeId = relayCustom ? ($("pRelayNode")?.value || "") : "";
+  const relayUrl = (relayCustom && !relayNodeId) ? ($("pRelayUrl")?.value || "").trim() : "";
   const payload = {
     name: $("pName").value.trim(),
     protocol: $("pProtocol").value,
@@ -93,6 +143,9 @@ $("proxyForm").addEventListener("submit", async (e) => {
     port: Number($("pPort").value),
     username: $("pUser").value.trim() || null,
     password: $("pPass").value || null,
+    relay_mode: relayMode,
+    relay_url: relayUrl,
+    relay_proxy_id: relayNodeId || null,
     refresh_url: ($("pRefreshUrl")?.value || "").trim(),
     auto_refresh: Boolean($("pAutoRefresh")?.checked),
   };
@@ -101,6 +154,10 @@ $("proxyForm").addEventListener("submit", async (e) => {
     const created = await api("/proxies", { method: "POST", body: JSON.stringify(payload) });
     $("pName").value = ""; $("pHost").value = ""; $("pPort").value = "";
     $("pUser").value = ""; $("pPass").value = "";
+    if ($("pRelayMode")) $("pRelayMode").value = "inherit";
+    if ($("pRelayUrl")) $("pRelayUrl").value = "";
+    if ($("pRelayNode")) $("pRelayNode").value = "";
+    syncAddProxyRelayFields();
     if ($("pRefreshUrl")) $("pRefreshUrl").value = "";
     if ($("pAutoRefresh")) $("pAutoRefresh").checked = false;
     showProxyForm(false);
@@ -118,9 +175,16 @@ $("proxyForm").addEventListener("submit", async (e) => {
 });
 
 $("proxyRows").addEventListener("click", async (e) => {
+  const relayBtn = e.target.closest("[data-proxy-relay]");
   const refreshBtn = e.target.closest("[data-proxy-refresh]");
   const check = e.target.closest("[data-check]");
   const del = e.target.closest("[data-proxy-del]");
+  if (relayBtn) {
+    if (typeof openProxyItemRelayModal === "function") {
+      openProxyItemRelayModal(relayBtn.dataset.proxyRelay);
+    }
+    return;
+  }
   if (refreshBtn) {
     refreshBtn.disabled = true;
     refreshBtn.textContent = "刷新中…";

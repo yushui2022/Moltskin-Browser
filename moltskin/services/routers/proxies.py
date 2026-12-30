@@ -33,6 +33,9 @@ class ProxyTestRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
+    relay_mode: Literal["inherit", "auto", "always", "off"] | None = None
+    relay_url: str | None = Field(default=None, max_length=1024)
+    relay_proxy_id: str | None = Field(default=None, max_length=80)
     channel: Literal["ipinfo", "google", "decodo", "ipapi", "ipify"] = "ipinfo"
     exclude_profile_id: str | None = Field(default=None, max_length=80)
 
@@ -48,10 +51,21 @@ class ProfileProxyAssignRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
+    relay_mode: Literal["inherit", "auto", "always", "off"] | None = None
+    relay_url: str | None = Field(default=None, max_length=1024)
+    relay_proxy_id: str | None = Field(default=None, max_length=80)
     refresh_url: str | None = Field(default=None, max_length=2048)
     auto_refresh: bool | None = None
     channel: Literal["ipinfo", "google", "decodo", "ipapi", "ipify"] = "ipinfo"
     auto_check: bool = True
+
+
+class BatchProxyRelayRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    ids: list[str] = Field(min_length=1, max_length=500)
+    relay_mode: Literal["inherit", "auto", "always", "off"] = "inherit"
+    relay_url: str | None = Field(default=None, max_length=1024)
+    relay_proxy_id: str | None = Field(default=None, max_length=80)
 
 
 class ProxyRefreshUrlRequest(BaseModel):
@@ -91,6 +105,89 @@ def _can_read_proxy_secrets(request: Request | None) -> bool:
     return bool({"admin", "vault"} & set(auth.scopes))
 
 
+def _prepare_per_proxy_relay_fields(
+    conn: sqlite3.Connection,
+    *,
+    proxy_id: str | None = None,
+    relay_mode: str | None = None,
+    relay_url: str | None = None,
+    relay_proxy_id: str | None = None,
+    existing_row: sqlite3.Row | None = None,
+) -> dict[str, Any]:
+    """Validate and normalize optional per-proxy pre-proxy columns for INSERT/UPDATE."""
+    out: dict[str, Any] = {}
+    if relay_mode is not None:
+        clean_mode = str(relay_mode).strip().lower()
+        if clean_mode not in proxy_settings.VALID_PER_PROXY_RELAY_MODES:
+            raise HTTPException(
+                422,
+                detail={"code": "INVALID_PROXY_RELAY_MODE", "message": "单条代理前置策略须为 inherit / auto / always / off"},
+            )
+        out["relay_mode"] = clean_mode
+
+    if relay_proxy_id is not None:
+        clean_node = str(relay_proxy_id).strip()
+        if not clean_node:
+            out["relay_proxy_id"] = None
+        else:
+            if proxy_id and clean_node == proxy_id:
+                raise HTTPException(
+                    422,
+                    detail={"code": "INVALID_PROXY_RELAY_NODE", "message": "不能将代理自身设为自己的前置代理"},
+                )
+            node_row = conn.execute(
+                "SELECT id, relay_proxy_id FROM proxies WHERE id=?", (clean_node,)
+            ).fetchone()
+            if node_row is None:
+                raise HTTPException(
+                    422,
+                    detail={"code": "INVALID_PROXY_RELAY_NODE", "message": "所选前置代理节点不存在"},
+                )
+            if proxy_id and str(node_row["relay_proxy_id"] or "").strip() == proxy_id:
+                raise HTTPException(
+                    422,
+                    detail={"code": "PROXY_RELAY_CYCLE", "message": "检测到前置代理循环引用，请更换其他中转节点"},
+                )
+            out["relay_proxy_id"] = clean_node
+            if relay_url is None or not str(relay_url).strip():
+                out["relay_url"] = ""
+
+    if relay_url is not None:
+        raw_url = str(relay_url).strip()
+        if not raw_url:
+            out["relay_url"] = ""
+        else:
+            try:
+                clean_url = proxy_settings.validate_custom_relay_url(raw_url)
+            except ValueError as exc:
+                raise HTTPException(422, detail={"code": "INVALID_PROXY_RELAY_URL", "message": str(exc)}) from exc
+            parsed_new = proxy_settings.parse_relay_url(clean_url)
+            existing_enc = (
+                existing_row["relay_url"]
+                if existing_row is not None and "relay_url" in existing_row.keys()
+                else ""
+            )
+            existing_plain = proxy_settings.decrypt_relay_url(existing_enc)
+            parsed_old = proxy_settings.parse_relay_url(existing_plain) if existing_plain else None
+            if (
+                parsed_new
+                and parsed_old
+                and not parsed_new.get("username")
+                and parsed_new.get("password") is None
+                and (parsed_old.get("username") or parsed_old.get("password"))
+                and parsed_new["protocol"] == parsed_old["protocol"]
+                and parsed_new["host"].lower() == parsed_old["host"].lower()
+                and parsed_new["port"] == parsed_old["port"]
+            ):
+                out["relay_url"] = proxy_settings.encrypt_relay_url(existing_plain)
+            else:
+                out["relay_url"] = proxy_settings.encrypt_relay_url(clean_url)
+            if not out.get("relay_proxy_id"):
+                out["relay_proxy_id"] = None
+
+    return out
+
+
 def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> dict[str, Any]:
     try:
         chromium_proxy_server(row)
@@ -107,6 +204,16 @@ def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> di
     raw_google_captcha = row["google_captcha"] if "google_captcha" in row_keys else None
     google_captcha = None if raw_google_captcha is None else bool(raw_google_captcha)
     google_label = proxy_checker.format_google_geo_label(google_status, google_country, row["country"])
+    relay_mode = proxy_settings.normalize_per_proxy_relay_mode(
+        row["relay_mode"] if "relay_mode" in row_keys else "inherit",
+        default="inherit",
+    )
+    raw_relay_plain = proxy_settings.decrypt_relay_url(row["relay_url"] if "relay_url" in row_keys else "")
+    parsed_relay = proxy_settings.parse_relay_url(raw_relay_plain) if raw_relay_plain else None
+    relay_url_redacted = parsed_relay["url"] if parsed_relay else ""
+    has_relay_auth = bool(parsed_relay and (parsed_relay.get("username") or parsed_relay.get("password")))
+    relay_proxy_id = (str(row["relay_proxy_id"]).strip() or None) if "relay_proxy_id" in row_keys and row["relay_proxy_id"] else None
+    relay_proxy_name = (str(row["relay_proxy_name"]).strip() or None) if "relay_proxy_name" in row_keys and row["relay_proxy_name"] else None
     return {
         "id": row["id"],
         "name": row["name"],
@@ -131,6 +238,11 @@ def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> di
         "google_status": google_status,
         "google_captcha": google_captcha,
         "google_label": google_label,
+        "relay_mode": relay_mode,
+        "relay_url": relay_url_redacted,
+        "has_relay_auth": has_relay_auth,
+        "relay_proxy_id": relay_proxy_id,
+        "relay_proxy_name": relay_proxy_name,
         "has_refresh_url": bool(proxy_checker.decrypt_refresh_url(row["refresh_url"] if "refresh_url" in row_keys else "")),
         "refresh_url": (
             proxy_checker.decrypt_refresh_url(row["refresh_url"] if "refresh_url" in row_keys else "")
@@ -189,6 +301,9 @@ def _upsert_custom_proxy(
     port: int,
     username: str | None,
     password: str | None,
+    relay_mode: str | None = None,
+    relay_url: str | None = None,
+    relay_proxy_id: str | None = None,
     refresh_url: str | None = None,
     auto_refresh: bool | None = None,
 ) -> str:
@@ -227,6 +342,17 @@ def _upsert_custom_proxy(
             if name and name.strip() and row["name"] == f"{clean_host}:{port}":
                 updates.append("name=?")
                 params.append(name.strip()[:80])
+            relay_updates = _prepare_per_proxy_relay_fields(
+                conn,
+                proxy_id=row["id"],
+                relay_mode=relay_mode,
+                relay_url=relay_url,
+                relay_proxy_id=relay_proxy_id,
+                existing_row=row,
+            )
+            for rk, rv in relay_updates.items():
+                updates.append(f"{rk}=?")
+                params.append(rv)
             if clean_refresh_url is not None:
                 updates.append("refresh_url=?")
                 params.append(proxy_checker.encrypt_refresh_url(clean_refresh_url))
@@ -237,14 +363,24 @@ def _upsert_custom_proxy(
                 updates.append("updated_at=?")
                 params.append(db.now())
                 conn.execute(f"UPDATE proxies SET {', '.join(updates)} WHERE id=?", (*params, row["id"]))
+                if relay_updates:
+                    proxy_settings.clear_relay_hint(clean_host, int(port))
             return row["id"]
 
     proxy_id = new_id("px")
+    relay_init = _prepare_per_proxy_relay_fields(
+        conn,
+        proxy_id=proxy_id,
+        relay_mode=relay_mode or "inherit",
+        relay_url=relay_url,
+        relay_proxy_id=relay_proxy_id,
+    )
     ts = db.now()
     final_name = (name or "").strip()[:80] or proxy_parser._build_smart_name("", clean_host, int(port), clean_user)
     conn.execute(
-        "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, auto_refresh, status, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+        "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+        "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
         (
             proxy_id,
             final_name,
@@ -253,6 +389,9 @@ def _upsert_custom_proxy(
             int(port),
             clean_user,
             encrypt(clean_pass),
+            relay_init.get("relay_mode", "inherit"),
+            relay_init.get("relay_url", ""),
+            relay_init.get("relay_proxy_id"),
             proxy_checker.encrypt_refresh_url(clean_refresh_url),
             int(bool(auto_refresh)),
             ts,
@@ -267,8 +406,11 @@ def list_proxies(request: Request):
     include_ref = _can_read_proxy_secrets(request)
     with db.session() as conn:
         rows = conn.execute(
-            "SELECT px.*, (SELECT COUNT(*) FROM profiles p WHERE p.proxy_id = px.id) AS used_by "
-            "FROM proxies px ORDER BY px.created_at DESC"
+            "SELECT px.*, rpx.name AS relay_proxy_name, "
+            "(SELECT COUNT(*) FROM profiles p WHERE p.proxy_id = px.id) AS used_by "
+            "FROM proxies px "
+            "LEFT JOIN proxies rpx ON rpx.id = px.relay_proxy_id "
+            "ORDER BY px.created_at DESC"
         ).fetchall()
     data = []
     for row in rows:
@@ -294,14 +436,51 @@ def create_proxy(payload: ProxyCreate):
     proxy_id = new_id("px")
     ts = db.now()
     with db.session() as conn:
+        relay_fields = _prepare_per_proxy_relay_fields(
+            conn,
+            proxy_id=proxy_id,
+            relay_mode=payload.relay_mode,
+            relay_url=payload.relay_url or None,
+            relay_proxy_id=payload.relay_proxy_id,
+        )
         conn.execute(
-            "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, auto_refresh, "
-            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
-            (proxy_id, payload.name, clean_protocol, payload.host, payload.port,
-             payload.username, encrypt(payload.password), encrypted_refresh_url, int(bool(payload.auto_refresh)), ts, ts),
+            "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+            "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, "
+            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+            (
+                proxy_id,
+                payload.name,
+                clean_protocol,
+                payload.host,
+                payload.port,
+                payload.username,
+                encrypt(payload.password),
+                relay_fields.get("relay_mode", "inherit"),
+                relay_fields.get("relay_url", ""),
+                relay_fields.get("relay_proxy_id"),
+                encrypted_refresh_url,
+                int(bool(payload.auto_refresh)),
+                ts,
+                ts,
+            ),
         )
     db.log("proxy.create", proxy_id, {"name": payload.name})
-    return {"data": {"id": proxy_id, "name": payload.name, "status": "unchecked", "has_refresh_url": bool(clean_refresh_url), "refresh_url": clean_refresh_url, "auto_refresh": bool(payload.auto_refresh)}}
+    redacted_relay = proxy_settings.redact_proxy_url(
+        proxy_settings.decrypt_relay_url(relay_fields.get("relay_url", ""))
+    ) or ""
+    return {
+        "data": {
+            "id": proxy_id,
+            "name": payload.name,
+            "status": "unchecked",
+            "relay_mode": relay_fields.get("relay_mode", "inherit"),
+            "relay_url": redacted_relay,
+            "relay_proxy_id": relay_fields.get("relay_proxy_id"),
+            "has_refresh_url": bool(clean_refresh_url),
+            "refresh_url": clean_refresh_url,
+            "auto_refresh": bool(payload.auto_refresh),
+        }
+    }
 
 
 @router.post("/api/v1/proxies/bulk")
@@ -354,6 +533,10 @@ def bulk_create_proxies(payload: Any = Body(default=None)):
 @router.patch("/api/v1/proxies/{proxy_id}")
 def update_proxy(proxy_id: str, payload: ProxyUpdate):
     fields = payload.model_dump(exclude_unset=True)
+    raw_relay_mode = fields.pop("relay_mode", None)
+    raw_relay_url = fields.pop("relay_url", None)
+    raw_relay_proxy_id = fields.pop("relay_proxy_id", None)
+    has_relay_change = any(x is not None for x in (raw_relay_mode, raw_relay_url, raw_relay_proxy_id))
     if "protocol" in fields and fields["protocol"] is not None:
         try:
             fields["protocol"] = proxy_settings.normalize_proxy_protocol(fields["protocol"], "http")
@@ -370,13 +553,22 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
         fields["auto_refresh"] = int(bool(fields["auto_refresh"]))
     if "password" in fields:
         fields["password"] = encrypt(fields["password"])
-    if fields:
-        fields["updated_at"] = db.now()
+    if fields or has_relay_change:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
             if row is None:
                 raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
+            if has_relay_change:
+                relay_updates = _prepare_per_proxy_relay_fields(
+                    conn,
+                    proxy_id=proxy_id,
+                    relay_mode=raw_relay_mode,
+                    relay_url=raw_relay_url,
+                    relay_proxy_id=raw_relay_proxy_id,
+                    existing_row=row,
+                )
+                fields.update(relay_updates)
             endpoint_changed = any(k in fields and fields[k] != row[k] for k in
                                    ("host", "port", "protocol", "username", "password"))
             if endpoint_changed:
@@ -391,9 +583,48 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
                         (proxy_id,),
                     ).fetchone():
                         raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭使用此代理的浏览器窗口"})
+            fields["updated_at"] = db.now()
             assignments = ", ".join(f"{k}=?" for k in fields)
             conn.execute(f"UPDATE proxies SET {assignments} WHERE id=?", (*fields.values(), proxy_id))
+            if has_relay_change:
+                proxy_settings.clear_relay_hint(str(fields.get("host") or row["host"]), int(fields.get("port") or row["port"]))
     return {"data": {"id": proxy_id}}
+
+
+@router.post("/api/v1/proxies/batch-relay")
+def batch_update_proxy_relay(payload: BatchProxyRelayRequest):
+    """Batch-assign a per-proxy pre-proxy rule (or bypass/inherit) across selected proxies."""
+    clean_ids = list(dict.fromkeys(str(x).strip() for x in payload.ids if str(x).strip()))
+    if not clean_ids:
+        raise HTTPException(422, detail={"code": "EMPTY_PROXIES", "message": "请先选择至少一条代理"})
+    updated = 0
+    skipped: list[str] = []
+    ts = db.now()
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for pid in clean_ids:
+            row = conn.execute("SELECT * FROM proxies WHERE id=?", (pid,)).fetchone()
+            if row is None:
+                skipped.append(pid)
+                continue
+            if payload.relay_proxy_id and payload.relay_proxy_id.strip() == pid:
+                skipped.append(pid)
+                continue
+            relay_updates = _prepare_per_proxy_relay_fields(
+                conn,
+                proxy_id=pid,
+                relay_mode=payload.relay_mode,
+                relay_url=payload.relay_url,
+                relay_proxy_id=payload.relay_proxy_id,
+                existing_row=row,
+            )
+            relay_updates["updated_at"] = ts
+            assignments = ", ".join(f"{k}=?" for k in relay_updates)
+            conn.execute(f"UPDATE proxies SET {assignments} WHERE id=?", (*relay_updates.values(), pid))
+            proxy_settings.clear_relay_hint(str(row["host"]), int(row["port"]))
+            updated += 1
+    db.log("proxy.batch_relay", None, {"updated": updated, "relay_mode": payload.relay_mode})
+    return {"data": {"updated": updated, "skipped": skipped}}
 
 
 @router.delete("/api/v1/proxies/{proxy_id}")
@@ -571,13 +802,24 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
         username = (payload.username or "").strip() or None
         password = payload.password if payload.password else None
 
+    check_kw: dict[str, Any] = {"channel": payload.channel}
+    if payload.relay_mode is not None:
+        check_kw["relay_mode"] = payload.relay_mode
+    if payload.relay_url is not None and payload.relay_url.strip():
+        try:
+            check_kw["relay_url"] = proxy_settings.validate_custom_relay_url(payload.relay_url)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_PROXY_RELAY_URL", "message": str(exc)}) from exc
+    if payload.relay_proxy_id is not None and payload.relay_proxy_id.strip():
+        check_kw["relay_proxy_id"] = payload.relay_proxy_id.strip()
+
     result = proxy_checker.check_proxy(
         protocol,
         host,
         port,
         username,
         encrypt(password) if password else None,
-        channel=payload.channel,
+        **check_kw,
     )
     result = _attach_exit_ip_usage(result, exclude_profile_id=payload.exclude_profile_id)
     return {"data": result}
@@ -684,7 +926,17 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     chromium_proxy_server(px)
                 except ValueError as exc:
                     raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
-                if payload.refresh_url is not None or payload.auto_refresh is not None:
+                has_pool_proxy_edits = any(
+                    v is not None
+                    for v in (
+                        payload.refresh_url,
+                        payload.auto_refresh,
+                        payload.relay_mode,
+                        payload.relay_url,
+                        payload.relay_proxy_id,
+                    )
+                )
+                if has_pool_proxy_edits:
                     allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
                     if allowed is not None:
                         raise HTTPException(
@@ -697,6 +949,17 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                         )
                     upd_parts: list[str] = []
                     upd_vals: list[Any] = []
+                    relay_upd = _prepare_per_proxy_relay_fields(
+                        conn,
+                        proxy_id=payload.proxy_id,
+                        relay_mode=payload.relay_mode,
+                        relay_url=payload.relay_url,
+                        relay_proxy_id=payload.relay_proxy_id,
+                        existing_row=px,
+                    )
+                    for rk, rv in relay_upd.items():
+                        upd_parts.append(f"{rk}=?")
+                        upd_vals.append(rv)
                     if payload.refresh_url is not None:
                         try:
                             upd_parts.append("refresh_url=?")
@@ -706,9 +969,12 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     if payload.auto_refresh is not None:
                         upd_parts.append("auto_refresh=?")
                         upd_vals.append(int(bool(payload.auto_refresh)))
-                    upd_parts.append("updated_at=?")
-                    upd_vals.append(db.now())
-                    conn.execute(f"UPDATE proxies SET {', '.join(upd_parts)} WHERE id=?", (*upd_vals, payload.proxy_id))
+                    if upd_parts:
+                        upd_parts.append("updated_at=?")
+                        upd_vals.append(db.now())
+                        conn.execute(f"UPDATE proxies SET {', '.join(upd_parts)} WHERE id=?", (*upd_vals, payload.proxy_id))
+                        if relay_upd:
+                            proxy_settings.clear_relay_hint(str(px["host"]), int(px["port"]))
                 target_proxy_id = payload.proxy_id
         else:
             if payload.text and payload.text.strip() and not payload.host:
@@ -724,6 +990,9 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     port=parsed["port"],
                     username=parsed["username"],
                     password=parsed["password"],
+                    relay_mode=payload.relay_mode,
+                    relay_url=payload.relay_url,
+                    relay_proxy_id=payload.relay_proxy_id,
                     refresh_url=payload.refresh_url,
                     auto_refresh=payload.auto_refresh,
                 )
@@ -738,6 +1007,9 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     port=int(payload.port),
                     username=payload.username,
                     password=payload.password,
+                    relay_mode=payload.relay_mode,
+                    relay_url=payload.relay_url,
+                    relay_proxy_id=payload.relay_proxy_id,
                     refresh_url=payload.refresh_url,
                     auto_refresh=payload.auto_refresh,
                 )
@@ -747,10 +1019,11 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
             (target_proxy_id, db.now(), profile_id),
         )
 
+    has_relay_override = any(v is not None for v in (payload.relay_mode, payload.relay_url, payload.relay_proxy_id))
     if target_proxy_id and payload.auto_check:
         with db.session() as conn:
             px_row = conn.execute("SELECT * FROM proxies WHERE id=?", (target_proxy_id,)).fetchone()
-        if px_row is not None and (payload.mode == "custom" or px_row["status"] == "unchecked"):
+        if px_row is not None and (payload.mode == "custom" or px_row["status"] == "unchecked" or has_relay_override):
             check_res = proxy_checker.check_and_save(dict(px_row), channel=payload.channel)
             check_res = _attach_exit_ip_usage(
                 check_res,

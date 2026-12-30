@@ -203,6 +203,21 @@
           <div class="field"><label for="pUser">用户名</label><input class="input" id="pUser" placeholder="可选"></div>
           <div class="field"><label for="pPass">密码</label><input class="input" id="pPass" type="password" autocomplete="new-password" placeholder="可选"></div>
           <div class="field" style="grid-column:1/-1">
+            <label for="pRelayMode">独立前置代理（可选 · 解决部分端口未开放或不同落地走不同中转）</label>
+            <div style="display:grid;grid-template-columns:minmax(180px,240px) 1fr minmax(160px,220px);gap:8px;align-items:center">
+              <select class="select" id="pRelayMode">
+                <option value="inherit">跟随全局前置设置</option>
+                <option value="off">强制直连（跳过全局前置）</option>
+                <option value="always">专属前置（始终中转）</option>
+                <option value="auto">专属前置（智能回退）</option>
+              </select>
+              <input class="input mono" id="pRelayUrl" dir="ltr" spellcheck="false" placeholder="专属前置地址（如 http://127.0.0.1:7898，留空则沿用全局）" hidden>
+              <select class="select" id="pRelayNode" hidden>
+                <option value="">— 或选代理池前置节点 —</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" style="grid-column:1/-1">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <label for="pRefreshUrl">刷新 URL（动态代理一键换出口 IP 链接，可选）</label>
               <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;cursor:pointer">

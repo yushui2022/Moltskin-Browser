@@ -158,22 +158,36 @@ def _launch_impl(
         "proxy_relay_mode": "auto",
     })
     headless = temporary_headless or config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
-    relay_mode = proxy_settings.normalize_relay_mode(launch_settings.get("proxy_relay_mode"), default="auto")
+    global_relay_mode = proxy_settings.normalize_relay_mode(launch_settings.get("proxy_relay_mode"), default="auto")
 
     bridge = None
     try:
         preproxy_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"]) if proxy else None
         needs_auth_bridge = bool(proxy and (proxy.get("username") or proxy.get("password")))
         needs_protocol_bridge = bool(proxy and proxy.get("protocol") == "socks5-tls")
-        eff_relay_url, _ = proxy_settings.effective_relay_url()
+        if proxy:
+            per_mode = proxy_settings.normalize_per_proxy_relay_mode(proxy.get("relay_mode"), default="inherit")
+            if per_mode == "inherit":
+                eff_relay_mode = global_relay_mode
+                eff_relay_url, eff_relay_src = (
+                    proxy_settings.effective_relay_url() if eff_relay_mode != "off" else (None, "none")
+                )
+            else:
+                eff_relay_mode, eff_relay_url, eff_relay_src = proxy_settings.resolve_proxy_relay(proxy)
+        else:
+            eff_relay_mode, eff_relay_url, eff_relay_src = "off", None, "none"
+        explicit_relay = eff_relay_url if eff_relay_src in ("proxy_custom", "proxy_node") else None
         needs_relay_bridge = bool(
             proxy
-            and relay_mode != "off"
+            and eff_relay_mode != "off"
             and not proxy_settings.is_local_or_non_global_host(str(proxy.get("host") or ""))
-            and (relay_mode == "always" or eff_relay_url)
+            and (eff_relay_mode == "always" or eff_relay_url)
         )
         if proxy and (needs_auth_bridge or needs_protocol_bridge or needs_relay_bridge or preproxy_port is not None):
-            bridge = proxy_bridge_cls(proxy, relay_mode=relay_mode).start()
+            bridge_kwargs: dict[str, Any] = {"relay_mode": eff_relay_mode}
+            if explicit_relay:
+                bridge_kwargs["relay_url"] = explicit_relay
+            bridge = proxy_bridge_cls(proxy, **bridge_kwargs).start()
             _active_bridges[session_id] = bridge
             pending.bridge_sid = session_id
             proxy_server = bridge.url

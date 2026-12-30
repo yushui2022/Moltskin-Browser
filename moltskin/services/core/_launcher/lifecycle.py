@@ -59,6 +59,12 @@ def _proxy_hash(proxy) -> str:
     relay_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"])
     if relay_port is not None:
         fields.append(relay_port)
+    keys = set(proxy.keys()) if hasattr(proxy, "keys") else set()
+    p_rmode = str(proxy["relay_mode"] or "inherit") if "relay_mode" in keys else "inherit"
+    p_rurl = str(proxy["relay_url"] or "") if "relay_url" in keys else ""
+    p_rpid = str(proxy["relay_proxy_id"] or "") if "relay_proxy_id" in keys else ""
+    if p_rmode != "inherit" or p_rurl or p_rpid:
+        fields.extend([p_rmode, p_rurl, p_rpid])
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 

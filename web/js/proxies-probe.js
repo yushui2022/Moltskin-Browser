@@ -103,9 +103,11 @@ function formatProbeSummary(res, isDirect = false) {
     : "";
   const gTag = res.google_label ? ` · ${res.google_label}` : "";
   const relayTag = !isDirect && res.via_system_proxy
-    ? (res.relay_source === "custom"
-      ? ` · 经前置代理中转${res.system_proxy ? ` (${res.system_proxy})` : ""}`
-      : " · 经系统代理中转")
+    ? (res.relay_source === "proxy_custom" || res.relay_source === "proxy_node"
+      ? ` · 经专属前置中转${res.system_proxy ? ` (${res.system_proxy})` : ""}`
+      : (res.relay_source === "custom"
+        ? ` · 经前置代理中转${res.system_proxy ? ` (${res.system_proxy})` : ""}`
+        : " · 经系统代理中转"))
     : "";
   return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}${gTag}${relayTag}`;
 }
@@ -250,10 +252,18 @@ async function loadDirectIp(channel) {
   }
 }
 
+function syncInlineCustomRelayField() {
+  const mode = $("fCustomRelayMode")?.value || "inherit";
+  if ($("fCustomRelayUrl")) $("fCustomRelayUrl").hidden = !(mode === "always" || mode === "auto");
+}
+$("fCustomRelayMode")?.addEventListener("change", syncInlineCustomRelayField);
+
 function resetInlineCustomProxyFields() {
-  for (const id of ["fProxyPaste", "fCustomHost", "fCustomPort", "fCustomUser", "fCustomPass", "fCustomProxyName", "fCustomRefreshUrl"]) {
+  for (const id of ["fProxyPaste", "fCustomHost", "fCustomPort", "fCustomUser", "fCustomPass", "fCustomProxyName", "fCustomRefreshUrl", "fCustomRelayUrl"]) {
     if ($(id)) $(id).value = "";
   }
+  if ($("fCustomRelayMode")) $("fCustomRelayMode").value = "inherit";
+  syncInlineCustomRelayField();
   if ($("fCustomAutoRefresh")) $("fCustomAutoRefresh").checked = false;
   if ($("fCustomProto")) $("fCustomProto").value = "http";
   if ($("fProxyChannel")) $("fProxyChannel").value = "ipinfo";
@@ -347,6 +357,8 @@ $("fTestCustomProxyBtn").onclick = async (e) => {
   pill.className = "proxy-check-pill";
   pill.textContent = "正在通过所选渠道检测代理连通与出口归属地…";
   try {
+    const fRelayMode = $("fCustomRelayMode")?.value || "inherit";
+    const fRelayUrl = (fRelayMode === "always" || fRelayMode === "auto") ? ($("fCustomRelayUrl")?.value || "").trim() : "";
     const res = await api("/proxies/test", {
       method: "POST",
       body: JSON.stringify({
@@ -355,6 +367,8 @@ $("fTestCustomProxyBtn").onclick = async (e) => {
         port,
         username: $("fCustomUser").value.trim() || null,
         password: $("fCustomPass").value || null,
+        relay_mode: fRelayMode,
+        relay_url: fRelayUrl || null,
         channel: $("fProxyChannel").value,
         exclude_profile_id: state.editingId || null,
       }),
@@ -434,6 +448,10 @@ if ($("pTestInlineBtn")) {
     pill.textContent = "正在检测代理连通性与出口归属地…";
     btn.disabled = true;
     try {
+      const pRelayMode = $("pRelayMode")?.value || "inherit";
+      const pRelayCustom = pRelayMode === "always" || pRelayMode === "auto";
+      const pRelayNode = pRelayCustom ? ($("pRelayNode")?.value || "") : "";
+      const pRelayUrl = (pRelayCustom && !pRelayNode) ? ($("pRelayUrl")?.value || "").trim() : "";
       const res = await api("/proxies/test", {
         method: "POST",
         body: JSON.stringify({
@@ -442,6 +460,9 @@ if ($("pTestInlineBtn")) {
           port,
           username: $("pUser").value.trim() || null,
           password: $("pPass").value || null,
+          relay_mode: pRelayMode,
+          relay_url: pRelayUrl || null,
+          relay_proxy_id: pRelayNode || null,
           channel: $("pCheckChannel")?.value || "ipinfo",
         }),
       });

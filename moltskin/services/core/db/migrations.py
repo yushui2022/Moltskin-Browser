@@ -187,6 +187,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("google_country", "TEXT"),
         ("google_status", "TEXT"),
         ("google_captcha", "INTEGER"),
+        ("relay_mode", "TEXT NOT NULL DEFAULT 'inherit'"),
+        ("relay_url", "TEXT NOT NULL DEFAULT ''"),
+        ("relay_proxy_id", "TEXT REFERENCES proxies(id) ON DELETE SET NULL"),
     ):
         if proxy_columns_after and name not in proxy_columns_after:
             conn.execute(f"ALTER TABLE proxies ADD COLUMN {name} {ddl}")

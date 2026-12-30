@@ -124,12 +124,23 @@ def routed_proxy_url(proxy_url: str | None):
             bridge.close()
         return
 
+    matched_proxy: dict[str, Any] | None = None
     try:
-        raw_relay_mode = db.get_setting("proxy_relay_mode", "auto")
+        with db.session() as conn:
+            row = conn.execute(
+                "SELECT id, relay_mode, relay_url, relay_proxy_id FROM proxies "
+                "WHERE protocol=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=? LIMIT 1",
+                (scheme, host.lower(), int(port), proxy_cfg["username"] or ""),
+            ).fetchone()
+            if row is not None:
+                matched_proxy = dict(row)
     except Exception:  # noqa: BLE001 - safe before DB init
-        raw_relay_mode = "auto"
-    relay_mode = proxy_settings.normalize_relay_mode(raw_relay_mode, default="auto")
-    eff_relay = proxy_settings.configured_relay_url() or _facade("_system_proxy_url", _system_proxy_url)()
+        matched_proxy = None
+
+    relay_mode, eff_relay, _ = proxy_settings.resolve_proxy_relay(
+        matched_proxy,
+        system_proxy_override=_facade("_system_proxy_url", _system_proxy_url)(),
+    )
     if relay_mode != "off" and eff_relay and proxy_settings.can_relay_target(host, int(port), eff_relay):
         bridge = bridge_cls(proxy_cfg, relay_mode=relay_mode, relay_url=eff_relay).start()
         try:

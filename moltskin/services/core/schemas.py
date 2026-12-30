@@ -156,6 +156,9 @@ class ProxyCreate(BaseModel):
     port: int = Field(gt=0, lt=65536)
     username: str | None = None
     password: str | None = None
+    relay_mode: Literal["inherit", "auto", "always", "off"] = "inherit"
+    relay_url: str = Field(default="", max_length=1024)
+    relay_proxy_id: str | None = Field(default=None, max_length=80)
     refresh_url: str = Field(default="", max_length=2048)
     auto_refresh: bool = False
 
@@ -167,6 +170,9 @@ class ProxyUpdate(BaseModel):
     port: int | None = None
     username: str | None = None
     password: str | None = None
+    relay_mode: Literal["inherit", "auto", "always", "off"] | None = None
+    relay_url: str | None = Field(default=None, max_length=1024)
+    relay_proxy_id: str | None = Field(default=None, max_length=80)
     refresh_url: str | None = Field(default=None, max_length=2048)
     auto_refresh: bool | None = None
 

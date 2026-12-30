@@ -293,6 +293,15 @@
                 <input class="input" id="fCustomPass" aria-label="代理密码" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="代理密码（可选）">
                 <input class="input" id="fCustomProxyName" aria-label="代理备注名称" placeholder="备注名称（如 美国）">
               </div>
+              <div style="display:grid;grid-template-columns:minmax(170px,220px) 1fr;gap:8px;align-items:center">
+                <select class="select" id="fCustomRelayMode" aria-label="自定义代理独立前置策略">
+                  <option value="inherit">前置：跟随全局设置</option>
+                  <option value="off">前置：强制直连（跳过全局）</option>
+                  <option value="always">前置：专属前置（始终中转）</option>
+                  <option value="auto">前置：专属前置（智能回退）</option>
+                </select>
+                <input class="input mono" id="fCustomRelayUrl" aria-label="自定义代理专属前置地址" dir="ltr" spellcheck="false" placeholder="专属前置地址（如 http://127.0.0.1:7898，留空沿用全局）" hidden>
+              </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <input class="input mono" id="fCustomRefreshUrl" aria-label="动态代理刷新 URL" dir="ltr" spellcheck="false" style="flex:1;min-width:220px" placeholder="刷新 URL（可选 · 动态旋转代理换 IP 链接）">
                 <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;white-space:nowrap">

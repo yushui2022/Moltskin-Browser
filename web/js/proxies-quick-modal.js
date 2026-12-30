@@ -1,6 +1,23 @@
 /* ---------------- 行内快捷「修改代理」弹窗逻辑 ---------------- */
 let quickProxyProfileId = null;
 
+function syncQuickProxyRelayFields() {
+  const mode = $("qpRelayMode")?.value || "inherit";
+  const custom = mode === "always" || mode === "auto";
+  if ($("qpRelayUrl")) $("qpRelayUrl").hidden = !custom;
+  if ($("qpRelayNodeSelect")) $("qpRelayNodeSelect").hidden = !custom;
+}
+
+function populateQuickProxyRelayNodes(excludeId = "", selectedId = "") {
+  const sel = $("qpRelayNodeSelect");
+  if (!sel) return;
+  const others = (state.proxies || []).filter((x) => !excludeId || x.id !== excludeId);
+  sel.innerHTML = `<option value="">— 或选代理池其他节点作为前置 —</option>` + others.map((px) => (
+    `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
+  )).join("");
+  sel.value = selectedId || "";
+}
+
 function syncQuickProxyLayout() {
   const source = $("qpSourcePool").checked ? "pool" : "custom";
   const type = $("qpType").value;
@@ -10,14 +27,25 @@ function syncQuickProxyLayout() {
   $("qpDirectCard").hidden = !isDirect;
   $("qpSmartWrap").hidden = source !== "custom";
   $("qpCustomInputs").hidden = !(source === "custom" && type !== "direct");
+  if ($("qpRelayRow")) $("qpRelayRow").hidden = isDirect;
   if ($("qpRefreshUrlRow")) $("qpRefreshUrlRow").hidden = isDirect;
   if (source === "pool" && $("qpPoolSelect").value) {
     const pickedPx = (state.proxies || []).find((x) => x.id === $("qpPoolSelect").value);
-    if (pickedPx && $("qpRefreshUrl") && document.activeElement !== $("qpRefreshUrl")) {
-      $("qpRefreshUrl").value = pickedPx.refresh_url || "";
-      if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = Boolean(pickedPx.auto_refresh);
+    if (pickedPx) {
+      if ($("qpRefreshUrl") && document.activeElement !== $("qpRefreshUrl")) {
+        $("qpRefreshUrl").value = pickedPx.refresh_url || "";
+        if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = Boolean(pickedPx.auto_refresh);
+      }
+      if ($("qpRelayMode") && document.activeElement !== $("qpRelayMode") && document.activeElement !== $("qpRelayUrl") && document.activeElement !== $("qpRelayNodeSelect")) {
+        $("qpRelayMode").value = pickedPx.relay_mode || "inherit";
+        if ($("qpRelayUrl")) $("qpRelayUrl").value = pickedPx.relay_url || "";
+        populateQuickProxyRelayNodes(pickedPx.id, pickedPx.relay_proxy_id || "");
+      }
     }
+  } else if (source === "custom") {
+    populateQuickProxyRelayNodes("", $("qpRelayNodeSelect")?.value || "");
   }
+  syncQuickProxyRelayFields();
   $("qpTestBtn").querySelector("span").textContent = isDirect ? "检测本机 IP" : "检测代理";
 }
 
@@ -57,6 +85,9 @@ function openQuickProxyModal(profileId, seqLabel = "") {
     $("qpName").value = saved.name || "";
     if ($("qpRefreshUrl")) $("qpRefreshUrl").value = saved.refresh_url || "";
     if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = Boolean(saved.auto_refresh);
+    if ($("qpRelayMode")) $("qpRelayMode").value = saved.relay_mode || "inherit";
+    if ($("qpRelayUrl")) $("qpRelayUrl").value = saved.relay_url || "";
+    populateQuickProxyRelayNodes(saved.id || "", saved.relay_proxy_id || "");
   } else {
     $("qpSourceCustom").checked = true;
     $("qpType").value = "direct";
@@ -67,6 +98,9 @@ function openQuickProxyModal(profileId, seqLabel = "") {
     $("qpName").value = "";
     if ($("qpRefreshUrl")) $("qpRefreshUrl").value = "";
     if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = false;
+    if ($("qpRelayMode")) $("qpRelayMode").value = "inherit";
+    if ($("qpRelayUrl")) $("qpRelayUrl").value = "";
+    populateQuickProxyRelayNodes("", "");
   }
   renderDirectIpHints();
   syncQuickProxyLayout();
@@ -76,6 +110,13 @@ function openQuickProxyModal(profileId, seqLabel = "") {
 $("qpSourceCustom").onchange = $("qpSourcePool").onchange = syncQuickProxyLayout;
 $("qpType").onchange = syncQuickProxyLayout;
 $("qpPoolSelect").onchange = syncQuickProxyLayout;
+$("qpRelayMode")?.addEventListener("change", syncQuickProxyRelayFields);
+$("qpRelayNodeSelect")?.addEventListener("change", () => {
+  if ($("qpRelayNodeSelect").value && $("qpRelayUrl")) $("qpRelayUrl").value = "";
+});
+$("qpRelayUrl")?.addEventListener("input", () => {
+  if ($("qpRelayUrl").value.trim() && $("qpRelayNodeSelect")) $("qpRelayNodeSelect").value = "";
+});
 
 async function parseQuickProxyPaste(rawText, { quiet = false } = {}) {
   const text = (rawText ?? $("qpPasteText").value).trim();
@@ -153,6 +194,18 @@ $("qpTestBtn").onclick = async () => {
     let res;
     if (source === "pool") {
       const pid = $("qpPoolSelect").value;
+      const qpRelayMode = $("qpRelayMode")?.value || "inherit";
+      const qpRelayCustom = qpRelayMode === "always" || qpRelayMode === "auto";
+      const qpRelayNode = qpRelayCustom ? ($("qpRelayNodeSelect")?.value || "") : "";
+      const qpRelayUrl = (qpRelayCustom && !qpRelayNode) ? ($("qpRelayUrl")?.value || "").trim() : "";
+      await api(`/proxies/${encodeURIComponent(pid)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          relay_mode: qpRelayMode,
+          relay_url: qpRelayUrl,
+          relay_proxy_id: qpRelayNode,
+        }),
+      });
       const qs = new URLSearchParams({ channel });
       if (quickProxyProfileId) qs.set("exclude_profile_id", quickProxyProfileId);
       res = await api(`/proxies/${pid}/check?${qs.toString()}`, { method: "POST" });
@@ -166,6 +219,10 @@ $("qpTestBtn").onclick = async () => {
       const host = $("qpHost").value.trim();
       const port = Number($("qpPort").value);
       if (!host || !port) throw new Error("请先粘贴代理内容或填写主机与端口");
+      const qpRelayMode = $("qpRelayMode")?.value || "inherit";
+      const qpRelayCustom = qpRelayMode === "always" || qpRelayMode === "auto";
+      const qpRelayNode = qpRelayCustom ? ($("qpRelayNodeSelect")?.value || "") : "";
+      const qpRelayUrl = (qpRelayCustom && !qpRelayNode) ? ($("qpRelayUrl")?.value || "").trim() : "";
       res = await api("/proxies/test", {
         method: "POST",
         body: JSON.stringify({
@@ -174,6 +231,9 @@ $("qpTestBtn").onclick = async () => {
           port,
           username: $("qpUser").value.trim() || null,
           password: $("qpPass").value || null,
+          relay_mode: qpRelayMode,
+          relay_url: qpRelayUrl || null,
+          relay_proxy_id: qpRelayNode || null,
           channel,
           exclude_profile_id: quickProxyProfileId || null,
         }),
@@ -242,12 +302,23 @@ $("qpConfirmBtn").onclick = async () => {
   const autoRefresh = Boolean($("qpAutoRefresh")?.checked);
   let body;
 
+  const qpRelayMode = $("qpRelayMode")?.value || "inherit";
+  const qpRelayCustom = qpRelayMode === "always" || qpRelayMode === "auto";
+  const qpRelayNode = qpRelayCustom ? ($("qpRelayNodeSelect")?.value || "") : "";
+  const qpRelayUrl = (qpRelayCustom && !qpRelayNode) ? ($("qpRelayUrl")?.value || "").trim() : "";
+
   if (source === "pool") {
     body = {
       mode: "pool",
       proxy_id: $("qpPoolSelect").value || null,
       channel,
-      ...(($("qpPoolSelect").value) ? { refresh_url: refreshUrl, auto_refresh: autoRefresh } : {}),
+      ...(($("qpPoolSelect").value) ? {
+        refresh_url: refreshUrl,
+        auto_refresh: autoRefresh,
+        relay_mode: qpRelayMode,
+        relay_url: qpRelayUrl,
+        relay_proxy_id: qpRelayNode,
+      } : {}),
     };
   } else {
     if ($("qpType").value === "direct" && $("qpPasteText").value.trim()) {
@@ -268,6 +339,9 @@ $("qpConfirmBtn").onclick = async () => {
         port,
         username: $("qpUser").value.trim() || null,
         password: $("qpPass").value || null,
+        relay_mode: qpRelayMode,
+        relay_url: qpRelayUrl,
+        relay_proxy_id: qpRelayNode || null,
         refresh_url: refreshUrl,
         auto_refresh: autoRefresh,
         channel,

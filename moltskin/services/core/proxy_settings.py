@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import getproxies
 
 VALID_PROXY_RELAY_MODES: tuple[str, ...] = ("auto", "always", "off")
+VALID_PER_PROXY_RELAY_MODES: tuple[str, ...] = ("inherit", "auto", "always", "off")
 LOCAL_PREPROXY_CANDIDATES: tuple[tuple[int, str, str], ...] = (
     (7897, "http", "Clash Verge / Mihomo 混合端口"),
     (7890, "http", "Clash 混合端口"),
@@ -36,6 +37,24 @@ def normalize_relay_mode(value: Any, *, default: str = "auto") -> str:
     if mode in VALID_PROXY_RELAY_MODES:
         return mode
     return default
+
+
+def normalize_per_proxy_relay_mode(value: Any, *, default: str = "inherit") -> str:
+    mode = str(value or "").strip().lower()
+    if mode in VALID_PER_PROXY_RELAY_MODES:
+        return mode
+    return default
+
+
+def configured_relay_mode() -> str:
+    """Return global proxy_relay_mode setting, safe before DB initialization."""
+    from . import db
+
+    try:
+        raw = db.get_setting("proxy_relay_mode", "auto")
+    except Exception:  # noqa: BLE001 - safe before DB init
+        raw = "auto"
+    return normalize_relay_mode(raw, default="auto")
 
 
 def normalize_host(value: str) -> str:
@@ -250,15 +269,142 @@ def configured_relay_url() -> str | None:
     return raw if parsed else None
 
 
-def effective_relay_url(*, system_proxy_override: str | None = None) -> tuple[str | None, str]:
+_UNSET: Any = object()
+
+
+def effective_relay_url(*, system_proxy_override: Any = _UNSET) -> tuple[str | None, str]:
     """Resolve the active pre-proxy URL and its source ('custom' | 'system' | 'none')."""
     custom = configured_relay_url()
     if custom:
         return custom, "custom"
-    sys_url = system_proxy_override if system_proxy_override is not None else system_proxy_url()
+    sys_url = system_proxy_url() if system_proxy_override is _UNSET else system_proxy_override
     if sys_url:
         return sys_url, "system"
     return None, "none"
+
+
+def proxy_row_to_relay_url(row: Any) -> str | None:
+    """Build a decrypted canonical relay URL from a ``proxies`` table row or dict."""
+    from urllib.parse import quote
+
+    from .secret_store import decrypt
+
+    if not row:
+        return None
+    try:
+        proto = normalize_proxy_protocol(row["protocol"], "http")
+        host = normalize_host(str(row["host"] or ""))
+        port = int(row["port"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not 1 <= port <= 65535:
+        return None
+    username = str(row["username"] or "").strip() if "username" in row.keys() else ""
+    raw_pass = row["password"] if "password" in row.keys() else None
+    try:
+        plain_pass = decrypt(raw_pass) if raw_pass else None
+    except ValueError:
+        plain_pass = None
+    auth = ""
+    if username or plain_pass is not None:
+        enc_u = quote(username, safe="")
+        enc_p = quote(plain_pass or "", safe="")
+        auth = f"{enc_u}:{enc_p}@" if plain_pass is not None else f"{enc_u}@"
+    return f"{proto}://{auth}{host}:{port}"
+
+
+def resolve_proxy_node_relay(
+    relay_proxy_id: str | None, *, exclude_proxy_id: str | None = None
+) -> tuple[str | None, str | None]:
+    """Look up another saved proxy node by ID to serve as a pre-proxy.
+
+    Returns ``(decrypted_relay_url, display_name)`` or ``(None, None)``.
+    Self-references are rejected to prevent relay loops.
+    """
+    from . import db
+
+    clean_id = str(relay_proxy_id or "").strip()
+    if not clean_id:
+        return None, None
+    if exclude_proxy_id and clean_id == str(exclude_proxy_id).strip():
+        return None, None
+    try:
+        with db.session() as conn:
+            row = conn.execute(
+                "SELECT id, name, protocol, host, port, username, password FROM proxies WHERE id=?",
+                (clean_id,),
+            ).fetchone()
+    except Exception:  # noqa: BLE001 - safe before DB init
+        return None, None
+    if row is None:
+        return None, None
+    return proxy_row_to_relay_url(row), str(row["name"] or "")
+
+
+def resolve_proxy_relay(
+    proxy: dict[str, Any] | None = None,
+    *,
+    relay_mode_override: str | None = None,
+    relay_url_override: str | None = None,
+    relay_proxy_id_override: str | None = None,
+    system_proxy_override: Any = _UNSET,
+) -> tuple[str, str | None, str]:
+    """Resolve effective ``(relay_mode, relay_url, relay_source)`` for a proxy endpoint.
+
+    Precedence:
+    1. Explicit ``relay_mode_override`` / ``relay_url_override`` / ``relay_proxy_id_override``.
+    2. Per-proxy ``proxy['relay_mode']`` (``off`` bypasses global relay; ``auto``/``always``
+       prefer ``proxy['relay_proxy_id']`` then ``proxy['relay_url']`` then global relay).
+    3. Global ``settings.proxy_relay_mode`` + ``effective_relay_url()`` when mode is ``inherit``.
+    """
+    px = proxy if isinstance(proxy, dict) else {}
+    px_id = str(px.get("id") or "").strip() or None
+
+    if relay_mode_override is not None:
+        per_mode = normalize_per_proxy_relay_mode(relay_mode_override, default="inherit")
+    else:
+        per_mode = normalize_per_proxy_relay_mode(px.get("relay_mode"), default="inherit")
+
+    if per_mode == "off":
+        return "off", None, "none"
+
+    node_id = (
+        str(relay_proxy_id_override).strip()
+        if relay_proxy_id_override is not None
+        else str(px.get("relay_proxy_id") or "").strip()
+    )
+    raw_custom = (
+        str(relay_url_override).strip()
+        if relay_url_override is not None
+        else str(px.get("relay_url") or "").strip()
+    )
+
+    if per_mode in ("auto", "always"):
+        if node_id:
+            node_url, _ = resolve_proxy_node_relay(node_id, exclude_proxy_id=px_id)
+            if node_url:
+                return per_mode, node_url, "proxy_node"
+        if raw_custom:
+            dec = decrypt_relay_url(raw_custom)
+            if dec and parse_relay_url(dec):
+                return per_mode, dec, "proxy_custom"
+        g_url, g_src = effective_relay_url(system_proxy_override=system_proxy_override)
+        return per_mode, g_url, g_src
+
+    # per_mode == "inherit": follow global settings, unless caller explicitly supplied a relay override
+    g_mode = configured_relay_mode()
+    if g_mode == "off":
+        return "off", None, "none"
+    if relay_proxy_id_override is not None and node_id:
+        node_url, _ = resolve_proxy_node_relay(node_id, exclude_proxy_id=px_id)
+        if node_url:
+            return g_mode, node_url, "proxy_node"
+    if relay_url_override is not None and raw_custom:
+        dec = decrypt_relay_url(raw_custom)
+        if dec and parse_relay_url(dec):
+            return g_mode, dec, "proxy_custom"
+    g_url, g_src = effective_relay_url(system_proxy_override=system_proxy_override)
+    return g_mode, g_url, g_src
 
 
 def clear_all_relay_hints() -> None:
