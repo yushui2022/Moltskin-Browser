@@ -408,13 +408,20 @@ _SNAPSHOT_JS = """
     const name = ((el && el.getAttribute && el.getAttribute('name')) || '').trim().slice(0, 60);
     const href = ((el && el.getAttribute && el.getAttribute('href')) || '').trim().slice(0, 120);
     const ariaLabel = ((el && el.getAttribute && el.getAttribute('aria-label')) || '').trim().slice(0, 80);
-    const isForm = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const isForm = (
+      tag === 'input'
+      || tag === 'textarea'
+      || tag === 'select'
+      || Boolean(el && el.isContentEditable)
+      || role === 'textbox'
+      || role === 'searchbox'
+      || role === 'combobox'
+    );
     const text = isForm
       ? ''
       : ((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
     const testid = (el && el.dataset && el.dataset.testid) ? String(el.dataset.testid).slice(0, 60) : '';
-    const dis = (('disabled' in el && el.disabled) || ((el.getAttribute && el.getAttribute('aria-disabled')) || '').toLowerCase() === 'true') ? '1' : '0';
-    return fnv1a(`${tag}|${role}|${type}|${name}|${href}|${ariaLabel}|${text}|${testid}|${dis}`);
+    return fnv1a(`${tag}|${role}|${type}|${name}|${href}|${ariaLabel}|${text}|${testid}`);
   };
   const resolveOffsets = (el) => {
     let ox = 0, oy = 0;
@@ -441,7 +448,7 @@ _SNAPSHOT_JS = """
     ? prevSnap.history
     : new Map();
   prevHistory.set(String(snapGen), snapNodes);
-  while (prevHistory.size > 4) {
+  while (prevHistory.size > 8) {
     const oldestKey = prevHistory.keys().next().value;
     if (oldestKey === undefined) break;
     prevHistory.delete(oldestKey);
@@ -533,9 +540,10 @@ _SNAPSHOT_JS = """
       const nodeId = elements.length + 1;
       const guard = nodeGuard(el);
       snapNodes.set(nodeId, { el, guard });
+      const ref = `snap-ref:${pageKey}:${snapGen}:${nodeId}:${guard}`;
       const item = {
-        ref: `snap-ref:${pageKey}:${snapGen}:${nodeId}:${guard}`,
-        selector: cleanText(fullSel),
+        ref,
+        selector: fullSel.length > 240 ? ref : cleanText(fullSel),
         tag,
         role: cleanText(el.getAttribute('role') || ''),
         label,
@@ -568,7 +576,10 @@ _SNAPSHOT_JS = """
       }
       if (inShadow) item.in_shadow = true;
       if (inIframe) item.in_iframe = true;
-      if (tag === 'a') item.href = cleanText(el.getAttribute('href') || '');
+      if (tag === 'a') {
+        const rawHref = el.getAttribute('href') || '';
+        item.href = rawHref.length > 240 ? clipText(rawHref, 240) + '…' : cleanText(rawHref);
+      }
       if (tag === 'select') {
         const rawValue = String(el.value || '');
         const selOpt = el.selectedOptions && el.selectedOptions[0];

@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import db, proxy_checker
 from ..agent_providers import AgentError
-from .common import _is_cloud_llm_active
+from .common import _is_cloud_llm_active, coerce_bool, coerce_int
 
 def _tool_list_calendar_posts(args: dict[str, Any]) -> dict[str, Any]:
     from .. import social_ops
@@ -63,8 +63,8 @@ def _tool_schedule_calendar_post(args: dict[str, Any]) -> dict[str, Any]:
         "platform": str(args.get("platform") or "").strip(),
         "scheduled_at": str(args.get("scheduled_at") or "").strip(),
         "publish_mode": str(args.get("publish_mode") or "auto").strip(),
-        "jitter_minutes": int(args.get("jitter_minutes", 10)),
-        "swap_out_after": bool(args.get("swap_out_after", True)),
+        "jitter_minutes": coerce_int(args.get("jitter_minutes"), 10, min_val=0, max_val=180),
+        "swap_out_after": coerce_bool(args.get("swap_out_after"), True),
     }
     if isinstance(args.get("media_urls"), list):
         base_payload["media_urls"] = [str(u).strip() for u in args["media_urls"] if str(u).strip()]
@@ -75,7 +75,7 @@ def _tool_schedule_calendar_post(args: dict[str, Any]) -> dict[str, Any]:
                 {
                     **base_payload,
                     "profile_ids": pids_list,
-                    "stagger_minutes": int(args.get("stagger_minutes", 15)),
+                    "stagger_minutes": coerce_int(args.get("stagger_minutes"), 15, min_val=0, max_val=1440),
                     "auto_match_platform": not bool(base_payload["platform"]),
                 }
             )
@@ -187,7 +187,7 @@ def _tool_read_verification_code(args: dict[str, Any]) -> dict[str, Any]:
     if not pid:
         raise AgentError("请提供目标窗口 profile_id")
     channel = str(args.get("channel") or "auto").strip().lower()
-    auto_fill = bool(args.get("auto_fill", True))
+    auto_fill = coerce_bool(args.get("auto_fill"), True)
     if not auto_fill and _is_cloud_llm_active():
         raise AgentError(
             "安全拦截：当前连接的是云端 LLM 接口，已禁止在不自动填表时向模型返回明文验证码。请使用 auto_fill=True 在本地直接填入页面。"
@@ -300,7 +300,7 @@ def _tool_create_recurring_schedule(args: dict[str, Any]) -> dict[str, Any]:
             action=act,
             mode=mode,
             time_of_day=str(args.get("time_of_day") or "09:00"),
-            interval_minutes=int(args.get("interval_minutes") or 60),
+            interval_minutes=coerce_int(args.get("interval_minutes"), 60, min_val=5, max_val=1440),
             target_type="ids" if target_ids else "all",
             target_ids=target_ids,
             task_config=tcfg,

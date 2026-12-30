@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import queue
+import re
 import threading
 from typing import Any, Callable, Iterator
 import uuid
@@ -32,10 +35,171 @@ from .agent_tools import (
     _scrape_gate_cards,
     _scrape_needs_window_choice,
     _summarize_gate_chip,
+    bind_active_tool_context,
+    coerce_bool,
     describe_tool_call,
     execute_agent_tool,
+    is_local_llm_url,
+    resolve_profile_ref,
 )
 from .agent_tools.common import _hook
+from .agent_tools_schema import READ_ONLY_TOOLS
+
+_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.S | re.I)
+
+_PROFILE_ID_REQUIRED_TOOLS = frozenset({
+    "launch_profile",
+    "stop_profile",
+    "navigate_page",
+    "snapshot_page",
+    "screenshot_page",
+    "wait_for_page",
+    "autofill_login",
+    "get_profile_totp",
+    "type_text_human",
+    "click_element",
+    "scroll_page",
+    "press_key",
+    "handle_dialog",
+    "upload_file",
+    "manage_tab",
+    "run_browser_steps",
+    "read_window_memory",
+    "save_window_memory",
+    "assign_profile_proxy",
+    "warmup_profile",
+    "read_verification_code",
+    "request_human_takeover",
+})
+
+_NON_RESETTING_OBSERVE_TOOLS = frozenset({
+    "snapshot_page",
+    "screenshot_page",
+    "list_profiles",
+    "read_window_memory",
+    "compare_windows_snapshots",
+})
+
+
+def _parse_tool_args_object(raw_args: Any) -> tuple[dict[str, Any], str]:
+    """Parse tool arguments JSON, unwrapping markdown code fences and double-encoded JSON strings."""
+    if isinstance(raw_args, dict):
+        return dict(raw_args), ""
+    if raw_args is None:
+        return {}, ""
+    if not isinstance(raw_args, str):
+        return {}, f"工具参数必须为 JSON 对象，实际收到 {type(raw_args).__name__}"
+    text = raw_args.strip()
+    if not text:
+        return {}, ""
+    m_fence = _CODE_FENCE_RE.match(text)
+    if m_fence:
+        text = m_fence.group(1).strip()
+    try:
+        parsed: Any = json.loads(text)
+        if isinstance(parsed, str):
+            inner = parsed.strip()
+            if inner.startswith("{") and inner.endswith("}"):
+                parsed = json.loads(inner)
+        if not isinstance(parsed, dict):
+            return {}, f"工具参数必须为 JSON 对象，实际收到 {type(parsed).__name__}"
+        return parsed, ""
+    except Exception as exc:  # noqa: BLE001
+        return {}, f"工具参数 JSON 解析失败：{exc}（请重新输出合法完整的 JSON 参数）"
+
+
+def _normalize_tool_profile_args(
+    tool_name: str,
+    p_args: dict[str, Any],
+    *,
+    pinned_profile_ids: list[str],
+) -> bool:
+    """Resolve `#seq` / `seq` / exact profile names (and single pinned fallback when required) into canonical IDs.
+
+    Returns True only when an argument value actually changed (preserving exact raw JSON strings for KV cache stability).
+    """
+    changed = False
+    req_pid = tool_name in _PROFILE_ID_REQUIRED_TOOLS
+    if "profile_id" in p_args or (req_pid and len(pinned_profile_ids) == 1):
+        orig = p_args.get("profile_id")
+        resolved = resolve_profile_ref(
+            orig,
+            pinned_profile_ids=pinned_profile_ids,
+            allow_pinned_fallback=req_pid,
+        )
+        if resolved and resolved != orig:
+            p_args["profile_id"] = resolved
+            changed = True
+    for list_key in ("profile_ids", "candidate_profile_ids"):
+        raw_list = p_args.get(list_key)
+        if isinstance(raw_list, list):
+            new_list = [
+                resolve_profile_ref(x, pinned_profile_ids=pinned_profile_ids)
+                if isinstance(x, (str, int))
+                else x
+                for x in raw_list
+            ]
+            if new_list != raw_list:
+                p_args[list_key] = new_list
+                changed = True
+    if tool_name == "batch_dispatch_windows" and isinstance(p_args.get("tasks"), list):
+        for tk in p_args["tasks"]:
+            if isinstance(tk, dict) and tk.get("profile_id") is not None:
+                orig_t = tk.get("profile_id")
+                res_t = resolve_profile_ref(orig_t, pinned_profile_ids=pinned_profile_ids)
+                if res_t != orig_t:
+                    tk["profile_id"] = res_t
+                    changed = True
+    return changed
+
+
+def _result_indicates_failure(tool_name: str, result: Any) -> tuple[bool, str]:
+    """Check structured tool payloads honestly so silent failures never show green checkmarks."""
+    if not isinstance(result, dict):
+        return False, ""
+    if result.get("ok") is False:
+        return True, str(result.get("error") or result.get("message") or "")
+    if result.get("error"):
+        return True, str(result.get("error"))
+    if tool_name == "batch_dispatch_windows":
+        total = int(result.get("total") or 0)
+        ok_cnt = int(result.get("ok") or 0)
+        if total > 0 and ok_cnt == 0:
+            return True, "所有窗口并发任务均失败"
+    elif tool_name == "batch_launch_profiles":
+        total = int(result.get("total") or 0)
+        launched = int(result.get("launched") or 0)
+        if total > 0 and launched == 0:
+            return True, "所有窗口启动均失败"
+    elif tool_name == "compare_windows_snapshots":
+        wins = result.get("windows")
+        if isinstance(wins, list) and wins and int(result.get("pages_read") or 0) == 0:
+            return True, "未能读取任何窗口页面"
+    return False, ""
+
+
+def _safe_describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
+    try:
+        return describe_tool_call(tool_name, args)
+    except Exception:  # noqa: BLE001
+        return (tool_name or "工具调用", "", None)
+
+
+def _safe_gate_chip(tool_name: str, args: dict[str, Any]) -> str:
+    try:
+        return _summarize_gate_chip(tool_name, args)
+    except Exception:  # noqa: BLE001
+        return "执行窗口操作"
+
+
+def _failure_signature(tool_name: str, raw_args: Any) -> str:
+    try:
+        parsed, _ = _parse_tool_args_object(raw_args)
+        norm = json.dumps(parsed, ensure_ascii=False, sort_keys=True) if parsed else str(raw_args or "")
+    except Exception:  # noqa: BLE001
+        norm = str(raw_args or "")
+    digest = hashlib.sha1(norm.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return f"{tool_name}:{digest}"
 
 
 class _AgentExecutorMixin:
@@ -72,9 +236,9 @@ class _AgentExecutorMixin:
         # so OpenAI/DeepSeek/Qwen/Gemini KV prefix caches hit across tool rounds and sync CDP tab probing runs once.
         cached_sys_msg: dict[str, Any] | None = None
         cached_touched_snapshot: frozenset[str] = frozenset(sess.touched_profile_ids)
-        last_fail_sig: str = ""
-        repeat_fail_count = 0
+        recent_fail_window: deque[tuple[str, str]] = deque(maxlen=12)
         exhausted_rounds = True
+        is_cloud_turn = not is_local_llm_url(target_info["base_url"])
         try:
             for round_idx in range(max_rounds):
                 if sess.pause_event.is_set():
@@ -252,36 +416,40 @@ class _AgentExecutorMixin:
                     cancel_ev=ev_flag,
                     round_num=round_idx + 1,
                     max_rounds=max_rounds,
+                    is_cloud_llm=is_cloud_turn,
                 )
                 if paused:
                     self._persist_session(sess)
                     yield _sse({"type": "done", "awaiting_confirm": True})
                     return
 
-                # Stuck / repeated identical failure detector
+                # Sliding-window repeated identical failure detector (not reset by read-only observe steps)
                 new_tool_msgs = sess.messages[prev_msg_count:]
                 batch_sig_parts: list[str] = []
+                batch_tools: list[str] = []
                 all_failed = bool(new_tool_msgs)
+                any_action_succeeded = False
                 for tc, tm in zip(tool_calls, new_tool_msgs):
                     fn = tc.get("function") or {}
+                    fn_name = str(fn.get("name") or "")
+                    batch_tools.append(fn_name)
                     try:
                         parsed_res = json.loads(str(tm.get("content") or "{}"))
                     except Exception:  # noqa: BLE001
                         parsed_res = {}
-                    is_err = isinstance(parsed_res, dict) and (
-                        bool(parsed_res.get("error")) or parsed_res.get("ok") is False
-                    )
+                    is_err, _ = _result_indicates_failure(fn_name, parsed_res)
                     if not is_err:
                         all_failed = False
-                        break
-                    batch_sig_parts.append(f"{fn.get('name', '')}:{str(fn.get('arguments') or '')[:160]}")
+                        if fn_name not in _NON_RESETTING_OBSERVE_TOOLS and fn_name not in READ_ONLY_TOOLS:
+                            any_action_succeeded = True
+                    else:
+                        batch_sig_parts.append(_failure_signature(fn_name, fn.get("arguments")))
                 if all_failed and batch_sig_parts:
                     cur_sig = "|".join(batch_sig_parts)
-                    if cur_sig == last_fail_sig:
-                        repeat_fail_count += 1
-                    else:
-                        last_fail_sig = cur_sig
-                        repeat_fail_count = 1
+                    is_wait_only = all(t == "wait_for_page" for t in batch_tools)
+                    recent_fail_window.append((cur_sig, "wait" if is_wait_only else "other"))
+                    repeat_fail_count = sum(1 for sig, _ in recent_fail_window if sig == cur_sig)
+                    halt_threshold = 4 if is_wait_only else 3
                     if repeat_fail_count == 2 and new_tool_msgs:
                         # Inject recovery hint into the latest tool message so the model tries a new approach.
                         try:
@@ -293,16 +461,15 @@ class _AgentExecutorMixin:
                                 sess.messages[-1]["content"] = json.dumps(last_obj, ensure_ascii=False)
                         except Exception:  # noqa: BLE001
                             pass
-                    elif repeat_fail_count >= 3:
+                    elif repeat_fail_count >= halt_threshold:
                         exhausted_rounds = False
                         stop_txt = "检测到连续多次重复执行相同失败操作，已自动中止循环。请查看上方失败步骤，或补充说明后继续。"
                         sess.messages.append({"role": "assistant", "content": stop_txt})
                         sess.ui_events.append({"type": "bot_text", "text": stop_txt})
                         yield _sse({"type": "text", "delta": stop_txt})
                         break
-                else:
-                    last_fail_sig = ""
-                    repeat_fail_count = 0
+                elif any_action_succeeded:
+                    recent_fail_window.clear()
 
             if exhausted_rounds:
                 cap_txt = f"本轮已达到最大工具执行轮次（{max_rounds} 轮），已暂停继续自动执行。如需接着完成剩余步骤，请点击下方「继续执行」或回复「继续」。"
@@ -350,42 +517,50 @@ class _AgentExecutorMixin:
                 sess.requested_skill = None
 
     def _preposition_publish_cursors(
-        self, remaining_calls: list[dict[str, Any]], *, input_mode: str = "auto"
+        self,
+        remaining_calls: list[dict[str, Any]],
+        *,
+        input_mode: str = "auto",
+        active_targets: dict[str, str] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Concurrently glide real CDP cursors onto target buttons before pausing at a publish gate."""
-        hover_targets: list[tuple[str, str]] = []
+        hover_targets: list[tuple[str, str, str]] = []
         seen: set[str] = set()
+        t_map = active_targets or {}
         for tc in remaining_calls:
             fn = tc.get("function") or {}
             t_name = str(fn.get("name") or "")
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except Exception:  # noqa: BLE001
-                continue
+            args, _ = _parse_tool_args_object(fn.get("arguments"))
             if t_name == "click_element":
                 pid = str(args.get("profile_id") or "").strip()
                 sel = str(args.get("selector") or "").strip()
+                tid = str(args.get("target_id") or "").strip() or str(t_map.get(pid) or "")
                 if pid and sel and pid not in seen:
                     seen.add(pid)
-                    hover_targets.append((pid, sel))
+                    hover_targets.append((pid, sel, tid))
             elif t_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
                 for task in args["tasks"]:
                     if isinstance(task, dict):
                         pid = str(task.get("profile_id") or "").strip()
                         sel = str(task.get("click_selector") or "").strip()
+                        tid = str(task.get("target_id") or "").strip() or str(t_map.get(pid) or "")
                         if pid and sel and pid not in seen:
                             seen.add(pid)
-                            hover_targets.append((pid, sel))
+                            hover_targets.append((pid, sel, tid))
         if not hover_targets:
             return ([], {})
 
-        def _hover_one(item: tuple[str, str]) -> tuple[dict[str, Any] | None, tuple[str, dict[str, Any]] | None]:
-            pid, sel = item
+        def _hover_one(item: tuple[str, str, str]) -> tuple[dict[str, Any] | None, tuple[str, dict[str, Any]] | None]:
+            pid, sel, tid = item
             try:
                 pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
                 live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=80)
-                cdp.hover(pdir, selector=sel, humanize_input=input_mode, speed=1.25)
-                snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+                hover_kw: dict[str, Any] = {"selector": sel, "humanize_input": input_mode, "speed": 1.25}
+                if tid:
+                    hover_kw["target_id"] = tid
+                cdp.hover(pdir, **hover_kw)
+                cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
+                snap = cap_fn(pid, target_id=tid) if tid else cap_fn(pid)
                 prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
                 cur = live_view.live_manager.get_last_cursor(pid)
                 fr = {"profile": prof_pub, "preview_image": snap} if (snap and prof_pub) else None
@@ -432,6 +607,7 @@ class _AgentExecutorMixin:
         cancel_ev: threading.Event | None = None,
         round_num: int = 0,
         max_rounds: int = DEFAULT_MAX_TOOL_ROUNDS,
+        is_cloud_llm: bool | None = None,
     ) -> Iterator[str]:
         ev_flag = cancel_ev or sess.cancel_event
         approved_set = approved_call_ids or set()
@@ -449,15 +625,13 @@ class _AgentExecutorMixin:
             fn = tc.get("function") or {}
             t_name = str(fn.get("name") or "")
             raw_args = fn.get("arguments") or "{}"
-            parse_error = ""
-            try:
-                p_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-                if not isinstance(p_args, dict):
-                    parse_error = f"工具参数必须为 JSON 对象，实际收到 {type(p_args).__name__}"
-                    p_args = {}
-            except Exception as exc:  # noqa: BLE001
-                parse_error = f"工具参数 JSON 解析失败：{exc}（请重新输出合法完整的 JSON 参数）"
-                p_args = {}
+            p_args, parse_error = _parse_tool_args_object(raw_args)
+            if not parse_error:
+                norm_changed = _normalize_tool_profile_args(t_name, p_args, pinned_profile_ids=sess.pinned_profile_ids)
+                # Only update tc.function.arguments when a profile ref actually changed,
+                # keeping exact original wire JSON intact for provider KV-prefix cache hits.
+                if norm_changed and isinstance(fn, dict) and p_args:
+                    fn["arguments"] = json.dumps(p_args, ensure_ascii=False)
             if forced_input and t_name in _forced_input_tools:
                 p_args.pop("humanize", None)
                 p_args["input_mode"] = forced_input
@@ -569,11 +743,16 @@ class _AgentExecutorMixin:
                     return True
 
                 trusted_pids = sess.approved_profiles_in_turn | sess.approved_profiles_in_session
-                gate_kind = (
-                    None
-                    if (call_id in approved_set or spec.get("parse_error"))
-                    else _needs_confirmation(mode, t_name, parsed_args, trusted_pids)
-                )
+                with bind_active_tool_context(
+                    session_id=sess.session_id,
+                    active_target_by_profile=sess.active_target_by_profile,
+                    is_cloud_llm=is_cloud_llm,
+                ):
+                    gate_kind = (
+                        None
+                        if (call_id in approved_set or spec.get("parse_error"))
+                        else _needs_confirmation(mode, t_name, parsed_args, trusted_pids)
+                    )
                 if gate_kind is not None:
                     remaining = [s["tc"] for s in parsed_specs[pos:]]
                     confirm_id = f"cfm_{uuid.uuid4().hex[:10]}"
@@ -602,7 +781,7 @@ class _AgentExecutorMixin:
                         if not cand_profs:
                             cand_profs = [_strip_dir(x) for x in _ordered_profiles_with_seq()[:12]]
                         question = str(parsed_args.get("question") or "请勾选本次要操作的浏览器账号窗口：")
-                        allow_multi = bool(parsed_args.get("allow_multiple", True))
+                        allow_multi = coerce_bool(parsed_args.get("allow_multiple"), True)
                         sess.pending = PendingConfirmation(
                             confirm_id=confirm_id,
                             confirm_kind="picker",
@@ -644,17 +823,17 @@ class _AgentExecutorMixin:
                                 pb = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
                                 if pb:
                                     collected_profs.append(pb)
-                        title, detail, r_prof = describe_tool_call(r_name, r_args)
+                        title, detail, r_prof = _safe_describe_tool_call(r_name, r_args)
                         act_entry: dict[str, Any] = {
                             "call_id": rem_spec["call_id"],
                             "tool": r_name,
                             "title": title,
                             "detail": detail,
-                            "chip": _summarize_gate_chip(r_name, r_args),
+                            "chip": _safe_gate_chip(r_name, r_args),
                             "profile": _strip_dir(r_prof),
                         }
                         if r_name == "autofill_login":
-                            act_entry["submit"] = bool(r_args.get("submit", False))
+                            act_entry["submit"] = coerce_bool(r_args.get("submit"), False)
                         elif r_name == "navigate_page" and r_args.get("url"):
                             act_entry["url"] = str(r_args.get("url"))[:140]
                         elif r_name == "click_element" and r_args.get("selector"):
@@ -666,7 +845,11 @@ class _AgentExecutorMixin:
                     gate_frames: list[dict[str, Any]] = []
                     gate_cursors: dict[str, Any] = {}
                     if gate_kind == "publish":
-                        gate_frames, gate_cursors = self._preposition_publish_cursors(remaining, input_mode=sess.input_mode)
+                        gate_frames, gate_cursors = self._preposition_publish_cursors(
+                            remaining,
+                            input_mode=sess.input_mode,
+                            active_targets=sess.active_target_by_profile,
+                        )
 
                     sess.pending = PendingConfirmation(
                         confirm_id=confirm_id,
@@ -705,11 +888,16 @@ class _AgentExecutorMixin:
                         nxt_pids = nxt["pids"]
                         if not nxt_pids or not wave_pids.isdisjoint(nxt_pids):
                             break
-                        nxt_gate = (
-                            None
-                            if nxt["call_id"] in approved_set
-                            else _needs_confirmation(mode, nxt["tool"], nxt["args"], trusted_pids)
-                        )
+                        with bind_active_tool_context(
+                            session_id=sess.session_id,
+                            active_target_by_profile=sess.active_target_by_profile,
+                            is_cloud_llm=is_cloud_llm,
+                        ):
+                            nxt_gate = (
+                                None
+                                if (nxt["call_id"] in approved_set or nxt.get("parse_error"))
+                                else _needs_confirmation(mode, nxt["tool"], nxt["args"], trusted_pids)
+                            )
                         if nxt_gate is not None:
                             break
                         wave.append(nxt)
@@ -721,7 +909,7 @@ class _AgentExecutorMixin:
                 #    light up their AI rainbow borders and attach live WebSocket streams simultaneously!
                 wave_meta: list[dict[str, Any]] = []
                 for w_spec in wave:
-                    w_title, w_detail, w_prof = describe_tool_call(w_spec["tool"], w_spec["args"])
+                    w_title, w_detail, w_prof = _safe_describe_tool_call(w_spec["tool"], w_spec["args"])
                     w_pub_prof = _strip_dir(w_prof)
                     w_target_profs = [
                         p for pid in w_spec["pids"]
@@ -775,10 +963,17 @@ class _AgentExecutorMixin:
                         if m["tool"] == "load_skill":
                             # Ignore any model-supplied opt-in. Only the current user message can grant it.
                             run_args = {**run_args, "_requested_skill": (sess.requested_skill or {}).get("name", "")}
-                        out = _hook("execute_agent_tool", execute_agent_tool)(m["tool"], run_args)
+                        with bind_active_tool_context(
+                            session_id=sess.session_id,
+                            active_target_by_profile=sess.active_target_by_profile,
+                            is_cloud_llm=is_cloud_llm,
+                        ):
+                            out = _hook("execute_agent_tool", execute_agent_tool)(m["tool"], run_args)
+                        failed, fail_msg = _result_indicates_failure(m["tool"], out.get("result"))
                         return {
                             "w_idx": w_idx,
-                            "ok": True,
+                            "ok": not failed,
+                            "error_detail": fail_msg,
                             "result": out["result"],
                             "summary": out["summary"],
                             "profile": out.get("profile"),
@@ -812,9 +1007,12 @@ class _AgentExecutorMixin:
                             "title": m0["title"],
                             "summary": single_out["summary"],
                             "error_detail": (
-                                str(single_out["result"].get("error") or "")
-                                if (not single_out["ok"] and isinstance(single_out.get("result"), dict))
-                                else ""
+                                single_out.get("error_detail")
+                                or (
+                                    str(single_out["result"].get("error") or "")
+                                    if (not single_out["ok"] and isinstance(single_out.get("result"), dict))
+                                    else ""
+                                )
                             ),
                             "profile": single_out.get("profile") or m0["public_prof"],
                             "preview_image": single_out["preview_image"],
@@ -846,9 +1044,12 @@ class _AgentExecutorMixin:
                                     "title": mw["title"],
                                     "summary": item_out["summary"],
                                     "error_detail": (
-                                        str(item_out["result"].get("error") or "")
-                                        if (not item_out["ok"] and isinstance(item_out.get("result"), dict))
-                                        else ""
+                                        item_out.get("error_detail")
+                                        or (
+                                            str(item_out["result"].get("error") or "")
+                                            if (not item_out["ok"] and isinstance(item_out.get("result"), dict))
+                                            else ""
+                                        )
                                     ),
                                     "profile": item_out.get("profile") or mw["public_prof"],
                                     "preview_image": item_out["preview_image"],

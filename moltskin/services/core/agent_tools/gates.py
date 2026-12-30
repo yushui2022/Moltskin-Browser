@@ -11,7 +11,14 @@ from .. import config, db
 from ..agent_memory import _profile_brief, _strip_dir
 from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS, READ_ONLY_TOOLS
 from ..secret_store import encrypt
-from .common import _extract_target_profile_ids, _hook, is_publish_or_irreversible_hint
+from .common import (
+    _extract_target_profile_ids,
+    _hook,
+    coerce_bool,
+    coerce_float,
+    get_active_session_id,
+    is_publish_or_irreversible_hint,
+)
 
 _AT_REF_RE = re.compile(r"^@e?(\d+)$")
 
@@ -23,8 +30,14 @@ def _lookup_agent_at_ref_hint(profile_id: str, ref_str: str) -> str:
         return ""
     norm = f"@{m.group(1)}"
     safe_pid = re.sub(r"[^A-Za-z0-9_-]", "_", str(profile_id)) or "default"
-    path = config.DATA_DIR / "agent-refs" / f"{safe_pid}.json"
-    if not path.is_file():
+    active_sid = get_active_session_id()
+    safe_sid = re.sub(r"[^A-Za-z0-9_-]", "_", active_sid) if active_sid else ""
+    candidates = []
+    if safe_sid:
+        candidates.append(config.DATA_DIR / "agent-refs" / f"{safe_sid}_{safe_pid}.json")
+    candidates.append(config.DATA_DIR / "agent-refs" / f"{safe_pid}.json")
+    path = next((p for p in candidates if p.is_file()), None)
+    if path is None:
         return ""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -71,10 +84,10 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
         "retry",
     ):
         return True
-    if tool_name == "autofill_login" and bool(args.get("submit")):
+    if tool_name == "autofill_login" and coerce_bool(args.get("submit"), False):
         return True
     if tool_name == "press_key" and (
-        bool(args.get("is_submit")) or _is_enter_submit_key(args.get("key"))
+        coerce_bool(args.get("is_submit"), False) or _is_enter_submit_key(args.get("key"))
     ):
         return True
     if tool_name == "click_element":
@@ -96,7 +109,7 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
             act = str(st.get("action") or "").lower()
             if str(st.get("purpose") or "") == "publish_or_submit":
                 return True
-            if act == "fill" and bool(st.get("submit")):
+            if act == "fill" and coerce_bool(st.get("submit"), False):
                 return True
             if act == "press" and _is_enter_submit_key(st.get("key")):
                 return True
@@ -117,7 +130,7 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
                 continue
             if str(t.get("purpose") or "") == "publish_or_submit":
                 return True
-            if bool(t.get("autofill")) or _is_enter_submit_key(t.get("key")):
+            if coerce_bool(t.get("autofill"), False) or _is_enter_submit_key(t.get("key")):
                 return True
             csel = str(t.get("click_selector") or "")
             hint = lookup_snapshot_ref_hint(csel)
@@ -151,7 +164,7 @@ def _summarize_gate_chip(tool_name: str, args: dict[str, Any]) -> str:
     if tool_name == "press_key":
         return f"按键 · {args.get('key') or 'Enter'}"
     if tool_name == "scroll_page":
-        dy = int(float(args.get("delta_y") or 520))
+        dy = int(coerce_float(args.get("delta_y"), 520.0))
         return f"{'向下' if dy >= 0 else '向上'}滚动 {abs(dy)}px"
     if tool_name == "autofill_login":
         return "拟人填入账密 / 2FA"
@@ -256,7 +269,7 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
         prefix = "点击发布/提交按钮" if is_pub else "拟人轨迹点击元素"
         return (f"{prefix} · {p_tag}", str(args.get("selector") or ""), prof)
     if tool_name == "scroll_page":
-        dy = float(args.get("delta_y") or 520)
+        dy = coerce_float(args.get("delta_y"), 520.0)
         return (f"惯性滚轮浏览页面 · {p_tag}", f"{'向下' if dy >= 0 else '向上'} {abs(int(dy))}px", prof)
     if tool_name == "press_key":
         return (f"按下键盘按键 · {p_tag}", str(args.get("key") or ""), prof)
@@ -283,7 +296,7 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
     if tool_name == "create_recurring_schedule":
         return (f"创建定时任务 · {args.get('name', '')}", f"{args.get('action', '')} · {args.get('mode') or 'daily'} {args.get('time_of_day') or ''}".strip(), prof)
     if tool_name == "handle_dialog":
-        return (f"处理页面弹窗 · {p_tag}", "确认" if args.get("accept", True) else "取消", prof)
+        return (f"处理页面弹窗 · {p_tag}", "确认" if coerce_bool(args.get("accept"), True) else "取消", prof)
     if tool_name == "upload_file":
         files = args.get("file_paths") or args.get("files") or []
         cnt = len(files) if isinstance(files, list) else (1 if files else 0)

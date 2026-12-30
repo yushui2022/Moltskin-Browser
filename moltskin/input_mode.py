@@ -259,7 +259,14 @@ def parse_request_input_mode(payload: dict[str, Any] | None, *, default: InputMo
         if not isinstance(raw_mode, str) or raw_mode.strip():
             return normalize_input_mode(raw_mode, default=default)
     if "fast" in payload and payload["fast"] is not None:
-        return "fast" if bool(payload["fast"]) else "human"
+        raw_fast = payload["fast"]
+        if isinstance(raw_fast, str):
+            low_fast = raw_fast.strip().lower()
+            if low_fast in ("false", "0", "no", "off", ""):
+                return "human"
+            if low_fast in ("true", "1", "yes", "on"):
+                return "fast"
+        return "fast" if bool(raw_fast) else "human"
     if "humanize" in payload and payload["humanize"] is not None:
         return normalize_input_mode(payload["humanize"], default=default)
     return default

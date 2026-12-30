@@ -103,7 +103,7 @@ def test_snapshot_js_includes_spa_roles_aria_states_ring_buffer_and_frame_ref_hi
         '[contenteditable]:not([contenteditable="false"])',
         "scroll_pct",
         "active_modal",
-        "prevHistory.size > 4",
+        "prevHistory.size > 8",
     ):
         assert token in js
 

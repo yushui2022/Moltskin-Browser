@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import db
 from ..agent_memory import _profile_brief, _strip_dir
-from .common import _capture_preview_jpeg, _hook, _is_cloud_llm_active, redact_pii_for_cloud_llm
+from .common import _capture_preview_jpeg, _hook, _is_cloud_llm_active, coerce_bool, coerce_int, redact_pii_for_cloud_llm
 
 if TYPE_CHECKING:
     from ..agent import AgentSession
@@ -24,7 +24,7 @@ def _tool_search_scrape_endpoints(args: dict[str, Any]) -> dict[str, Any]:
     plat = site_cli.resolve_platform(str(args.get("platform") or "")) if args.get("platform") else ""
     cat = str(args.get("category") or "").strip().lower()
     terms = [t for t in str(args.get("query") or "").lower().split() if t]
-    limit = max(1, min(15, int(args.get("limit") or 10)))
+    limit = coerce_int(args.get("limit"), 10, min_val=1, max_val=15)
 
     directory = scraper_ops.get_site_cli_directory()
     cat_labels = {c["key"]: c["label"] for c in directory.get("categories", [])}
@@ -143,7 +143,7 @@ def _scrape_needs_window_choice(args: dict[str, Any], sess: AgentSession) -> boo
 
     if (plat, action) in scraper_ops.SITE_CLI_FAST_API:
         return False  # public API path needs no window
-    if args.get("profile") or args.get("new_window"):
+    if args.get("profile") or coerce_bool(args.get("new_window"), False):
         return False
     if sess.scrape_window or _scrape_allowed_window():
         return False  # chosen earlier in this conversation, or a window is set to 允许完全使用
@@ -169,7 +169,7 @@ def _tool_run_scrape(args: dict[str, Any]) -> dict[str, Any]:
         )
     needs_window = (plat, action) not in scraper_ops.SITE_CLI_FAST_API
     profile_arg = str(args.get("profile") or "").strip()
-    new_window = bool(args.get("new_window"))
+    new_window = coerce_bool(args.get("new_window"), False)
 
     if needs_window:
         if new_window:
@@ -191,7 +191,7 @@ def _tool_run_scrape(args: dict[str, Any]) -> dict[str, Any]:
                     },
                     f"已拦截：{chosen['name']} 拒绝作为采集窗口",
                 )
-            if chosen and chosen["ops_account"] and chosen["policy"] != "allow" and not args.get("allow_account_window"):
+            if chosen and chosen["ops_account"] and chosen["policy"] != "allow" and not coerce_bool(args.get("allow_account_window"), False):
                 return _scrape_result(
                     {
                         "ok": False,
@@ -224,7 +224,7 @@ def _tool_run_scrape(args: dict[str, Any]) -> dict[str, Any]:
         "platform": plat,
         "action": action,
         "query": str(args.get("query") or ""),
-        "limit": int(args.get("limit") or 8),
+        "limit": coerce_int(args.get("limit"), 8, min_val=1, max_val=30),
         "profile": profile_arg,
     }
     try:

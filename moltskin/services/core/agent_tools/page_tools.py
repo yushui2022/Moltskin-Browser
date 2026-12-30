@@ -21,9 +21,20 @@ from .common import (
     _is_cloud_llm_active,
     _running_profile_dir,
     _validate_agent_navigation_url,
+    coerce_bool,
+    coerce_float,
+    coerce_int,
+    forget_active_target_id,
+    get_active_session_id,
+    get_active_target_id,
     redact_pii_for_cloud_llm,
+    remember_active_target_id,
 )
 from .gates import _EPHEMERAL_AUTOFILL, _EPHEMERAL_AUTOFILL_LOCK, _is_high_impact_or_publish
+
+
+def _effective_target_id(pid: str, args: dict[str, Any]) -> str:
+    return str(args.get("target_id") or "").strip() or get_active_target_id(pid)
 
 def _tool_input_mode(args: dict[str, Any], *, default: str = "auto") -> str:
     try:
@@ -91,11 +102,10 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
     exact_existing: dict[str, Any] | None = None
     if not target_id:
         target_id, exact_existing = _pick_reusable_tab_for_url(pdir, url)
+        if not target_id:
+            target_id = get_active_target_id(pid)
     if exact_existing is not None:
-        try:
-            cdp.activate_page(pdir, target_id=exact_existing["target_id"])
-        except Exception:  # noqa: BLE001
-            pass
+        # Do not call cdp.activate_page here so background tab reuse never steals OS window focus.
         res = {
             "target_id": exact_existing["target_id"],
             "url": exact_existing.get("url") or url,
@@ -113,6 +123,7 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
     final_url = res.get("url", url)
     nav_target_id = str(res.get("target_id") or target_id)
     if nav_target_id:
+        remember_active_target_id(pid, nav_target_id)
         live_view.live_manager.sync_active_target(pid, nav_target_id)
     nav_human = resolve_input_mode(str(final_url or ""), mode=_tool_input_mode(args, default="auto")).humanized
     snap = _maybe_capture_preview(pid, target_id=nav_target_id, humanized=nav_human)
@@ -132,17 +143,21 @@ def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     scope = str(args.get("scope") or "viewport")
+    eff_tid = _effective_target_id(pid, args)
     snap_kw: dict[str, Any] = {
         "max_elements": 60,
-        "target_id": args.get("target_id", ""),
-        "text_offset": args.get("text_offset", 0),
+        "target_id": eff_tid,
+        "text_offset": coerce_int(args.get("text_offset"), 0, min_val=0),
         "requested_fields": args.get("requested_fields"),
     }
     if scope != "all":
         snap_kw["scope"] = scope
     res = cdp.snapshot(pdir, **snap_kw)
+    res_tid = str(res.get("target_id") or eff_tid)
+    if res_tid:
+        remember_active_target_id(pid, res_tid)
     snap_human = resolve_input_mode(str(res.get("url") or ""), mode=_tool_input_mode(args, default="auto")).humanized
-    snap = _maybe_capture_preview(pid, target_id=str(res.get("target_id") or ""), humanized=snap_human)
+    snap = _maybe_capture_preview(pid, target_id=res_tid, humanized=snap_human)
     mem = None
     if res.get("url"):
         mem = _hook("upsert_window_memory", upsert_window_memory)(pid, last_url=str(res["url"]))
@@ -173,14 +188,26 @@ def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
 
 def _tool_screenshot_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
-    target_id = str(args.get("target_id") or "").strip()
+    target_id = _effective_target_id(pid, args)
     cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
-    snap = cap_fn(pid, target_id=target_id) if target_id else cap_fn(pid)
+    if cap_fn is not _capture_preview_jpeg:
+        snap = cap_fn(pid, target_id=target_id) if target_id else cap_fn(pid)
+    else:
+        pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
+        try:
+            shot = cdp.screenshot(pdir, target_id=target_id, image_format="jpeg", timeout=6.0)
+        except cdp.CDPError as exc:
+            raise AgentError(f"截取窗口画面失败（{exc.code}）：{exc.message}") from exc
+        b64 = shot.get("data_base64")
+        snap = f"data:image/jpeg;base64,{b64}" if b64 else None
+        shot_tid = str(shot.get("target_id") or target_id)
+        if shot_tid:
+            remember_active_target_id(pid, shot_tid)
     if not snap:
         raise AgentError("截取窗口画面失败，请确认窗口仍在运行")
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
-        "result": {"captured": True, "profile_id": pid},
+        "result": {"captured": True, "profile_id": pid, **({"target_id": target_id} if target_id else {})},
         "summary": "已回传窗口实时画面",
         "preview_image": snap,
         "window_frames": [{"profile": prof_pub, "preview_image": snap}] if prof_pub else [],
@@ -192,20 +219,24 @@ def _tool_screenshot_page(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_wait_for_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
+    eff_tid = _effective_target_id(pid, args)
     wait_kw: dict[str, Any] = {
         "selector": args.get("selector") or None,
         "text": args.get("text") or None,
-        "timeout": min(float(args.get("timeout") or 8.0), 25.0),
+        "timeout": coerce_float(args.get("timeout"), 8.0, min_val=0.5, max_val=25.0),
     }
     if args.get("url_contains"):
         wait_kw["url_contains"] = str(args["url_contains"])
     state = str(args.get("state") or "visible")
     if state != "visible":
         wait_kw["state"] = state
-    if args.get("target_id"):
-        wait_kw["target_id"] = str(args["target_id"])
+    if eff_tid:
+        wait_kw["target_id"] = eff_tid
     res = cdp.wait_for(pdir, **wait_kw)
-    snap = _maybe_capture_preview(pid, target_id=str(res.get("target_id") or ""), humanized=True, allow_skip_fast=False)
+    res_tid = str(res.get("target_id") or eff_tid)
+    if res_tid:
+        remember_active_target_id(pid, res_tid)
+    snap = _maybe_capture_preview(pid, target_id=res_tid, humanized=True, allow_skip_fast=False)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": res,
@@ -220,12 +251,12 @@ def _tool_wait_for_page(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_autofill_login(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
-    target_id = str(args.get("target_id") or "").strip()
+    target_id = _effective_target_id(pid, args)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
     with _EPHEMERAL_AUTOFILL_LOCK:
         eph = _EPHEMERAL_AUTOFILL.pop(pid, None)
     try:
-        af_kw: dict[str, Any] = {"override": eph, "submit": bool(args.get("submit", False))}
+        af_kw: dict[str, Any] = {"override": eph, "submit": coerce_bool(args.get("submit"), False)}
         if target_id:
             af_kw["target_id"] = target_id
         res = vault.autofill_primary_profile(pid, str(pdir), **af_kw)
@@ -235,7 +266,7 @@ def _tool_autofill_login(args: dict[str, Any]) -> dict[str, Any]:
     safe_res = {k: v for k, v in res.items() if k != "totp_code"}
     if res.get("totp_code"):
         safe_res["totp_filled"] = True
-    snap = _maybe_capture_preview(pid, humanized=True, allow_skip_fast=False)
+    snap = _maybe_capture_preview(pid, target_id=target_id, humanized=True, allow_skip_fast=False)
     cur = live_view.live_manager.get_last_cursor(pid)
     fields_str = " / ".join(safe_res.get("filled_fields") or []) or "未检测到可见登录框"
     _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"自动填入登录信息（{fields_str}）")
@@ -281,12 +312,12 @@ def _tool_type_text_human(args: dict[str, Any]) -> dict[str, Any]:
     text = str(args.get("text") or "")
     input_mode = _tool_input_mode(args, default="auto")
     sel = str(args.get("selector") or "")
-    target_id = str(args.get("target_id") or "").strip()
+    target_id = _effective_target_id(pid, args)
     res = social_accounts.paste_as_human_typing(
         str(pdir),
         text,
         selector=sel,
-        clear=bool(args.get("clear", False)),
+        clear=coerce_bool(args.get("clear"), False),
         submit=False,
         target_id=target_id,
         speed=1.2,
@@ -295,6 +326,7 @@ def _tool_type_text_human(args: dict[str, Any]) -> dict[str, Any]:
     used_human = bool(res.get("humanized", True))
     eff_tid = str(res.get("target_id") or target_id)
     if eff_tid:
+        remember_active_target_id(pid, eff_tid)
         live_view.live_manager.sync_active_target(pid, eff_tid)
     if res.get("is_combobox") and sel:
         cdp.wait_settle(pdir, target_id=eff_tid, max_ms=200, combobox_selector=sel)
@@ -323,7 +355,7 @@ def _tool_click_element(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
     sel = str(args.get("selector") or "").strip()
-    target_id = str(args.get("target_id") or "").strip()
+    target_id = _effective_target_id(pid, args)
     input_mode = _tool_input_mode(args, default="auto")
     click_kw: dict[str, Any] = {
         "humanize_input": input_mode,
@@ -332,12 +364,13 @@ def _tool_click_element(args: dict[str, Any]) -> dict[str, Any]:
     if target_id:
         click_kw["target_id"] = target_id
     if args.get("x") is not None and args.get("y") is not None:
-        click_kw["x"] = float(args["x"])
-        click_kw["y"] = float(args["y"])
+        click_kw["x"] = coerce_float(args["x"], 0.0)
+        click_kw["y"] = coerce_float(args["y"], 0.0)
     if args.get("button") and str(args["button"]) != "left":
         click_kw["button"] = str(args["button"])
-    if args.get("click_count") and int(args["click_count"]) != 1:
-        click_kw["click_count"] = int(args["click_count"])
+    click_cnt = coerce_int(args.get("click_count"), 1, min_val=1, max_val=3)
+    if click_cnt != 1:
+        click_kw["click_count"] = click_cnt
     if args.get("dialog"):
         click_kw["dialog"] = str(args["dialog"])
         if args.get("prompt_text"):
@@ -346,6 +379,7 @@ def _tool_click_element(args: dict[str, Any]) -> dict[str, Any]:
     used_human = bool(res.get("humanized", True))
     eff_tid = str(res.get("target_id") or target_id)
     if eff_tid:
+        remember_active_target_id(pid, eff_tid)
         live_view.live_manager.sync_active_target(pid, eff_tid)
     if res.get("is_combobox") and sel:
         cdp.wait_settle(pdir, target_id=eff_tid, max_ms=200, combobox_selector=sel)
@@ -372,9 +406,9 @@ def _tool_scroll_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
-    dy = float(args.get("delta_y") if args.get("delta_y") is not None else 520.0)
-    dx = float(args.get("delta_x") or 0.0)
-    target_id = str(args.get("target_id") or "").strip()
+    dy = coerce_float(args.get("delta_y"), 520.0)
+    dx = coerce_float(args.get("delta_x"), 0.0)
+    target_id = _effective_target_id(pid, args)
     sel = str(args.get("selector") or "").strip() or None
     input_mode = _tool_input_mode(args, default="auto")
     scroll_kw: dict[str, Any] = {
@@ -389,10 +423,12 @@ def _tool_scroll_page(args: dict[str, Any]) -> dict[str, Any]:
     if target_id:
         scroll_kw["target_id"] = target_id
     if args.get("x") is not None and args.get("y") is not None:
-        scroll_kw["x"] = float(args["x"])
-        scroll_kw["y"] = float(args["y"])
+        scroll_kw["x"] = coerce_float(args["x"], 0.0)
+        scroll_kw["y"] = coerce_float(args["y"], 0.0)
     res = cdp.scroll(pdir, **scroll_kw)
     eff_tid = str(res.get("target_id") or target_id)
+    if eff_tid:
+        remember_active_target_id(pid, eff_tid)
     snap = _maybe_capture_preview(pid, target_id=eff_tid, humanized=bool(res.get("humanized", True)))
     cur = live_view.live_manager.get_last_cursor(pid)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
@@ -412,7 +448,7 @@ def _tool_press_key(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=120)
     key = str(args.get("key") or "Enter")
-    target_id = str(args.get("target_id") or "").strip()
+    target_id = _effective_target_id(pid, args)
     input_mode = _tool_input_mode(args, default="auto")
     press_kw: dict[str, Any] = {"humanize_input": input_mode, "speed": 1.15}
     if target_id:
@@ -424,6 +460,8 @@ def _tool_press_key(args: dict[str, Any]) -> dict[str, Any]:
     res = cdp.press_key(pdir, key, **press_kw)
     used_human = bool(res.get("humanized", True))
     eff_tid = str(res.get("target_id") or target_id)
+    if eff_tid:
+        remember_active_target_id(pid, eff_tid)
     cdp.wait_settle(pdir, target_id=eff_tid, max_ms=50)
     snap = _maybe_capture_preview(pid, target_id=eff_tid, humanized=used_human)
     cur = live_view.live_manager.get_last_cursor(pid)
@@ -441,9 +479,9 @@ def _tool_press_key(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_handle_dialog(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
-    accept = bool(args.get("accept", True))
+    accept = coerce_bool(args.get("accept"), True)
     prompt_text = str(args.get("prompt_text") or "")
-    target_id = str(args.get("target_id") or "").strip()
+    target_id = _effective_target_id(pid, args)
     res = cdp.handle_dialog(pdir, accept=accept, prompt_text=prompt_text, target_id=target_id)
     return {
         "result": res,
@@ -500,13 +538,17 @@ def _tool_upload_file(args: dict[str, Any]) -> dict[str, Any]:
             resolved_files.append(str(resolved))
     if not resolved_files:
         raise AgentError("upload_file 至少需要 1 个有效文件路径或媒体库 URL")
+    eff_tid = _effective_target_id(pid, args)
     res = cdp.set_file_input(
         pdir,
         resolved_files,
         selector=str(args.get("selector") or "input[type='file']"),
-        target_id=str(args.get("target_id") or ""),
+        target_id=eff_tid,
     )
-    snap = _maybe_capture_preview(pid, target_id=str(res.get("target_id") or ""), humanized=True, allow_skip_fast=False)
+    res_tid = str(res.get("target_id") or eff_tid)
+    if res_tid:
+        remember_active_target_id(pid, res_tid)
+    snap = _maybe_capture_preview(pid, target_id=res_tid, humanized=True, allow_skip_fast=False)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": res,
@@ -537,6 +579,7 @@ def _tool_manage_tab(args: dict[str, Any]) -> dict[str, Any]:
         res = cdp.new_page(pdir, url=safe_url)
         new_tid = str(res.get("target_id") or "")
         if new_tid:
+            remember_active_target_id(pid, new_tid)
             live_view.live_manager.sync_active_target(pid, new_tid)
         snap = _maybe_capture_preview(pid, target_id=new_tid, humanized=True, allow_skip_fast=False)
         prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
@@ -551,6 +594,7 @@ def _tool_manage_tab(args: dict[str, Any]) -> dict[str, Any]:
         res = cdp.activate_page(pdir, target_id=target_id)
         eff_tid = str(res.get("target_id") or target_id)
         if eff_tid:
+            remember_active_target_id(pid, eff_tid)
             live_view.live_manager.sync_active_target(pid, eff_tid)
         snap = _maybe_capture_preview(pid, target_id=eff_tid, humanized=True, allow_skip_fast=False)
         prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
@@ -565,11 +609,14 @@ def _tool_manage_tab(args: dict[str, Any]) -> dict[str, Any]:
         if not target_id:
             raise AgentError("关闭标签页需要提供 target_id")
         res = cdp.close_page(pdir, target_id)
+        forget_active_target_id(pid, target_id)
         return {"result": res, "summary": f"已关闭标签页 {target_id}", "preview_image": None, "window_frames": [], "card": None}
     if act in ("back", "forward", "reload"):
-        res = cdp.navigate_history(pdir, act, target_id=target_id)
-        eff_tid = str(res.get("target_id") or target_id)
+        eff_tid_in = target_id or get_active_target_id(pid)
+        res = cdp.navigate_history(pdir, act, target_id=eff_tid_in)
+        eff_tid = str(res.get("target_id") or eff_tid_in)
         if eff_tid:
+            remember_active_target_id(pid, eff_tid)
             live_view.live_manager.sync_active_target(pid, eff_tid)
         return {"result": res, "summary": f"已执行标签页 {act}", "preview_image": None, "window_frames": [], "card": None}
     raise AgentError(f"不支持的标签页操作：{act}")
@@ -630,12 +677,12 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
         def snapshot(self, _pid: str, **kw: Any) -> dict[str, Any]:
             snap_kw: dict[str, Any] = {
                 "target_id": str(kw.get("target_id") or ""),
-                "max_elements": int(kw.get("max_elements", 80)),
-                "include_text": bool(kw.get("include_text", True)),
+                "max_elements": coerce_int(kw.get("max_elements"), 80, min_val=1, max_val=200),
+                "include_text": coerce_bool(kw.get("include_text"), True),
                 "scope": str(kw.get("scope") or "all"),
             }
             if kw.get("text_offset"):
-                snap_kw["text_offset"] = int(kw["text_offset"])
+                snap_kw["text_offset"] = coerce_int(kw["text_offset"], 0, min_val=0)
             if kw.get("requested_fields") is not None:
                 snap_kw["requested_fields"] = kw["requested_fields"]
             return _wrap_cdp(cdp.snapshot, pdir, **snap_kw)
@@ -649,9 +696,9 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 y=kw.get("y"),
                 target_id=str(kw.get("target_id") or ""),
                 button=str(kw.get("button") or "left"),
-                click_count=int(kw.get("click_count", 1)),
+                click_count=coerce_int(kw.get("click_count"), 1, min_val=1, max_val=3),
                 humanize_input=parse_request_input_mode(kw, default=batch_mode),
-                speed=float(kw.get("speed") or 1.15),
+                speed=coerce_float(kw.get("speed"), 1.15, min_val=0.1, max_val=5.0),
                 dialog=kw.get("dialog"),
                 prompt_text=str(kw.get("prompt_text") or ""),
             )
@@ -663,10 +710,10 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 selector=selector,
                 value=value,
                 target_id=str(kw.get("target_id") or ""),
-                clear=bool(kw.get("clear", True)),
-                submit=bool(kw.get("submit", False)),
+                clear=coerce_bool(kw.get("clear"), True),
+                submit=coerce_bool(kw.get("submit"), False),
                 humanize_input=parse_request_input_mode(kw, default=batch_mode),
-                speed=float(kw.get("speed") or 1.15),
+                speed=coerce_float(kw.get("speed"), 1.15, min_val=0.1, max_val=5.0),
             )
 
         def hover(self, _pid: str, selector: str | None = None, **kw: Any) -> dict[str, Any]:
@@ -678,7 +725,7 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 y=kw.get("y"),
                 target_id=str(kw.get("target_id") or ""),
                 humanize_input=parse_request_input_mode(kw, default=batch_mode),
-                speed=float(kw.get("speed") or 1.15),
+                speed=coerce_float(kw.get("speed"), 1.15, min_val=0.1, max_val=5.0),
             )
 
         def drag(self, _pid: str, **kw: Any) -> dict[str, Any]:
@@ -693,31 +740,33 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 target_y=kw.get("target_y"),
                 target_id=str(kw.get("target_id") or ""),
                 humanize_input=parse_request_input_mode(kw, default=batch_mode),
-                speed=float(kw.get("speed") or 1.15),
+                speed=coerce_float(kw.get("speed"), 1.15, min_val=0.1, max_val=5.0),
             )
 
         def press_key(self, _pid: str, key: str, **kw: Any) -> dict[str, Any]:
-            return _wrap_cdp(
-                cdp.press_key,
-                pdir,
-                key,
-                target_id=str(kw.get("target_id") or ""),
-                humanize_input=parse_request_input_mode(kw, default=batch_mode),
-                speed=float(kw.get("speed") or 1.15),
-            )
+            press_kw: dict[str, Any] = {
+                "target_id": str(kw.get("target_id") or ""),
+                "humanize_input": parse_request_input_mode(kw, default=batch_mode),
+                "speed": coerce_float(kw.get("speed"), 1.15, min_val=0.1, max_val=5.0),
+            }
+            if kw.get("dialog"):
+                press_kw["dialog"] = str(kw["dialog"])
+                if kw.get("prompt_text"):
+                    press_kw["prompt_text"] = str(kw["prompt_text"])
+            return _wrap_cdp(cdp.press_key, pdir, key, **press_kw)
 
         def scroll(self, _pid: str, **kw: Any) -> dict[str, Any]:
             return _wrap_cdp(
                 cdp.scroll,
                 pdir,
-                delta_x=float(kw.get("delta_x", 0.0)),
-                delta_y=float(kw.get("delta_y", 600.0)),
+                delta_x=coerce_float(kw.get("delta_x"), 0.0),
+                delta_y=coerce_float(kw.get("delta_y"), 600.0),
                 selector=kw.get("selector"),
                 x=kw.get("x"),
                 y=kw.get("y"),
                 target_id=str(kw.get("target_id") or ""),
                 humanize_input=parse_request_input_mode(kw, default=batch_mode),
-                speed=float(kw.get("speed") or 1.15),
+                speed=coerce_float(kw.get("speed"), 1.15, min_val=0.1, max_val=5.0),
             )
 
         def wait_for(self, _pid: str, **kw: Any) -> dict[str, Any]:
@@ -728,7 +777,7 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 text=str(kw.get("text") or ""),
                 url_contains=str(kw.get("url_contains") or ""),
                 state=str(kw.get("state") or "visible"),
-                timeout=float(kw.get("timeout", 15.0)),
+                timeout=coerce_float(kw.get("timeout"), 15.0, min_val=0.5, max_val=30.0),
                 target_id=str(kw.get("target_id") or ""),
             )
 
@@ -736,15 +785,24 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
             return _wrap_cdp(
                 cdp.handle_dialog,
                 pdir,
-                accept=bool(kw.get("accept", True)),
+                accept=coerce_bool(kw.get("accept"), True),
                 prompt_text=str(kw.get("prompt_text") or ""),
                 target_id=str(kw.get("target_id") or ""),
             )
 
     safe_pid = re.sub(r"[^A-Za-z0-9_-]", "_", pid) or "default"
-    refs_path = config.DATA_DIR / "agent-refs" / f"{safe_pid}.json"
+    active_sid = get_active_session_id()
+    safe_sid = re.sub(r"[^A-Za-z0-9_-]", "_", active_sid) if active_sid else ""
+    refs_name = f"{safe_sid}_{safe_pid}.json" if safe_sid else f"{safe_pid}.json"
+    refs_path = config.DATA_DIR / "agent-refs" / refs_name
     sess = browser_cli.MoltskinBrowserSession(
-        _LocalCDPClient(), profile_id=pid, input_mode=batch_mode, persist_refs=True, refs_store_path=refs_path
+        _LocalCDPClient(),
+        profile_id=pid,
+        target_id=get_active_target_id(pid),
+        input_mode=batch_mode,
+        persist_refs=True,
+        refs_store_path=refs_path,
+        session_key=active_sid,
     )  # type: ignore[arg-type]
     try:
         rep = browser_cli.execute_steps(sess, steps, cancel_event=cancel_ev, return_on_error=True)
@@ -765,6 +823,7 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
 
     active_tid = str(rep.get("active_target_id") or "")
     if active_tid:
+        remember_active_target_id(pid, active_tid)
         live_view.live_manager.sync_active_target(pid, active_tid)
     snap = _maybe_capture_preview(pid, target_id=active_tid, humanized=(batch_mode != "fast"))
     cur = live_view.live_manager.get_last_cursor(pid)

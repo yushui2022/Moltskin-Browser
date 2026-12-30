@@ -259,13 +259,25 @@ class _SessionInteractMixin:
         self._record_action_outcome(res)
         return res
 
-    def press(self, key: str, *, humanize: bool | str | None = None, speed: float = 1.0) -> dict[str, Any]:
+    def press(
+        self,
+        key: str,
+        *,
+        humanize: bool | str | None = None,
+        speed: float = 1.0,
+        dialog: str | None = None,
+        prompt_text: str = "",
+    ) -> dict[str, Any]:
         pid = self._require_profile()
         hum_arg, should_pace = self._resolve_action_input(humanize)
         self._pace_before_action(enabled=should_pace)
         kw: dict[str, Any] = {"target_id": self.active_target_id, "humanize": hum_arg}
         if speed != 1.0:
             kw["speed"] = speed
+        if dialog:
+            kw["dialog"] = dialog
+            if prompt_text:
+                kw["prompt_text"] = prompt_text
         res = self.client.press_key(pid, key, **kw)
         self._record_action_outcome(res)
         return res

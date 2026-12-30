@@ -2,13 +2,189 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlparse
 
 from .. import cdp, config, db, launcher
 from ..agent_providers import AgentError, active_provider_base_url
+
+_ACTIVE_TOOL_CTX: ContextVar[dict[str, Any] | None] = ContextVar("moltskin_agent_tool_ctx", default=None)
+
+_TRUE_STRINGS = frozenset({"true", "1", "yes", "on", "y"})
+_FALSE_STRINGS = frozenset({"false", "0", "no", "off", "n", "", "none", "null"})
+
+
+def coerce_bool(val: Any, default: bool = False) -> bool:
+    """Safely coerce LLM-supplied booleans (handles string 'false'/'0'/'no' honestly)."""
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in _TRUE_STRINGS:
+            return True
+        if low in _FALSE_STRINGS:
+            return False
+        return default
+    return bool(val)
+
+
+def coerce_int(
+    val: Any,
+    default: int,
+    *,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int:
+    """Safely parse integer tool arguments with optional clamping."""
+    if val is None or isinstance(val, bool):
+        out = default
+    else:
+        try:
+            if isinstance(val, str):
+                s = val.strip()
+                if not s:
+                    out = default
+                else:
+                    out = int(float(s))
+            else:
+                out = int(float(val))
+        except (TypeError, ValueError):
+            out = default
+    if min_val is not None:
+        out = max(min_val, out)
+    if max_val is not None:
+        out = min(max_val, out)
+    return out
+
+
+def coerce_float(
+    val: Any,
+    default: float,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+) -> float:
+    """Safely parse numeric tool arguments (tolerates trailing 'px'/'s' units)."""
+    if val is None or isinstance(val, bool):
+        out = default
+    else:
+        try:
+            if isinstance(val, str):
+                s = re.sub(r"(?:px|ms|s)$", "", val.strip(), flags=re.I).strip()
+                out = float(s) if s else default
+            else:
+                out = float(val)
+        except (TypeError, ValueError):
+            out = default
+    if min_val is not None:
+        out = max(min_val, out)
+    if max_val is not None:
+        out = min(max_val, out)
+    return out
+
+
+def resolve_profile_ref(raw: Any, *, pinned_profile_ids: list[str] | None = None, allow_pinned_fallback: bool = False) -> str:
+    """Normalize a model-supplied profile reference (`pf_...`, `#12`, `12`, `#12 Name`, exact name) into canonical `profiles.id`."""
+    cleaned = str(raw or "").strip().strip("`\"'[]()（）")
+    if not cleaned:
+        if allow_pinned_fallback and pinned_profile_ids and len(pinned_profile_ids) == 1:
+            return str(pinned_profile_ids[0]).strip()
+        return ""
+    try:
+        from ..agent_memory import _ordered_profiles_with_seq
+
+        profiles = _ordered_profiles_with_seq()
+    except Exception:  # noqa: BLE001
+        return cleaned
+    if not profiles:
+        return cleaned
+
+    by_id = {str(p["id"]): str(p["id"]) for p in profiles if p.get("id")}
+    if cleaned in by_id:
+        return by_id[cleaned]
+
+    m_seq = re.match(r"^#?\s*(\d+)(?:\s+.*)?$", cleaned)
+    if m_seq:
+        seq_num = int(m_seq.group(1))
+        for p in profiles:
+            if int(p.get("seq") or 0) == seq_num:
+                return str(p["id"])
+
+    low = cleaned.lower()
+    exact_name = [str(p["id"]) for p in profiles if str(p.get("name") or "").strip().lower() == low]
+    if len(exact_name) == 1:
+        return exact_name[0]
+    exact_acct = [str(p["id"]) for p in profiles if str(p.get("account_username") or "").strip().lower() == low]
+    if len(exact_acct) == 1:
+        return exact_acct[0]
+    return cleaned
+
+
+@contextmanager
+def bind_active_tool_context(
+    *,
+    session_id: str = "",
+    active_target_by_profile: dict[str, str] | None = None,
+    is_cloud_llm: bool | None = None,
+) -> Iterator[None]:
+    """Bind per-call session/tab/privacy metadata for tool handlers without changing handler signatures."""
+    prev = _ACTIVE_TOOL_CTX.get()
+    merged = dict(prev) if isinstance(prev, dict) else {}
+    if session_id:
+        merged["session_id"] = session_id
+    if active_target_by_profile is not None:
+        merged["active_target_by_profile"] = active_target_by_profile
+    if is_cloud_llm is not None:
+        merged["is_cloud_llm"] = bool(is_cloud_llm)
+    token = _ACTIVE_TOOL_CTX.set(merged)
+    try:
+        yield
+    finally:
+        _ACTIVE_TOOL_CTX.reset(token)
+
+
+def get_active_session_id() -> str:
+    ctx = _ACTIVE_TOOL_CTX.get()
+    return str(ctx.get("session_id") or "").strip() if isinstance(ctx, dict) else ""
+
+
+def get_active_target_id(profile_id: str) -> str:
+    ctx = _ACTIVE_TOOL_CTX.get()
+    if not isinstance(ctx, dict) or not profile_id:
+        return ""
+    mapping = ctx.get("active_target_by_profile")
+    if isinstance(mapping, dict):
+        return str(mapping.get(profile_id) or "").strip()
+    return ""
+
+
+def remember_active_target_id(profile_id: str, target_id: str) -> None:
+    ctx = _ACTIVE_TOOL_CTX.get()
+    tid = str(target_id or "").strip()
+    if not isinstance(ctx, dict) or not profile_id or not tid:
+        return
+    mapping = ctx.get("active_target_by_profile")
+    if isinstance(mapping, dict):
+        mapping[profile_id] = tid
+
+
+def forget_active_target_id(profile_id: str, target_id: str = "") -> None:
+    ctx = _ACTIVE_TOOL_CTX.get()
+    if not isinstance(ctx, dict) or not profile_id:
+        return
+    mapping = ctx.get("active_target_by_profile")
+    if isinstance(mapping, dict):
+        cur = str(mapping.get(profile_id) or "")
+        if not target_id or cur == str(target_id):
+            mapping.pop(profile_id, None)
 
 _CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d(?:[ -]?\d){12,18})(?!\d)")
 
@@ -69,6 +245,9 @@ def redact_pii_for_cloud_llm(obj: Any) -> Any:
 
 
 def _is_cloud_llm_active() -> bool:
+    ctx = _ACTIVE_TOOL_CTX.get()
+    if isinstance(ctx, dict) and ctx.get("is_cloud_llm") is not None:
+        return bool(ctx["is_cloud_llm"])
     try:
         return not is_local_llm_url(active_provider_base_url())
     except Exception:  # noqa: BLE001

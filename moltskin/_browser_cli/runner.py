@@ -44,6 +44,23 @@ ALLOWED_BATCH_ACTIONS = frozenset(
 )
 
 
+def _coerce_bool(val: Any, default: bool = False) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "1", "yes", "on", "y"):
+            return True
+        if low in ("false", "0", "no", "off", "n", "", "none", "null"):
+            return False
+        return default
+    return bool(val)
+
+
 def _step_input_override(step: dict[str, Any], default: InputMode) -> InputMode | None:
     if any(key in step and step[key] is not None for key in ("input_mode", "fast", "humanize")):
         return parse_request_input_mode(step, default=default)
@@ -96,14 +113,14 @@ def execute_steps(
                 url = str(step.get("url") or "").strip()
                 res = session.open_or_reuse_tab(
                     url,
-                    wait=bool(step.get("wait", True)),
+                    wait=_coerce_bool(step.get("wait"), True),
                     timeout=float(step.get("timeout", 20.0)),
                 )
                 results.append({"step": idx, "action": action, "url": res.get("url", url), "reused": bool(res.get("reused"))})
             elif action == "snapshot_text":
                 snap = session.snapshot_text(
                     max_elements=int(step.get("max_elements", 80)),
-                    include_text=bool(step.get("include_text", True)),
+                    include_text=_coerce_bool(step.get("include_text"), True),
                     text_limit=int(step.get("text_limit", 2400)),
                     scope=str(step.get("scope") or "all"),
                 )
@@ -132,7 +149,7 @@ def execute_steps(
                 }
                 if res.get("popups"):
                     rec["popups"] = res["popups"]
-                    if step.get("switch_to_popup") and isinstance(res["popups"], list) and res["popups"][0].get("target_id"):
+                    if _coerce_bool(step.get("switch_to_popup"), False) and isinstance(res["popups"], list) and res["popups"][0].get("target_id"):
                         session.use_tab(str(res["popups"][0]["target_id"]))
                 if res.get("dialogs"):
                     rec["dialogs"] = res["dialogs"]
@@ -144,8 +161,8 @@ def execute_steps(
                 res = session.fill(
                     target,
                     val,
-                    clear=bool(step.get("clear", True)),
-                    submit=bool(step.get("submit", False)),
+                    clear=_coerce_bool(step.get("clear"), True),
+                    submit=_coerce_bool(step.get("submit"), False),
                     humanize=step_mode,
                     speed=float(step.get("speed") or 1.0),
                 )
@@ -185,8 +202,16 @@ def execute_steps(
             elif action == "press":
                 key = str(step.get("key") or "Enter")
                 step_mode = _step_input_override(step, session.input_mode)
-                session.press(key, humanize=step_mode, speed=float(step.get("speed") or 1.0))
-                results.append({"step": idx, "action": action, "key": key, "ok": True})
+                press_kw: dict[str, Any] = {"humanize": step_mode, "speed": float(step.get("speed") or 1.0)}
+                if step.get("dialog"):
+                    press_kw["dialog"] = str(step["dialog"])
+                    if step.get("prompt_text"):
+                        press_kw["prompt_text"] = str(step["prompt_text"])
+                res = session.press(key, **press_kw)
+                rec = {"step": idx, "action": action, "key": key, "ok": True}
+                if isinstance(res, dict) and res.get("dialogs"):
+                    rec["dialogs"] = res["dialogs"]
+                results.append(rec)
             elif action == "scroll":
                 dy = float(step.get("delta_y", 600))
                 dx = float(step.get("delta_x", 0))
@@ -213,7 +238,7 @@ def execute_steps(
                 results.append({"step": idx, "action": action, "ok": True, "matched": res})
             elif action == "handle_dialog":
                 res = session.handle_dialog(
-                    accept=bool(step.get("accept", True)),
+                    accept=_coerce_bool(step.get("accept"), True),
                     prompt_text=str(step.get("prompt_text") or ""),
                 )
                 results.append({"step": idx, "action": action, "ok": True, **res})

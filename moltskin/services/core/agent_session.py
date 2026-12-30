@@ -69,6 +69,7 @@ class AgentSession:
     scrape_window: str = ""  # collection window chosen via the card in this conversation
     scrape_allow_ops: bool = False
     touched_profile_ids: set[str] = field(default_factory=set)
+    active_target_by_profile: dict[str, str] = field(default_factory=dict)
     messages: list[dict[str, Any]] = field(default_factory=list)
     ui_events: list[dict[str, Any]] = field(default_factory=list)
     tool_vision_images: dict[str, agent_vision.VisionImage] = field(default_factory=dict)

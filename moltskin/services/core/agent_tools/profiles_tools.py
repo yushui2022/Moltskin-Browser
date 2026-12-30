@@ -33,17 +33,24 @@ from ..agent_memory import (
     probe_running_tabs_for_rows,
     upsert_window_memory,
 )
-from .common import _is_cloud_llm_active, redact_pii_for_cloud_llm
-from ..agent_providers import AgentError
-from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS
-from ..secret_store import encrypt
 from .common import (
     _capture_preview_jpeg,
     _extract_target_profile_ids,
     _hook,
+    _is_cloud_llm_active,
     _running_profile_dir,
     _validate_agent_navigation_url,
+    coerce_bool,
+    coerce_float,
+    get_active_target_id,
+    redact_pii_for_cloud_llm,
+    remember_active_target_id,
 )
+
+from ..agent_providers import AgentError
+from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS
+from ..secret_store import encrypt
+
 
 def _enrich_profiles_with_live_context(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     live_tabs = probe_running_tabs_for_rows(items)
@@ -152,8 +159,8 @@ def _tool_create_profile(args: dict[str, Any]) -> dict[str, Any]:
     if mod not in db.valid_profile_modules():
         mod = "scraper"
     startup_url = str(args.get("startup_url") or "").strip()
-    allow_collect = bool(args.get("allow_collect", True))
-    force_new = bool(args.get("force_new", False))
+    allow_collect = coerce_bool(args.get("allow_collect"), True)
+    force_new = coerce_bool(args.get("force_new"), False)
 
     if not force_new:
         target_platforms = infer_platforms_from_signals(
@@ -355,14 +362,18 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
     def _is_cancelled() -> bool:
         return bool(cancel_ev is not None and cancel_ev.is_set())
 
-    # Ensure target windows are launched quietly in background first
+    # Ensure target windows are launched quietly in background first (isolate per-window launch errors)
+    launch_errors: dict[str, str] = {}
     for t in tasks[:10]:
         if _is_cancelled():
             break
         pid = str(t["profile_id"])
         prof = _hook("_profile_brief", _profile_brief)(pid)
         if prof and prof["status"] != "running":
-            launcher.launch(pid, background=True)
+            try:
+                launcher.launch(pid, background=True)
+            except Exception as exc:  # noqa: BLE001
+                launch_errors[pid] = str(exc)
     if layout not in ("grid", "horizontal", "cascade"):
         launcher.activate_panel_window_fast()
 
@@ -375,15 +386,24 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
         if desktop_targets:
             window_manager.arrange_browser_windows(desktop_targets, layout=layout)
 
+    initial_targets = {
+        str(t["profile_id"]): str(t.get("target_id") or "").strip() or get_active_target_id(str(t["profile_id"]))
+        for t in tasks[:10]
+    }
+    discovered_targets: dict[str, str] = {}
+
     def _run_one_window_task(task: dict[str, Any]) -> dict[str, Any]:
         pid = str(task["profile_id"])
         prof = _hook("_profile_brief", _profile_brief)(pid)
         if not prof:
             return {"profile_id": pid, "ok": False, "error": "窗口不存在"}
+        if pid in launch_errors:
+            return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "error": f"启动窗口失败：{launch_errors[pid]}"}
         if _is_cancelled():
             return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
         steps_done: list[str] = []
         last_u: str | None = None
+        eff_tid = initial_targets.get(pid, "")
         try:
             pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
             live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
@@ -391,23 +411,37 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
                 if _is_cancelled():
                     return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 u = _validate_agent_navigation_url(str(task["url"]))
-                nav_res = cdp.navigate(pdir, u, wait_until="domcontentloaded", timeout=20.0)
+                nav_kw: dict[str, Any] = {"wait_until": "domcontentloaded", "timeout": 20.0}
+                if eff_tid:
+                    nav_kw["target_id"] = eff_tid
+                nav_res = cdp.navigate(pdir, u, **nav_kw)
                 if nav_res.get("target_id"):
-                    live_view.live_manager.sync_active_target(pid, str(nav_res["target_id"]))
+                    eff_tid = str(nav_res["target_id"])
+                    discovered_targets[pid] = eff_tid
+                    live_view.live_manager.sync_active_target(pid, eff_tid)
                 time.sleep(0.3)
                 last_u = u
                 steps_done.append(f"打开 {u}")
-            if task.get("autofill"):
+            if coerce_bool(task.get("autofill"), False):
                 if _is_cancelled():
                     return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
-                af = vault.autofill_primary_profile(pid, str(pdir), speed=1.2)
+                af_kw: dict[str, Any] = {"speed": 1.2}
+                if eff_tid:
+                    af_kw["target_id"] = eff_tid
+                af = vault.autofill_primary_profile(pid, str(pdir), **af_kw)
                 steps_done.append("填入 " + "/".join(af.get("filled_fields") or ["账密"]))
             task_mode = parse_request_input_mode(task, default=batch_mode)
             if task.get("click_selector"):
                 if _is_cancelled():
                     return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 csel = str(task["click_selector"]).strip()
-                click_res = cdp.click(pdir, selector=csel, humanize_input=task_mode, speed=1.1)
+                click_kw: dict[str, Any] = {"selector": csel, "humanize_input": task_mode, "speed": 1.1}
+                if eff_tid:
+                    click_kw["target_id"] = eff_tid
+                click_res = cdp.click(pdir, **click_kw)
+                if click_res.get("target_id"):
+                    eff_tid = str(click_res["target_id"])
+                    discovered_targets[pid] = eff_tid
                 used_human = bool(click_res.get("humanized", True))
                 time.sleep(0.25 if used_human else 0.05)
                 steps_done.append(f"{'拟人' if used_human else '快速'}点击 {csel}")
@@ -415,30 +449,41 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
                 if _is_cancelled():
                     return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 txt = str(task["text"])
-                type_res = social_accounts.paste_as_human_typing(
-                    str(pdir),
-                    txt,
-                    selector=str(task.get("selector") or ""),
-                    clear=bool(task.get("clear", False)),
-                    submit=False,
-                    speed=1.25,
-                    humanize_input=task_mode,
-                )
+                type_kw: dict[str, Any] = {
+                    "selector": str(task.get("selector") or ""),
+                    "clear": coerce_bool(task.get("clear"), False),
+                    "submit": False,
+                    "speed": 1.25,
+                    "humanize_input": task_mode,
+                }
+                if eff_tid:
+                    type_kw["target_id"] = eff_tid
+                type_res = social_accounts.paste_as_human_typing(str(pdir), txt, **type_kw)
+                if type_res.get("target_id"):
+                    eff_tid = str(type_res["target_id"])
+                    discovered_targets[pid] = eff_tid
                 used_human = bool(type_res.get("humanized", True))
                 steps_done.append(f"{'拟人' if used_human else '快速'}输入「{txt[:28]}{'…' if len(txt) > 28 else ''}」")
             if task.get("scroll_y") is not None:
                 if _is_cancelled():
                     return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
-                dy = float(task["scroll_y"])
-                cdp.scroll(pdir, delta_y=dy, humanize_input=task_mode, speed=1.15)
+                dy = coerce_float(task["scroll_y"], 520.0)
+                scroll_kw: dict[str, Any] = {"delta_y": dy, "humanize_input": task_mode, "speed": 1.15}
+                if eff_tid:
+                    scroll_kw["target_id"] = eff_tid
+                cdp.scroll(pdir, **scroll_kw)
                 steps_done.append(f"滑动 {int(dy)}px")
             if task.get("key"):
                 if _is_cancelled():
                     return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 k_val = str(task["key"])
-                cdp.press_key(pdir, k_val, humanize_input=task_mode, speed=1.15)
+                press_kw: dict[str, Any] = {"humanize_input": task_mode, "speed": 1.15}
+                if eff_tid:
+                    press_kw["target_id"] = eff_tid
+                cdp.press_key(pdir, k_val, **press_kw)
                 steps_done.append(f"按键 {k_val}")
-            snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+            cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
+            snap = cap_fn(pid, target_id=eff_tid) if eff_tid else cap_fn(pid)
             cur = live_view.live_manager.get_last_cursor(pid)
             action_note = " → ".join(steps_done) or "窗口就绪"
             _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=action_note, last_url=last_u)
@@ -464,6 +509,8 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
 
     with ThreadPoolExecutor(max_workers=min(6, max(1, len(tasks)))) as pool:
         results = list(pool.map(_run_one_window_task, tasks[:10]))
+    for pid_k, tid_v in discovered_targets.items():
+        remember_active_target_id(pid_k, tid_v)
 
     frames = []
     cursors_map: dict[str, Any] = {}
