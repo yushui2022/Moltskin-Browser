@@ -79,7 +79,11 @@ def _build_anthropic_request_payload(
         if role == "assistant":
             replay = msg.get("_anthropic_context")
             if replay and replay["source"] == source:
-                conv.append({"role": "assistant", "content": list(replay["blocks"])})
+                replay_blocks = list(replay["blocks"])
+                if conv and conv[-1]["role"] == "assistant":
+                    conv[-1]["content"].extend(replay_blocks)
+                else:
+                    conv.append({"role": "assistant", "content": replay_blocks})
                 continue
             blocks: list[dict[str, Any]] = []
             if msg.get("content"):
@@ -249,6 +253,7 @@ def _stream_anthropic_messages(
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_map: dict[int, dict[str, str]] = {}
+    seeded_tool_args: set[int] = set()
     usage_in = 0
     usage_out = 0
     non_sse_lines: list[str] = []
@@ -293,6 +298,7 @@ def _stream_anthropic_messages(
         content_parts.clear()
         reasoning_parts.clear()
         tool_map.clear()
+        seeded_tool_args.clear()
         usage_in = 0
         usage_out = 0
         non_sse_lines.clear()
@@ -360,11 +366,14 @@ def _stream_anthropic_messages(
                                 cb = chunk.get("content_block") or {}
                                 context.blocks[idx] = dict(cb)
                                 if cb.get("type") == "tool_use":
+                                    has_seed = bool(cb.get("input"))
                                     tool_map[idx] = {
                                         "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
                                         "name": str(cb.get("name") or ""),
-                                        "arguments": json.dumps(cb["input"], ensure_ascii=False) if cb.get("input") else "",
+                                        "arguments": json.dumps(cb["input"], ensure_ascii=False) if has_seed else "",
                                     }
+                                    if has_seed:
+                                        seeded_tool_args.add(idx)
                             elif ev_type == "content_block_delta":
                                 idx = int(chunk.get("index", 0))
                                 delta = chunk.get("delta") or {}
@@ -377,6 +386,9 @@ def _stream_anthropic_messages(
                                     reasoning_parts.append(delta["thinking"])
                                     yield {"type": "reasoning", "delta": delta["thinking"]}
                                 elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
+                                    if idx in seeded_tool_args:
+                                        tool_map[idx]["arguments"] = ""
+                                        seeded_tool_args.discard(idx)
                                     tool_map[idx]["arguments"] += delta["partial_json"]
                             elif ev_type == "message_stop":
                                 break
@@ -496,12 +508,16 @@ def stream_deepseek_completion(
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_map: dict[int, dict[str, str]] = {}
+    slot_by_raw_idx: dict[int, int] = {}
+    slot_order: dict[int, tuple[int, int]] = {}
+    collision_seq_by_raw: dict[int, int] = {}
+    last_tool_slot: int | None = None
     usage_in = 0
     usage_out = 0
     non_sse_lines: list[str] = []
 
     def _consume_openai_chunk(chunk: Any) -> Iterator[dict[str, Any]]:
-        nonlocal usage_in, usage_out
+        nonlocal usage_in, usage_out, last_tool_slot
         err_msg = _extract_api_error_message(chunk)
         if err_msg:
             raise AgentError(f"{prov_name} 接口返回错误：{err_msg}")
@@ -533,30 +549,78 @@ def stream_deepseek_completion(
             content_parts.append(c_delta)
             yield {"type": "text", "delta": c_delta}
 
-        for tc_pos, tc in enumerate(delta.get("tool_calls") or []):
-            if not isinstance(tc, dict):
-                continue
+        delta_tcs = [tc for tc in (delta.get("tool_calls") or []) if isinstance(tc, dict)]
+        for tc_pos, tc in enumerate(delta_tcs):
             raw_idx = tc.get("index")
-            if raw_idx is not None:
-                idx = int(raw_idx)
-            elif tc.get("id"):
-                existing_idx = next((k for k, v in tool_map.items() if v.get("id") == str(tc["id"])), None)
-                idx = existing_idx if existing_idx is not None else len(tool_map)
+            raw_i = int(raw_idx) if raw_idx is not None else None
+            tc_id = str(tc.get("id") or "").strip()
+
+            if tc_id:
+                existing_slot = next((k for k, v in tool_map.items() if v.get("id") == tc_id), None)
+                if existing_slot is not None:
+                    idx = existing_slot
+                elif raw_i is not None:
+                    mapped = slot_by_raw_idx.get(raw_i)
+                    if mapped is not None and not tool_map[mapped].get("id"):
+                        idx = mapped
+                    else:
+                        # Gemini / Ollama / relays may emit parallel tool calls all with index=0
+                        # and distinct IDs; allocate a fresh slot instead of merging them.
+                        idx = len(tool_map)
+                        seq = collision_seq_by_raw.get(raw_i, 0)
+                        collision_seq_by_raw[raw_i] = seq + 1
+                        slot_by_raw_idx[raw_i] = idx
+                        slot_order[idx] = (raw_i, seq)
+                else:
+                    idx = len(tool_map)
+                    slot_order[idx] = (idx, 0)
+            elif raw_i is not None:
+                if raw_i in slot_by_raw_idx:
+                    idx = slot_by_raw_idx[raw_i]
+                else:
+                    idx = len(tool_map)
+                    seq = collision_seq_by_raw.get(raw_i, 0)
+                    collision_seq_by_raw[raw_i] = seq + 1
+                    slot_by_raw_idx[raw_i] = idx
+                    slot_order[idx] = (raw_i, seq)
+            elif len(delta_tcs) == 1 and last_tool_slot is not None:
+                idx = last_tool_slot
             else:
                 idx = tc_pos
+                slot_order.setdefault(idx, (idx, 0))
+
+            last_tool_slot = idx
             chat_context.add_tool_delta(idx, tc)
             entry = tool_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-            if tc.get("id"):
-                entry["id"] = str(tc["id"])
+            if tc_id:
+                entry["id"] = tc_id
             fn = tc.get("function") or {}
             if isinstance(fn, dict):
-                if fn.get("name"):
-                    entry["name"] += str(fn["name"])
+                incoming_name = fn.get("name")
+                if isinstance(incoming_name, str) and incoming_name:
+                    if not entry["name"]:
+                        entry["name"] = incoming_name
+                    elif incoming_name == entry["name"] or entry["arguments"]:
+                        # Gateways like DashScope/GLM/Ollama often repeat the full tool name
+                        # on subsequent chunks; avoid concatenating it into `foo` + `foo`.
+                        pass
+                    else:
+                        entry["name"] += incoming_name
                 raw_args = fn.get("arguments")
                 if isinstance(raw_args, dict):
                     entry["arguments"] = json.dumps(raw_args, ensure_ascii=False)
-                elif raw_args:
-                    entry["arguments"] += str(raw_args)
+                elif isinstance(raw_args, str) and raw_args:
+                    if (
+                        entry["arguments"]
+                        and raw_args == entry["arguments"]
+                        and entry["arguments"].lstrip().startswith("{")
+                    ):
+                        try:
+                            json.loads(entry["arguments"])
+                        except ValueError:
+                            entry["arguments"] += raw_args
+                    else:
+                        entry["arguments"] += raw_args
 
     def _consume_sse_lines(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
         for line in lines:
@@ -584,6 +648,10 @@ def stream_deepseek_completion(
         content_parts.clear()
         reasoning_parts.clear()
         tool_map.clear()
+        slot_by_raw_idx.clear()
+        slot_order.clear()
+        collision_seq_by_raw.clear()
+        last_tool_slot = None
         usage_in = 0
         usage_out = 0
         non_sse_lines.clear()
@@ -701,8 +769,9 @@ def stream_deepseek_completion(
             if parsed_fb is not None:
                 yield from _consume_openai_chunk(parsed_fb)
 
+    ordered_slots = sorted(tool_map, key=lambda s: slot_order.get(s, (s, 0)))
     tool_calls_out: list[dict[str, Any]] = []
-    for idx in sorted(tool_map):
+    for idx in ordered_slots:
         item = tool_map[idx]
         tool_calls_out.append(
             {
@@ -734,6 +803,6 @@ def stream_deepseek_completion(
         usage_in or _estimate_tokens(clean_messages),
         usage_out or _estimate_tokens(assistant_msg),
     )
-    chat_context.attach(assistant_msg, target, sorted(tool_map), reasoning_parts)
+    chat_context.attach(assistant_msg, target, ordered_slots, reasoning_parts)
     yield {"type": "_assistant_done", "message": assistant_msg}
 

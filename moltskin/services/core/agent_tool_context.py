@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 
 LIVE_FIELDS = frozenset({"_responses", "_chat_context", "_anthropic_context"})
+
+
+def _requires_reasoning_content(model_name: str) -> bool:
+    leaf = (model_name or "").strip().lower().rsplit("/", 1)[-1]
+    return (
+        "reasoner" in leaf
+        or leaf.startswith(("deepseek-r1", "deepseek-v3.2", "deepseek-v4"))
+        or bool(re.match(r"^kimi-k(?:2\.[5-9]|2-thinking|3)(?:[.-]|$)", leaf))
+    )
 
 
 def source_key(target: dict[str, str]) -> tuple[str, str, str]:
@@ -78,8 +88,11 @@ class ChatToolContext:
         fields: dict[str, Any] = {key: "".join(parts) for key, parts in self._parts.items()}
         if self._details:
             fields["reasoning_details"] = self._details
-        if reasoning_parts and target["model"] == "deepseek-reasoner":
-            fields.setdefault("reasoning_content", "".join(reasoning_parts))
+        if _requires_reasoning_content(target["model"]):
+            if reasoning_parts:
+                fields.setdefault("reasoning_content", "".join(reasoning_parts))
+            elif message.get("tool_calls"):
+                fields.setdefault("reasoning_content", "")
         signatures = {
             call["id"]: self._signatures[idx]
             for idx, call in zip(call_indices, message.get("tool_calls", []))
@@ -114,4 +127,9 @@ class AnthropicToolContext:
             except ValueError:
                 return
             self.blocks[index]["id"] = call["id"]
-        message["_anthropic_context"] = {"source": source, "blocks": [self.blocks[i] for i in sorted(self.blocks)]}
+        blocks = [
+            self.blocks[i]
+            for i in sorted(self.blocks)
+            if not (self.blocks[i].get("type") == "text" and not str(self.blocks[i].get("text") or ""))
+        ]
+        message["_anthropic_context"] = {"source": source, "blocks": blocks}

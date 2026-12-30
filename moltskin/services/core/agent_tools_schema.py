@@ -206,7 +206,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     "title": {"type": "string", "description": "数据表标题 / 导出文件名前缀，例如 Amazon_Kitchen_BestSellers"},
                     "rows": {
                         "type": "array",
-                        "items": {"type": "object"},
+                        "items": {"type": "object", "additionalProperties": True},
                         "description": "结构化数据行列表，每行是一个键值对字典（列名 -> 值）",
                     },
                     "summary": {"type": "string", "description": "可选：数据来源或简要说明"},

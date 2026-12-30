@@ -30,6 +30,7 @@ from .agent_tools import (
     _apply_draft_overrides,
     _capture_preview_jpeg,
     _filter_calls_by_selected_profiles,
+    _needs_confirmation,
     is_local_llm_url,
 )
 from .agent_tools.common import _hook
@@ -878,8 +879,24 @@ class _AgentSessionMixin:
                     for i, tc in enumerate(calls_to_run)
                 }
             else:
-                lead_cid = str(calls_to_run[0].get("id") or "call_0") if calls_to_run else ""
-                approved_cids = {lead_cid} if lead_cid else set()
+                approved_cids = set()
+                trusted_after = sess.approved_profiles_in_turn | sess.approved_profiles_in_session
+                for i, tc in enumerate(calls_to_run):
+                    cid = str(tc.get("id") or f"call_{i}")
+                    fn = tc.get("function") or {}
+                    t_name = str(fn.get("name") or "")
+                    try:
+                        raw_a = fn.get("arguments") or "{}"
+                        t_args = json.loads(raw_a) if isinstance(raw_a, str) else dict(raw_a)
+                        if not isinstance(t_args, dict):
+                            t_args = {}
+                    except Exception:  # noqa: BLE001
+                        t_args = {}
+                    gate = _needs_confirmation(eff_mode, t_name, t_args, trusted_after)
+                    if i == 0 or gate in (None, "account"):
+                        approved_cids.add(cid)
+                    else:
+                        break
 
             yield _sse({
                 "type": "confirm_resolved",
