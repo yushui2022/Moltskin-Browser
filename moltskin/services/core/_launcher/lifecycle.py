@@ -403,6 +403,12 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
         recover_exit(session, "PROCESS_GONE", "进程已退出")
     elif session_alive(session):
         profile_dir = Path(session["user_data_dir"])
+        try:
+            from .. import cdp_dialogs
+
+            cdp_dialogs.stop_watcher(profile_dir)
+        except Exception:
+            pass
         cdp_deadline = time.monotonic() + (6.0 if retry_snapshot else 3.5)
         ep_timeout = 2.0 if was_starting else 0.25
         cdp_state = {"available": True}

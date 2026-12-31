@@ -117,13 +117,13 @@ def _resolve_cli_input_mode(args: argparse.Namespace) -> InputMode:
 
 def _cmd_run(args: argparse.Namespace) -> int:
     if args.code is not None:
-        code = args.code
+        code = args.code.lstrip("\ufeff")
     elif args.file:
-        code = Path(args.file).read_text(encoding="utf-8")
+        code = Path(args.file).read_text(encoding="utf-8-sig")
     else:
         if sys.stdin.isatty():
             print("Reading script from stdin (or pass -c CODE / -f FILE). Use Ctrl-D to run.", file=sys.stderr)
-        code = sys.stdin.read()
+        code = sys.stdin.read().lstrip("\ufeff")
 
     if not code.strip():
         print("No script provided on stdin.", file=sys.stderr)
@@ -403,9 +403,9 @@ def _cmd_social(args: argparse.Namespace) -> int:
 
         if action == "batch":
             raw_json = (
-                Path(args.file).expanduser().read_text(encoding="utf-8")
+                Path(args.file).expanduser().read_text(encoding="utf-8-sig")
                 if args.file and args.file != "-"
-                else sys.stdin.read()
+                else sys.stdin.read().lstrip("\ufeff")
             )
             if not raw_json.strip():
                 raise ValueError("Provide a JSON array of items via --file or stdin.")

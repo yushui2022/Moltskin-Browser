@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-from .. import frame_controls
+from .. import cdp_dialogs, frame_controls
 from ..cdp_common import CDPError, _navigation_attempt, _resolve_target_iife
 from .runner import (
     attach_page,
@@ -16,6 +16,7 @@ from .runner import (
     eval_isolated,
     frame_op,
     page_targets,
+    profile_dir,
     resolve_page_target,
     send_async,
     set_deadline,
@@ -371,12 +372,36 @@ def navigate_history_op(
 
 
 def handle_dialog_op(*, accept: bool = True, prompt_text: str = "", target_id: str = ""):
-    sid, target = yield attach_page(target_id, activate=True)
+    pdir = yield profile_dir()
+    resolved_tid = str(target_id or "").strip()
+    if pdir and cdp_dialogs.has_watcher(pdir):
+        if not resolved_tid:
+            resolved_tid = cdp_dialogs.first_pending_target(pdir)
+        if not resolved_tid:
+            try:
+                target = yield resolve_page_target("", create_if_empty=False)
+                resolved_tid = str(target.get("target_id") or "")
+            except CDPError:
+                resolved_tid = ""
+        if resolved_tid:
+            handled = cdp_dialogs.handle_pending(
+                pdir,
+                resolved_tid,
+                accept=bool(accept),
+                prompt_text=str(prompt_text or ""),
+            )
+            if handled is not None:
+                return handled
+    # Never activate=True here: Emulation.setFocusEmulationEnabled hangs on a frozen renderer
+    # when a modal dialog is already blocking the main thread (Issue #386).
+    sid, target = yield attach_page(resolved_tid or target_id, activate=False)
     yield call(
         "Page.handleJavaScriptDialog",
         {"accept": bool(accept), "promptText": str(prompt_text or "")},
         session_id=sid,
     )
+    if pdir:
+        cdp_dialogs.mark_closed(pdir, target["target_id"])
     return {"target_id": target["target_id"], "handled": True, "accept": bool(accept)}
 
 

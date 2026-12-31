@@ -297,11 +297,11 @@ def _call_social_calendar(fn: Callable[[], Any]) -> Any:
 
 def _read_text_arg(inline: str | None, file_path: str | None, *, allow_stdin: bool = False) -> str:
     if inline is not None:
-        return inline
+        return inline.lstrip("\ufeff")
     if file_path:
-        return Path(file_path).expanduser().read_text(encoding="utf-8")
+        return Path(file_path).expanduser().read_text(encoding="utf-8-sig")
     if allow_stdin and not sys.stdin.isatty():
-        return sys.stdin.read()
+        return sys.stdin.read().lstrip("\ufeff")
     return ""
 
 
