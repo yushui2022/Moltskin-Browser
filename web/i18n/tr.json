@@ -6095,7 +6095,9 @@
     "仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS、SSH": "Yalnızca HTTP, HTTPS, SOCKS5, SOCKS5-TLS ve SSH desteklenir",
     "SSH 批量导入需包含用户名与密码（私钥认证请单条添加）": "Toplu SSH içe aktarma kullanıcı adı ve parola gerektirir (anahtar doğrulaması için tek tek ekleyin)",
     "跨系统环境提示": "Çapraz İşletim Sistemi Profili Uyarısı",
-    "当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。": "Hedef işletim sistemi bu ana makineden farklı. Ana makinede hedef sistemin yerel tescilli yazı tipleri ve grafik yığını bulunmadığından Pixelscan ve iphey gibi katı algılayıcılar uyumsuzluk tespit edebilir. Yüksek riskli hesaplar için ana makineyle aynı yerel işletim sistemi profilini kullanın."
+    "当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。": "Hedef işletim sistemi bu ana makineden farklı. Ana makinede hedef sistemin yerel tescilli yazı tipleri ve grafik yığını bulunmadığından Pixelscan ve iphey gibi katı algılayıcılar uyumsuzluk tespit edebilir. Yüksek riskli hesaplar için ana makineyle aynı yerel işletim sistemi profilini kullanın.",
+    "专属前置地址（如 http://127.0.0.1:7898 或 ssh://user:pass@host:22）": "Özel ön proxy adresi (örn. http://127.0.0.1:7898 veya ssh://user:pass@host:22)",
+    "专属前置地址（如 http://127.0.0.1:7898 或 ssh://user:pass@host:22，留空沿用全局）": "Ön proxy URL'si (örn. http://127.0.0.1:7898 veya ssh://user:pass@host:22; boşsa genel)"
   },
   "tpl": [
     [
