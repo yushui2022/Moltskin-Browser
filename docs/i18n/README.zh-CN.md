@@ -16,14 +16,11 @@
 </p>
 
 <p>
-  <a href="https://moltskin.org/zh/"><img src="https://img.shields.io/badge/官网-moltskin.org-10b981?style=flat-square" alt="官方网站"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.21"><img src="https://img.shields.io/badge/版本-v1.0.21-2563eb?style=flat-square" alt="v1.0.21"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/github/downloads/yushui2022/Moltskin-Browser/total?style=flat-square&amp;label=%E4%B8%8B%E8%BD%BD%E9%87%8F&amp;color=brightgreen" alt="GitHub 下载量"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
-  <a href="https://discord.gg/KaRR3RXVB"><img src="https://img.shields.io/badge/Discord-加入社区-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord 社区"></a>
-  <a href="https://linux.do"><img src="https://img.shields.io/badge/开源社区-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
 <p>

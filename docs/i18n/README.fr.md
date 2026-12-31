@@ -16,14 +16,11 @@
 </p>
 
 <p>
-  <a href="https://moltskin.org/en/"><img src="https://img.shields.io/badge/Website-moltskin.org-10b981?style=flat-square" alt="Site officiel"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.21"><img src="https://img.shields.io/badge/Release-v1.0.21-2563eb?style=flat-square" alt="Version v1.0.21"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/github/downloads/yushui2022/Moltskin-Browser/total?style=flat-square&amp;label=T%C3%A9l%C3%A9chargements&amp;color=brightgreen" alt="Téléchargements GitHub"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="Systèmes">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="Licence MIT"></a>
-  <a href="https://discord.gg/KaRR3RXVB"><img src="https://img.shields.io/badge/Discord-Rejoindre-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Communauté Discord"></a>
-  <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
 <p>
