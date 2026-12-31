@@ -1,6 +1,6 @@
 # Moltskin Browser
 
-> Open-source anti-detect fingerprint browser built on patched Chromium `159.0.8154.113` (`10` orthogonal C++ patches, `41/41` native capability probes) with per-profile HTTP/SOCKS5 proxy bridging, encrypted credential/2FA vault, `moltskin-browser` batch CLI, and `moltskin-mcp` server (`74` structured MCP tools) for Antigravity, Claude Code, OpenAI Codex, Cursor, and Playwright.
+> Open-source anti-detect fingerprint browser built on patched Chromium `159.0.8154.113` (`10` orthogonal C++ patches, `41/41` native capability probes) with per-profile HTTP/SOCKS5 proxy bridging, encrypted credential/2FA vault, `moltskin-browser` batch CLI, and `moltskin-mcp` server (`75` structured MCP tools) for Antigravity, Claude Code, OpenAI Codex, Cursor, and Playwright.
 
 ## Quick Routing for AI Coding Agents
 
@@ -18,6 +18,6 @@
 - [skills/moltskin-browser/SKILL.md](skills/moltskin-browser/SKILL.md): Agent Skill specification for `moltskin-browser` CLI heredocs, `@N` persistent snapshot refs, hidden file uploads, and Social Ops commands.
 - [docs/KERNEL_STANDALONE.md](docs/KERNEL_STANDALONE.md): Zero-panel, zero-daemon standalone Chromium 159 kernel downloads (macOS/Windows/Linux), `moltskin kernel-args` generator, and complete `--moltskin-*` CLI flag reference (Chinese: [docs/i18n/KERNEL_STANDALONE.zh-CN.md](docs/i18n/KERNEL_STANDALONE.zh-CN.md)).
 - [docs/cli-reference.md](docs/cli-reference.md): Complete reference for `moltskin`, `moltskin-browser` (15 subcommands), and 11 built-in platform adapters (185 actions).
-- [docs/API.md](docs/API.md): Local FastAPI REST endpoints (`127.0.0.1:8765/api/v1/*`), scoped token RBAC, and all 74 `moltskin-mcp` tools.
+- [docs/API.md](docs/API.md): Local FastAPI REST endpoints (`127.0.0.1:8765/api/v1/*`), scoped token RBAC, and all 75 `moltskin-mcp` tools.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 3-layer architecture (Patched Chromium C++ kernel, local FastAPI/CDP runtime, Open-Core plugins & site adapters).
 - [AGENTS.md](AGENTS.md): Repository contributor architecture, C++ patch rules, and release/CI verification SOP.

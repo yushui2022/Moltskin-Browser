@@ -210,10 +210,25 @@ def _schedule_mode(mode: str, run_at: str, run_times: list[str] | None) -> str:
 
 
 def _schedule_task_config(
-    run_at: str, run_times: list[str] | None, agent_prompt: str, post_action: str
+    run_at: str,
+    run_times: list[str] | None,
+    agent_prompt: str,
+    post_action: str,
+    retry_max_attempts: int | None = None,
+    retry_delay_minutes: int | None = None,
 ) -> dict[str, Any]:
-    supplied = {"run_at": run_at, "run_times": run_times, "agent_prompt": agent_prompt, "post_action": post_action}
-    return {k: v for k, v in supplied.items() if v}
+    supplied: dict[str, Any] = {
+        "run_at": run_at,
+        "run_times": run_times,
+        "agent_prompt": agent_prompt,
+        "post_action": post_action,
+    }
+    cfg = {k: v for k, v in supplied.items() if v}
+    if retry_max_attempts is not None:
+        cfg["retry_max_attempts"] = int(retry_max_attempts)
+    if retry_delay_minutes is not None:
+        cfg["retry_delay_minutes"] = int(retry_delay_minutes)
+    return cfg
 
 
 @mcp.tool()
@@ -230,12 +245,16 @@ def create_schedule(
     interval_minutes: int = 60,
     agent_prompt: str = "",
     post_action: Literal["", "hibernate", "keep", "stop"] = "",
+    retry_max_attempts: int | None = None,
+    retry_delay_minutes: int | None = None,
 ) -> dict[str, Any]:
     """Create a scheduled task.
 
     - `action`: launch|stop|hibernate|warmup|proxy_check|ai_agent (`ai_agent` needs `agent_prompt` and an admin token).
     - `mode`: `daily` (`time_of_day`), `multi_time` (`run_times`, e.g. `["09:00", "21:00"]`), `interval`
       (`interval_minutes`), or `once` (`run_at`, future local time `YYYY-MM-DDTHH:MM`).
+    - `retry_max_attempts`: optional automatic retry count on failure (0-10; 0 disables retries).
+    - `retry_delay_minutes`: optional retry interval in minutes (1-1440; default 5).
     - `target_type`: all|group|ids. External agents must use `ids`.
     """
     return _mcp_facade_attr("_request", _request)(
@@ -250,7 +269,14 @@ def create_schedule(
             "target_ids": target_ids or [],
             "mode": _schedule_mode(mode, run_at, run_times) or "daily",
             "interval_minutes": interval_minutes,
-            "task_config": _schedule_task_config(run_at, run_times, agent_prompt, post_action),
+            "task_config": _schedule_task_config(
+                run_at,
+                run_times,
+                agent_prompt,
+                post_action,
+                retry_max_attempts=retry_max_attempts,
+                retry_delay_minutes=retry_delay_minutes,
+            ),
         },
     )
 
@@ -269,10 +295,13 @@ def update_schedule(
     target_ids: list[str] | None = None,
     agent_prompt: str = "",
     post_action: Literal["", "hibernate", "keep", "stop"] = "",
+    retry_max_attempts: int | None = None,
+    retry_delay_minutes: int | None = None,
 ) -> dict[str, Any]:
     """Edit, pause (`enabled=False`) or resume (`enabled=True`) a scheduled task; omitted fields stay unchanged.
 
     To run a finished `once` task again, pass a new `run_at` together with `enabled=True`.
+    Pass `retry_max_attempts` (0-10) and `retry_delay_minutes` (1-1440) to configure automatic failure retries.
     """
     fields: dict[str, Any] = {
         "name": name,
@@ -280,7 +309,14 @@ def update_schedule(
         "time_of_day": time_of_day,
         "weekdays": weekdays,
         "interval_minutes": interval_minutes,
-        "task_config": _schedule_task_config(run_at, run_times, agent_prompt, post_action),
+        "task_config": _schedule_task_config(
+            run_at,
+            run_times,
+            agent_prompt,
+            post_action,
+            retry_max_attempts=retry_max_attempts,
+            retry_delay_minutes=retry_delay_minutes,
+        ),
     }
     payload = {k: v for k, v in fields.items() if v}
     if target_ids:
@@ -288,6 +324,32 @@ def update_schedule(
     if enabled is not None:
         payload["enabled"] = enabled
     return _mcp_facade_attr("_request", _request)("PATCH", f"/schedules/{schedule_id}", json=payload)
+
+
+@mcp.tool(annotations=_RO)
+def list_activity_logs(
+    limit: int = 30,
+    page: int = 1,
+    action: str = "",
+    target_id: str = "",
+    keyword: str = "",
+    only_errors: bool = False,
+) -> list[dict[str, Any]]:
+    """Read activity/audit logs with automatic redaction of passwords, keys, cookies, OTP codes, and URL credentials/tokens."""
+    params: dict[str, Any] = {
+        "page": max(1, int(page)),
+        "page_size": max(1, min(int(limit), 100)),
+        "redact": True,
+    }
+    if action.strip():
+        params["action"] = action.strip()
+    if target_id.strip():
+        params["target_id"] = target_id.strip()
+    if keyword.strip():
+        params["q"] = keyword.strip()
+    if only_errors:
+        params["only_errors"] = True
+    return _mcp_facade_attr("_request", _request)("GET", "/logs", params=params)
 
 
 @mcp.tool(annotations=_DESTRUCTIVE)

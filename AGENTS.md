@@ -37,7 +37,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         ├── chromium.py              Chromium 启动参数与 43 项能力校验
         ├── chromium_presets.py      一键生成自洽真实 Chromium 指纹画像
         ├── cdp_ops/                 Sans-I/O 共享 CDP 操作引擎（同步 cdp.py / 异步 cdp_async.py）
-        ├── mcp_server.py            74 个结构化 MCP 工具服务端
+        ├── mcp_server.py            75 个结构化 MCP 工具服务端
         ├── proxy_bridge.py          每环境 asyncio 本地代理桥（HTTP/HTTPS/SOCKS5 认证）
         ├── proxy_checker.py         自研代理连通性与出口地区探测
         ├── workbench_location.py    离线 MaxMind MMDB 公网 IP 定位解析

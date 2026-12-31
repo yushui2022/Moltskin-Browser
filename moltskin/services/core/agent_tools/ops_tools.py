@@ -379,6 +379,17 @@ def _schedule_fields_from_args(args: dict[str, Any], *, current_mode: str = "") 
         tcfg["post_action"] = post
     if "agent_prompt" in given:
         tcfg["agent_prompt"] = str(given["agent_prompt"])
+    if "retry_max_attempts" in given:
+        tcfg["retry_max_attempts"] = coerce_int(
+            given["retry_max_attempts"], 0, min_val=0, max_val=scheduler.MAX_RETRY_ATTEMPTS
+        )
+    if "retry_delay_minutes" in given:
+        tcfg["retry_delay_minutes"] = coerce_int(
+            given["retry_delay_minutes"],
+            scheduler.DEFAULT_RETRY_DELAY_MINUTES,
+            min_val=1,
+            max_val=scheduler.MAX_RETRY_DELAY_MINUTES,
+        )
     if "target_ids" in given:
         raw_ids = given["target_ids"] if isinstance(given["target_ids"], list) else [given["target_ids"]]
         ids = list(dict.fromkeys(resolve_profile_ref(x) for x in raw_ids))
@@ -408,8 +419,13 @@ def _schedule_trigger_text(sch: dict[str, Any]) -> str:
 
 def _schedule_brief(sch: dict[str, Any]) -> dict[str, Any]:
     """Model-facing view: enough to pick and edit a schedule, without webhook URLs or form text."""
+    from .. import log_redaction
+
     cfg = sch["task_config"]
-    return {
+    last_res = sch.get("last_result") or {}
+    raw_errs = last_res.get("errors") if isinstance(last_res.get("errors"), list) else []
+    rstate = sch.get("retry_state") or None
+    out: dict[str, Any] = {
         "schedule_id": sch["id"],
         "name": sch["name"],
         "action": sch["action"],
@@ -419,12 +435,19 @@ def _schedule_brief(sch: dict[str, Any]) -> dict[str, Any]:
         "target_ids": sch["target_ids"],
         "agent_prompt": cfg["agent_prompt"],
         "post_action": cfg["post_action"],
+        "retry_max_attempts": int(cfg.get("retry_max_attempts") or 0),
+        "retry_delay_minutes": int(cfg.get("retry_delay_minutes") or scheduler.DEFAULT_RETRY_DELAY_MINUTES),
         "enabled": sch["enabled"],
         "running": sch["running"],
         "next_run_at": sch["next_run_at"],
         "last_run_at": sch["last_run_at"],
-        "last_result": str((sch["last_result"] or {}).get("summary") or ""),
+        "last_result": log_redaction.redact_log_text(str(last_res.get("summary") or "")),
     }
+    if raw_errs:
+        out["last_errors"] = [log_redaction.redact_log_text(str(e)) for e in raw_errs[:5]]
+    if isinstance(rstate, dict) and rstate.get("next_at"):
+        out["retry_state"] = log_redaction.redact_log_value(rstate)
+    return out
 
 
 def _tool_create_recurring_schedule(args: dict[str, Any]) -> dict[str, Any]:
@@ -501,6 +524,56 @@ def _tool_manage_schedule(args: dict[str, Any]) -> dict[str, Any]:
     return {"result": _schedule_brief(row), "summary": summary, "preview_image": None, "card": None}
 
 
+def _tool_read_activity_logs(args: dict[str, Any]) -> dict[str, Any]:
+    from ...routers import sessions_logs
+
+    action = str(args.get("action") or "").strip()
+    raw_target = str(args.get("target_id") or "").strip()
+    target_id = raw_target
+    if raw_target and not raw_target.startswith(("sch_", "px_", "grp_", "vt_", "ext_", "sess_")):
+        resolved = resolve_profile_ref(raw_target)
+        if resolved:
+            target_id = resolved
+    keyword = str(args.get("keyword") or "").strip()
+    only_errors = coerce_bool(args.get("only_errors"), False)
+    limit = coerce_int(args.get("limit"), 30, min_val=1, max_val=100)
+    offset = coerce_int(args.get("offset"), 0, min_val=0, max_val=10000)
+
+    total, rows = sessions_logs.query_activity_logs(
+        limit=limit,
+        offset=offset,
+        action=action,
+        target_id=target_id,
+        keyword=keyword,
+        only_errors=only_errors,
+        redact=True,
+        parse_detail=True,
+        include_target_name=True,
+        max_detail_chars=4000,
+    )
+    filters = [
+        f"action={action}" if action else "",
+        f"target={target_id}" if target_id else "",
+        f"keyword={keyword}" if keyword else "",
+        "仅失败/报错" if only_errors else "",
+    ]
+    filter_hint = " · ".join(f for f in filters if f)
+    summary = f"读取到 {len(rows)}/{total} 条操作日志（敏感信息已脱敏）" + (f" [{filter_hint}]" if filter_hint else "")
+    return {
+        "result": {
+            "total": total,
+            "count": len(rows),
+            "offset": offset,
+            "has_more": (offset + len(rows)) < total,
+            "redacted": True,
+            "logs": rows,
+        },
+        "summary": summary,
+        "preview_image": None,
+        "card": None,
+    }
+
+
 def _tool_export_data_table(args: dict[str, Any]) -> dict[str, Any]:
     title = str(args.get("title") or "Moltskin 数据表").strip()[:80]
     raw_rows = args.get("rows") if isinstance(args.get("rows"), list) else []
@@ -546,5 +619,6 @@ HANDLERS = {
     "create_recurring_schedule": _tool_create_recurring_schedule,
     "list_schedules": _tool_list_schedules,
     "manage_schedule": _tool_manage_schedule,
+    "read_activity_logs": _tool_read_activity_logs,
     "export_data_table": _tool_export_data_table,
 }

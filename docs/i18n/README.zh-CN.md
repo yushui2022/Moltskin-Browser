@@ -116,7 +116,7 @@ uv pip install --python .venv/bin/python -e . --no-deps
   ```
 
 <details>
-<summary><strong>展开查看 Codex / Cursor 配置与 74 个内置 MCP 工具</strong></summary>
+<summary><strong>展开查看 Codex / Cursor 配置与 75 个内置 MCP 工具</strong></summary>
 
 ```toml
 # OpenAI Codex CLI（~/.codex/config.toml）

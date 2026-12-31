@@ -309,11 +309,19 @@ function renderSchedules() {
     const tzBadge = s.mode !== "interval"
       ? (cfg.timezone_mode === "proxy" ? " · 跟随代理时区" : (cfg.timezone_mode === "custom" && cfg.timezone ? ` · ${cfg.timezone}` : ""))
       : "";
+    const retryCfgBadge = Number(cfg.retry_max_attempts || 0) > 0
+      ? ` · 失败重试 ${cfg.retry_max_attempts}次/${cfg.retry_delay_minutes || 5}m`
+      : "";
 
     const resSummary = s.last_result?.summary ? ` · ${s.last_result.summary.slice(0, 26)}` : "";
-    const result = s.running ? "执行中" : s.last_result
-      ? `成功 ${s.last_result.ok ?? 0}${s.last_result.failed ? ` · 失败 ${s.last_result.failed}` : ""}${resSummary}`
-      : "尚未执行";
+    const retryPendingNote = s.enabled && s.retry_state && s.retry_state.next_at
+      ? `等待重试 (${s.retry_state.attempts}/${s.retry_state.max_attempts})`
+      : "";
+    const result = s.running ? "执行中" : (retryPendingNote
+      ? `${retryPendingNote}${resSummary}`
+      : (s.last_result
+        ? `成功 ${s.last_result.ok ?? 0}${s.last_result.failed ? ` · 失败 ${s.last_result.failed}` : ""}${resSummary}`
+        : "尚未执行"));
 
     const actMap = {
       ai_agent: { label: "AI 智能体", cls: "launch" },
@@ -345,7 +353,7 @@ function renderSchedules() {
       <td><div class="proxy-lines"><button type="button" class="group-name-btn" data-sch-edit="${s.id}" title="${esc(s.name)}">${esc(s.name)}</button><span class="proxy-detail" title="${esc(tgt)}">${esc(tgt)}</span></div></td>
       <td><div class="proxy-lines"><span class="sch-act-pill ${actInfo.cls}">${esc(actInfo.label)}</span>${subHtml}</div></td>
       <td>${schedulePermBadgeHtml(s)}</td>
-      <td><div class="proxy-lines"><span class="mono">${esc(triggerMain)}</span><span class="proxy-detail">${esc(days + tzBadge)}</span></div></td>
+      <td><div class="proxy-lines"><span class="mono">${esc(triggerMain)}</span><span class="proxy-detail">${esc(days + tzBadge + retryCfgBadge)}</span></div></td>
       <td><div class="proxy-lines"><span class="mono">${s.enabled && s.next_run_at ? esc(fmtTime(s.next_run_at)) : "已暂停"}</span><span class="proxy-detail" title="${esc(result)}">${esc(result)}</span></div></td>
       <td><div class="action-cell" style="gap:7px">
         <label class="switch" title="${s.enabled ? "已启用" : "已暂停"}"><input type="checkbox" data-sch-toggle="${s.id}" data-version="${s.version}" ${s.enabled ? "checked" : ""}><span></span></label>
@@ -445,6 +453,9 @@ async function openScheduleModal(schedule = null) {
 
   $("scTarget").value = schedule?.target_type || "all";
   $("scStaggerSec").value = cfg.stagger_seconds ?? 3;
+  if ($("scRetryMax")) $("scRetryMax").value = cfg.retry_max_attempts ?? 0;
+  if ($("scRetryDelay")) $("scRetryDelay").value = cfg.retry_delay_minutes ?? 5;
+  syncScheduleRetryFields();
   renderScheduleTarget(schedule?.target_type || "all", schedule?.target_ids || []);
 
   $("scPermLifecycle").checked = perms.window_lifecycle !== false;
@@ -489,6 +500,16 @@ function renderScheduleTarget(type, selected = []) {
       : '<div class="muted" style="font-size:12px">暂无浏览器窗口</div>';
   }
 }
+
+function syncScheduleRetryFields() {
+  const maxEl = $("scRetryMax");
+  const delayEl = $("scRetryDelay");
+  if (!maxEl || !delayEl) return;
+  const enabled = Number(maxEl.value || 0) > 0;
+  delayEl.disabled = !enabled;
+}
+$("scRetryMax")?.addEventListener("input", syncScheduleRetryFields);
+$("scRetryMax")?.addEventListener("change", syncScheduleRetryFields);
 
 $("scTarget").addEventListener("change", (e) => renderScheduleTarget(e.target.value, []));
 $("scTargetAllBtn")?.addEventListener("click", () => {
@@ -658,6 +679,8 @@ $("saveSchedule").onclick = async () => {
       timezone_mode: $("scTimezoneMode")?.value || "local",
       timezone: ($("scTimezoneMode")?.value === "custom" ? ($("scCustomTz")?.value || "") : ""),
       jitter_minutes: Number($("scJitter")?.value || 0),
+      retry_max_attempts: Number($("scRetryMax")?.value || 0),
+      retry_delay_minutes: Number($("scRetryDelay")?.value || 5),
       stagger_seconds: Number($("scStaggerSec")?.value ?? 3),
       post_action: $("scPostAction")?.value || "hibernate",
       webhook_url: $("scWebhookUrl")?.value.trim() || "",

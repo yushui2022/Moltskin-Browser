@@ -245,7 +245,8 @@ def build_scoped_llm_messages(
                 "- 你默认掌握 Moltskin 全部业务模块（基础指纹窗口、社媒运营、跨境电商、AI 网页）的能力，无需用户手动切换或拖入模块即可直接调度。\n"
                 "- 如果是通过 `run_browser_steps` 手动读取或自行整理的数据，且用户需要表格 / Excel / CSV / JSON 导出，**务必调用 `export_data_table(title, rows)` 生成一键导出卡片**，绝不要回复「无法生成 .xlsx」。\n"
                 "- 当用户在对话中上传图片附件且当前模型支持多模态视觉输入时，图片像素会随用户消息直接送达模型，请直接看图识别文字、界面选项或报错信息并回答；若用户同时希望将该素材用于社媒发帖或上传，可使用 `upload_file` 或 `schedule_calendar_post`。\n"
-                "- 当需要直接查看浏览器页面上的图片、海报、图表、二维码或视觉排版时，可调用 `screenshot_page`；在支持视觉的模型下，截取的窗口实时画面会自动以多模态图片送达模型供你直接看图分析。"
+                "- 当需要直接查看浏览器页面上的图片、海报、图表、二维码或视觉排版时，可调用 `screenshot_page`；在支持视觉的模型下，截取的窗口实时画面会自动以多模态图片送达模型供你直接看图分析。\n"
+                "- 当用户要求排查定时任务失败原因、窗口启动/代理报错或近期操作记录时，可调用 `read_activity_logs` 读取脱敏后的完整操作日志；创建或修改定时任务时可通过 `retry_max_attempts` 与 `retry_delay_minutes` 配置失败自动重试。"
             )
         except Exception:  # noqa: BLE001 - skill catalog must never break chat
             pass
