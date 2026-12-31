@@ -82,7 +82,7 @@ def normalize_host(value: str) -> str:
 
 
 SUPPORTED_PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5-tls", "ssh")
-RELAY_PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5-tls")
+RELAY_PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5-tls", "ssh")
 SOCKS5_PROTOCOLS = ("socks5", "socks5-tls")
 _SOCKS5_TLS_ALIASES = frozenset({"socks5-tls", "socks5+tls", "socks5_tls", "socks5s", "socks5hs"})
 _SSH_ALIASES = frozenset({"ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"})
@@ -157,11 +157,12 @@ def system_proxy_url() -> str | None:
 
 def normalize_proxy_url_scheme(raw_url: str) -> str:
     """Rewrite RFC-invalid underscore proxy schemes (e.g. ``socks5_tls://``) before ``urlsplit``."""
-    return re.sub(r"^socks5_tls://", "socks5-tls://", raw_url, flags=re.IGNORECASE)
+    out = re.sub(r"^socks5_tls://", "socks5-tls://", raw_url, flags=re.IGNORECASE)
+    return re.sub(r"^ssh_tunnel://", "ssh://", out, flags=re.IGNORECASE)
 
 
 def parse_relay_url(raw_url: str | None) -> dict[str, Any] | None:
-    """Parse a system proxy URL into ``{protocol, host, port, username, password, url}``."""
+    """Parse a pre-proxy URL into ``{protocol, host, port, username, password, url}``."""
     text = str(raw_url or "").strip()
     if not text:
         return None
@@ -174,6 +175,8 @@ def parse_relay_url(raw_url: str | None) -> dict[str, Any] | None:
         scheme = "socks5-tls"
     elif scheme in ("socks", "socks5h"):
         scheme = "socks5"
+    elif scheme in _SSH_ALIASES:
+        scheme = "ssh"
     if scheme not in RELAY_PROXY_PROTOCOLS:
         return None
     host = (parsed.hostname or "").strip()
@@ -181,6 +184,8 @@ def parse_relay_url(raw_url: str | None) -> dict[str, Any] | None:
         port = parsed.port
     except ValueError:
         return None
+    if port is None and scheme == "ssh":
+        port = 22
     if not host or not port or not 1 <= port <= 65535:
         return None
     username = unquote(parsed.username) if parsed.username is not None else None
@@ -212,16 +217,23 @@ def validate_custom_relay_url(raw_url: str | None) -> str:
         raise ValueError("前置代理地址格式无效（不能包含空格或控制字符）")
     parsed = parse_relay_url(text)
     if parsed is None:
-        raise ValueError("前置代理地址无效，请填写如 http://127.0.0.1:7897 或 socks5://127.0.0.1:7890")
+        raise ValueError(
+            "前置代理地址无效，请填写如 http://127.0.0.1:7897、socks5://127.0.0.1:7890 或 ssh://user:pass@host:22"
+        )
     try:
         clean_host = normalize_host(parsed["host"])
     except ValueError as exc:
         raise ValueError(f"前置代理主机无效：{exc}") from exc
     username = parsed["username"]
     password = parsed["password"]
+    if parsed["protocol"] == "ssh":
+        if not username or not password:
+            raise ValueError(
+                "SSH 前置地址须包含用户名和密码（如 ssh://user:pass@host:22）；使用私钥认证请先在代理池添加 SSH 节点，再通过「代理池前置节点」选择"
+            )
     if password and not username:
         raise ValueError("前置代理填写密码时需要同时提供用户名")
-    if username and ":" in username and parsed["protocol"] not in SOCKS5_PROTOCOLS:
+    if username and ":" in username and parsed["protocol"] not in (*SOCKS5_PROTOCOLS, "ssh"):
         raise ValueError("HTTP 前置代理用户名不能包含冒号")
     auth = ""
     if username:
@@ -249,7 +261,7 @@ def decrypt_relay_url(stored: str | None) -> str:
     if not raw:
         return ""
     if "://" in raw and raw.split("://", 1)[0].lower() in (
-        "http", "https", "socks", "socks5", "socks5h", *_SOCKS5_TLS_ALIASES
+        "http", "https", "socks", "socks5", "socks5h", *_SOCKS5_TLS_ALIASES, *_SSH_ALIASES
     ):
         return raw
     try:
@@ -319,6 +331,96 @@ def proxy_row_to_relay_url(row: Any) -> str | None:
     return f"{proto}://{auth}{host}:{port}"
 
 
+def proxy_row_to_relay_config(row: Any) -> dict[str, Any] | None:
+    """Build a decrypted relay config dict (including SSH private key/passphrase) from a ``proxies`` row."""
+    from .secret_store import decrypt
+
+    if not row:
+        return None
+    row_keys = set(row.keys()) if hasattr(row, "keys") else set()
+    try:
+        proto = normalize_proxy_protocol(row["protocol"], "http")
+        if proto not in RELAY_PROXY_PROTOCOLS:
+            return None
+        host = normalize_host(str(row["host"] or ""))
+        port = int(row["port"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not 1 <= port <= 65535:
+        return None
+    username = str(row["username"] or "").strip() if "username" in row_keys else ""
+    raw_pass = row["password"] if "password" in row_keys else None
+    raw_ssh_key = row["ssh_private_key"] if "ssh_private_key" in row_keys else None
+    raw_ssh_pp = row["ssh_passphrase"] if "ssh_passphrase" in row_keys else None
+    try:
+        plain_pass = decrypt(raw_pass) if raw_pass else None
+        plain_ssh_key = (decrypt(raw_ssh_key) or "") if raw_ssh_key else ""
+        plain_ssh_pp = (decrypt(raw_ssh_pp) or "") if raw_ssh_pp else ""
+    except ValueError:
+        return None
+    clean_host = host.strip("[]")
+    url_host = f"[{clean_host}]" if ":" in clean_host else clean_host
+    cfg: dict[str, Any] = {
+        "protocol": proto,
+        "host": clean_host,
+        "port": port,
+        "username": username or None,
+        "password": plain_pass,
+        "url": f"{proto}://{url_host}:{port}",
+    }
+    if proto == "ssh":
+        cfg["ssh_private_key"] = plain_ssh_key
+        cfg["ssh_passphrase"] = plain_ssh_pp
+    return cfg
+
+
+def relay_config_to_url(cfg: dict[str, Any] | None) -> str | None:
+    """Format a relay config dict as a URL string (preserving user/pass; SSH keys remain in dict)."""
+    from urllib.parse import quote
+
+    if not isinstance(cfg, dict):
+        return None
+    proto = str(cfg.get("protocol") or "").strip().lower()
+    host = str(cfg.get("host") or "").strip().strip("[]")
+    port = cfg.get("port")
+    if proto not in RELAY_PROXY_PROTOCOLS or not host or not port:
+        return None
+    url_host = f"[{host}]" if ":" in host else host
+    username = str(cfg.get("username") or "").strip()
+    password = cfg.get("password")
+    auth = ""
+    if username or password is not None:
+        enc_u = quote(username, safe="")
+        enc_p = quote(str(password or ""), safe="")
+        auth = f"{enc_u}:{enc_p}@" if password is not None else f"{enc_u}@"
+    return f"{proto}://{auth}{url_host}:{int(port)}"
+
+
+def resolve_proxy_node_relay_config(
+    relay_proxy_id: str | None, *, exclude_proxy_id: str | None = None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Look up another saved proxy node by ID as a full relay config (preserving SSH private keys)."""
+    from . import db
+
+    clean_id = str(relay_proxy_id or "").strip()
+    if not clean_id:
+        return None, None
+    if exclude_proxy_id and clean_id == str(exclude_proxy_id).strip():
+        return None, None
+    try:
+        with db.session() as conn:
+            row = conn.execute(
+                "SELECT id, name, protocol, host, port, username, password, ssh_private_key, ssh_passphrase "
+                "FROM proxies WHERE id=?",
+                (clean_id,),
+            ).fetchone()
+    except Exception:  # noqa: BLE001 - safe before DB init
+        return None, None
+    if row is None:
+        return None, None
+    return proxy_row_to_relay_config(row), str(row["name"] or "")
+
+
 def resolve_proxy_node_relay(
     relay_proxy_id: str | None, *, exclude_proxy_id: str | None = None
 ) -> tuple[str | None, str | None]:
@@ -345,6 +447,74 @@ def resolve_proxy_node_relay(
     if row is None:
         return None, None
     return proxy_row_to_relay_url(row), str(row["name"] or "")
+
+
+def resolve_proxy_relay_config(
+    proxy: dict[str, Any] | None = None,
+    *,
+    relay_mode_override: str | None = None,
+    relay_url_override: str | None = None,
+    relay_proxy_id_override: str | None = None,
+    system_proxy_override: Any = _UNSET,
+) -> tuple[str, dict[str, Any] | None, str]:
+    """Resolve effective ``(relay_mode, relay_config_dict, relay_source)`` for a proxy endpoint.
+
+    Preserves full SSH credentials (including in-memory decrypted private key & passphrase) when
+    resolved from a saved ``relay_proxy_id`` node.
+    """
+    px = proxy if isinstance(proxy, dict) else {}
+    px_id = str(px.get("id") or "").strip() or None
+
+    if relay_mode_override is not None:
+        per_mode = normalize_per_proxy_relay_mode(relay_mode_override, default="inherit")
+    else:
+        per_mode = normalize_per_proxy_relay_mode(px.get("relay_mode"), default="inherit")
+
+    if per_mode == "off":
+        return "off", None, "none"
+
+    node_id = (
+        str(relay_proxy_id_override).strip()
+        if relay_proxy_id_override is not None
+        else str(px.get("relay_proxy_id") or "").strip()
+    )
+    raw_custom = (
+        str(relay_url_override).strip()
+        if relay_url_override is not None
+        else str(px.get("relay_url") or "").strip()
+    )
+
+    if per_mode in ("auto", "always"):
+        if node_id:
+            node_cfg, _ = resolve_proxy_node_relay_config(node_id, exclude_proxy_id=px_id)
+            if node_cfg:
+                return per_mode, node_cfg, "proxy_node"
+            return per_mode, None, "proxy_node_missing"
+        if raw_custom:
+            dec = decrypt_relay_url(raw_custom)
+            parsed = parse_relay_url(dec) if dec else None
+            if parsed:
+                return per_mode, parsed, "proxy_custom"
+            return per_mode, None, "proxy_custom_invalid"
+        g_url, g_src = effective_relay_url(system_proxy_override=system_proxy_override)
+        return per_mode, (parse_relay_url(g_url) if g_url else None), g_src
+
+    g_mode = configured_relay_mode()
+    if g_mode == "off":
+        return "off", None, "none"
+    if relay_proxy_id_override is not None and node_id:
+        node_cfg, _ = resolve_proxy_node_relay_config(node_id, exclude_proxy_id=px_id)
+        if node_cfg:
+            return g_mode, node_cfg, "proxy_node"
+        return g_mode, None, "proxy_node_missing"
+    if relay_url_override is not None and raw_custom:
+        dec = decrypt_relay_url(raw_custom)
+        parsed = parse_relay_url(dec) if dec else None
+        if parsed:
+            return g_mode, parsed, "proxy_custom"
+        return g_mode, None, "proxy_custom_invalid"
+    g_url, g_src = effective_relay_url(system_proxy_override=system_proxy_override)
+    return g_mode, (parse_relay_url(g_url) if g_url else None), g_src
 
 
 def resolve_proxy_relay(
@@ -456,15 +626,30 @@ def socks5_preproxy_port(protocol: str, host: str) -> int | None:
     return int(raw)
 
 
+def _is_loopback_host(host: str) -> bool:
+    clean = str(host or "").strip().strip("[]").lower().rstrip(".")
+    if not clean or clean in ("localhost", "localhost.localdomain") or clean.endswith(".localhost"):
+        return True
+    try:
+        addr = ip_address(clean)
+    except ValueError:
+        return False
+    eff = getattr(addr, "ipv4_mapped", None) or addr
+    return eff.is_loopback
+
+
 def can_relay_target(
     target_host: str,
     target_port: int,
-    relay_url: str | None,
+    relay_url: str | dict[str, Any] | None,
     *,
     allow_local: bool = False,
 ) -> bool:
     """Return True if connecting to ``target_host:target_port`` through ``relay_url`` is safe (no loops)."""
-    relay = parse_relay_url(relay_url)
+    if isinstance(relay_url, dict):
+        relay = relay_url if relay_url.get("protocol") in RELAY_PROXY_PROTOCOLS and relay_url.get("host") and relay_url.get("port") else None
+    else:
+        relay = parse_relay_url(relay_url)
     if relay is None:
         return False
     clean_target = str(target_host or "").strip().strip("[]").lower().rstrip(".")
@@ -474,7 +659,9 @@ def can_relay_target(
     if clean_target == clean_relay and int(target_port) == int(relay["port"]):
         return False
     if not allow_local and is_local_or_non_global_host(clean_target):
-        return False
+        # A non-loopback SSH jump host can safely forward to a proxy on its own loopback or private VPC.
+        if not (relay.get("protocol") == "ssh" and not _is_loopback_host(clean_relay)):
+            return False
     return True
 
 

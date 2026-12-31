@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 import psutil
 
 from . import proxy_settings
-from .ssh_tunnel import SSH_IO_ERRORS, SshTunnelSession
+from .ssh_tunnel import SSH_IO_ERRORS, SshTunnelSession, wrap_stream_with_tls
 
 BUFFER_SIZE = 64 * 1024
 HEADER_LIMIT = 64 * 1024
@@ -590,12 +590,14 @@ class ProxyBridge:
         bind_port: int = 0,
         relay_mode: str = "off",
         relay_url: str | None = None,
+        relay_config: dict | None = None,
         allow_local_relay: bool = False,
     ):
         self.proxy = dict(proxy)
         self._bind_port = bind_port
         self._relay_mode = proxy_settings.normalize_relay_mode(relay_mode, default="off")
         self._explicit_relay_url = relay_url
+        self._explicit_relay_config = dict(relay_config) if isinstance(relay_config, dict) else None
         self._allow_local_relay = bool(allow_local_relay)
         self._relay_cache_ts = 0.0
         self._relay_cache_val: dict | None = None
@@ -610,6 +612,8 @@ class ProxyBridge:
         self._tasks: set[asyncio.Task[None]] = set()
         self._lock = threading.Lock()
         self._closed = False
+        self._relay_ssh_session: SshTunnelSession | None = None
+        self._relay_ssh_sig: tuple | None = None
         self._ssh_session: SshTunnelSession | None = (
             SshTunnelSession(
                 self.proxy,
@@ -626,6 +630,12 @@ class ProxyBridge:
             return None
         target_host = str(self.proxy.get("host") or "")
         target_port = int(self.proxy.get("port") or 0)
+        if self._explicit_relay_config is not None:
+            if not proxy_settings.can_relay_target(
+                target_host, target_port, self._explicit_relay_config, allow_local=self._allow_local_relay
+            ):
+                return None
+            return self._explicit_relay_config
         if self._explicit_relay_url is not None:
             if not proxy_settings.can_relay_target(
                 target_host, target_port, self._explicit_relay_url, allow_local=self._allow_local_relay
@@ -647,6 +657,75 @@ class ProxyBridge:
         self._relay_cache_ts = now
         return parsed
 
+    async def _get_relay_ssh_session(self, relay: dict) -> SshTunnelSession:
+        sig = (
+            str(relay.get("host") or ""),
+            int(relay.get("port") or 0),
+            str(relay.get("username") or ""),
+            str(relay.get("password") or ""),
+            str(relay.get("ssh_private_key") or ""),
+            str(relay.get("ssh_passphrase") or ""),
+        )
+        if self._relay_ssh_session is not None and self._relay_ssh_sig == sig:
+            return self._relay_ssh_session
+        old = self._relay_ssh_session
+        self._relay_ssh_session = SshTunnelSession(
+            relay,
+            direct_connect_error_cls=ProxyBridgeError,
+            bridge_error_cls=ProxyBridgeError,
+            auth_error_cls=ProxyAuthError,
+            label="前置 SSH 隧道",
+        )
+        self._relay_ssh_sig = sig
+        if old is not None:
+            await old.close()
+        return self._relay_ssh_session
+
+    async def _open_via_relay_stream(
+        self,
+        relay: dict,
+        target_host: str,
+        target_port: int,
+        *,
+        timeout: float = CONNECT_TIMEOUT,
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if relay.get("protocol") == "ssh":
+            sess = await self._get_relay_ssh_session(relay)
+            return await sess.open_tunnel(
+                target_host,
+                target_port,
+                connector=lambda: sess.connect_direct(timeout=timeout),
+            )
+        return await _open_via_relay(relay, target_host, target_port, timeout=timeout)
+
+    async def _open_upstream_tcp_via(
+        self,
+        proxy: dict,
+        *,
+        with_tls: bool,
+        relay: dict | None = None,
+        timeout: float = CONNECT_TIMEOUT,
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if relay is not None and relay.get("protocol") == "ssh":
+            host = proxy_settings.normalize_host(str(proxy["host"])).strip("[]")
+            port = int(proxy["port"])
+            reader, writer = await self._open_via_relay_stream(relay, host, port, timeout=timeout)
+            if with_tls:
+                ssl_ctx = ssl.create_default_context()
+                try:
+                    return await wrap_stream_with_tls(
+                        reader,
+                        writer,
+                        ssl_ctx,
+                        server_hostname=host,
+                        timeout=timeout,
+                        limit=HEADER_LIMIT,
+                    )
+                except (OSError, asyncio.TimeoutError, ssl.SSLError, *SSH_IO_ERRORS) as exc:
+                    raise ProxyBridgeError(f"经前置 SSH 隧道中转后 TLS 握手失败：{exc}") from exc
+            return reader, writer
+        return await _open_upstream_tcp(proxy, with_tls=with_tls, relay=relay, timeout=timeout)
+
     async def _open_upstream_stream(
         self, *, with_tls: bool
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
@@ -658,7 +737,7 @@ class ProxyBridge:
         preproxy_port = proxy_settings.socks5_preproxy_port(target_proto, target_host)
         if preproxy_port is not None:
             pre_relay = proxy_settings.parse_relay_url(f"http://127.0.0.1:{preproxy_port}")
-            stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=pre_relay)
+            stream = await self._open_upstream_tcp_via(self.proxy, with_tls=with_tls, relay=pre_relay)
             self.used_relay = True
             return stream
 
@@ -669,7 +748,7 @@ class ProxyBridge:
                 raise ProxyBridgeError(
                     "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
                 )
-            stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
+            stream = await self._open_upstream_tcp_via(self.proxy, with_tls=with_tls, relay=relay)
             self.used_relay = True
             return stream
 
@@ -680,7 +759,7 @@ class ProxyBridge:
             )
             if prefer_relay:
                 try:
-                    stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
+                    stream = await self._open_upstream_tcp_via(self.proxy, with_tls=with_tls, relay=relay)
                     self.used_relay = True
                     return stream
                 except ProxyBridgeError:
@@ -697,7 +776,7 @@ class ProxyBridge:
                     timeout=min(CONNECT_TIMEOUT, DIRECT_FALLBACK_TIMEOUT),
                 )
             except _DirectUpstreamConnectError:
-                stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
+                stream = await self._open_upstream_tcp_via(self.proxy, with_tls=with_tls, relay=relay)
                 self._prefer_relay_until = time.monotonic() + _BRIDGE_PREFER_RELAY_TTL
                 proxy_settings.mark_relay_hint(target_host, target_port)
                 self.used_relay = True
@@ -713,7 +792,7 @@ class ProxyBridge:
 
         def _make_relay_opener(relay_cfg: dict):
             async def _opener(h: str, p: int):
-                return await _open_via_relay(relay_cfg, h, p, timeout=CONNECT_TIMEOUT)
+                return await self._open_via_relay_stream(relay_cfg, h, p, timeout=CONNECT_TIMEOUT)
             return _opener
 
         if self._relay_mode == "always":
@@ -861,6 +940,8 @@ class ProxyBridge:
             await asyncio.gather(*pending, return_exceptions=True)
         if self._ssh_session is not None:
             await self._ssh_session.close()
+        if self._relay_ssh_session is not None:
+            await self._relay_ssh_session.close()
         if self._server is not None:
             try:
                 await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)

@@ -121,7 +121,11 @@ function _populatePreproxyPoolSelect() {
   const sel = $("preproxyPoolSelect");
   const row = $("preproxyPoolRow");
   if (!sel || !row) return;
-  const list = (state.proxies || []).filter((p) => String(p.protocol || "").toLowerCase() !== "ssh");
+  // Global pre-proxy stores a single URL (cannot carry multiline PEM keys), so skip key-only SSH nodes here.
+  const list = (state.proxies || []).filter((p) => {
+    const isSsh = String(p.protocol || "").toLowerCase() === "ssh";
+    return !isSsh || !p.has_ssh_key || p.has_password;
+  });
   row.hidden = !list.length;
   sel.innerHTML = `<option value="">— 从代理池快捷填入 —</option>` + list.map((p) => {
     const url = `${p.protocol}://${p.host}:${p.port}`;
@@ -436,11 +440,12 @@ function openProxyItemRelayModal(proxyId) {
   }
   const sel = $("piRelayNodeSelect");
   if (sel) {
-    const others = (state.proxies || []).filter((x) => x.id !== px.id && String(x.protocol || "").toLowerCase() !== "ssh");
+    const others = (state.proxies || []).filter((x) => x.id !== px.id);
     sel.innerHTML = others.length
-      ? `<option value="">— 请选择代理池节点 —</option>` + others.map((o) => (
-          `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.protocol)}://${esc(o.host)}:${esc(o.port)})</option>`
-        )).join("")
+      ? `<option value="">— 请选择代理池节点（含 SSH 隧道节点）—</option>` + others.map((o) => {
+          const tag = o.has_ssh_key ? " · SSH 私钥" : "";
+          return `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.protocol)}://${esc(o.host)}:${esc(o.port)}${tag})</option>`;
+        }).join("")
       : `<option value="">暂无其他可选代理节点</option>`;
     sel.value = px.relay_proxy_id || "";
   }

@@ -45,17 +45,18 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
         resolved_proxy["ssh_private_key"] = decrypt(resolved_proxy.get("ssh_private_key")) or ""
         resolved_proxy["ssh_passphrase"] = decrypt(resolved_proxy.get("ssh_passphrase")) or ""
         per_mode = proxy_settings.normalize_per_proxy_relay_mode(resolved_proxy.get("relay_mode"), default="inherit")
-        relay_mode, eff_relay_url, eff_relay_src = proxy_settings.resolve_proxy_relay(resolved_proxy)
+        relay_mode, eff_relay_cfg, eff_relay_src = proxy_settings.resolve_proxy_relay_config(resolved_proxy)
+        eff_relay_url = proxy_settings.relay_config_to_url(eff_relay_cfg)
         target_is_local = proxy_settings.is_local_or_non_global_host(str(resolved_proxy.get("host") or ""))
         if per_mode == "inherit" and target_is_local:
-            relay_mode, eff_relay_url, eff_relay_src = "off", None, "none"
+            relay_mode, eff_relay_cfg, eff_relay_url, eff_relay_src = "off", None, None, "none"
         if relay_mode == "always":
             can_relay_now = bool(
-                eff_relay_url
+                (eff_relay_cfg or eff_relay_url)
                 and proxy_settings.can_relay_target(
                     str(resolved_proxy.get("host") or ""),
                     int(resolved_proxy.get("port") or 0),
-                    eff_relay_url,
+                    eff_relay_cfg or eff_relay_url,
                 )
             )
             if not can_relay_now:
@@ -69,12 +70,14 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
         needs_protocol_bridge = resolved_proxy.get("protocol") in ("socks5-tls", "ssh")
         needs_relay_bridge = bool(
             relay_mode != "off"
-            and (relay_mode == "always" or (not target_is_local and eff_relay_url))
+            and (relay_mode == "always" or (not target_is_local and (eff_relay_cfg or eff_relay_url)))
         )
         if needs_auth_bridge or needs_protocol_bridge or needs_relay_bridge or preproxy_port is not None:
             bridge_kw: dict = {"relay_mode": relay_mode}
             if eff_relay_src in ("proxy_custom", "proxy_node") and eff_relay_url:
                 bridge_kw["relay_url"] = eff_relay_url
+                if eff_relay_cfg and eff_relay_cfg.get("protocol") == "ssh":
+                    bridge_kw["relay_config"] = eff_relay_cfg
             elif eff_relay_src in ("proxy_node_missing", "proxy_custom_invalid"):
                 bridge_kw["relay_url"] = ""
             bridge = ProxyBridge(resolved_proxy, **bridge_kw).start()
