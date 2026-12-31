@@ -608,7 +608,7 @@ def get_settings(request: Request):
         for row in rows
         if row["key"] in _PUBLIC_SETTINGS_KEYS
     }
-    data.setdefault("background_resident", True)
+    data.setdefault("background_resident", sys.platform != "win32")
     data.setdefault("quit_on_last_window_close", True)
     data.setdefault("keep_background_windows_active", False)
     data.setdefault("direct_ip_probe_enabled", True)
