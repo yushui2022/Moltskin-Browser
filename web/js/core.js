@@ -669,6 +669,7 @@ function closeModal(id, result = null) {
     bulkProxyDraft = null;
     $("bulkProxyFile").value = "";
     $("bulkProxyText").value = "";
+    if ($("bulkProxyDefaultProto")) $("bulkProxyDefaultProto").value = "http";
     $("bulkProxyRows").replaceChildren();
     $("bulkProxyPreview").hidden = true;
     $("bulkProxyResult").textContent = "";

@@ -1208,6 +1208,76 @@ def test_proxy_import_corrects_only_the_selected_line_after_partial_import(panel
     assert [tuple(row) for row in saved] == [("127.0.0.1", 18111), ("127.0.0.1", 18112)]
 
 
+def test_proxy_import_default_protocol_applies_to_bare_lines_and_keeps_explicit_prefixes(panel):
+    from moltskin.services.core import db
+
+    panel.locator('a[href="#/proxies"]').click()
+    start = panel.locator("#bulkProxyBtn")
+    dialog = panel.locator("#bulkProxyMask")
+    proto_select = panel.locator("#bulkProxyDefaultProto")
+    text = panel.locator("#bulkProxyText")
+    preview = panel.locator("#bulkProxyPreview")
+    confirm = panel.locator("#confirmBulkProxy")
+
+    start.click()
+    expect(proto_select).to_have_value("http")
+    # Seed one existing socks5 proxy via bare line after switching default protocol,
+    # alongside mixed explicit prefix lines and bare port range / CSV lines.
+    sample = "\n".join([
+        "127.0.0.1:18201:u1:p1",
+        "u2:p2@127.0.0.1:18202",
+        "127.0.0.1:18203-18204#Node",
+        "127.0.0.1,18205,u5,p5",
+        "http://127.0.0.1:18206",
+        "https,127.0.0.1,18207,u7,p7",
+    ])
+    text.fill(sample)
+    # Default HTTP parses bare lines as http://
+    expect(preview).to_contain_text("http://127.0.0.1:18201")
+    expect(preview).to_contain_text("http://127.0.0.1:18203")
+    expect(preview).to_contain_text("https://127.0.0.1:18207")
+
+    # Switching default protocol to SOCKS5 immediately updates bare lines in preview
+    # while preserving explicit http:// and https CSV rows.
+    proto_select.select_option("socks5")
+    expect(preview).to_contain_text("socks5://127.0.0.1:18201")
+    expect(preview).to_contain_text("socks5://127.0.0.1:18202")
+    expect(preview).to_contain_text("socks5://127.0.0.1:18203")
+    expect(preview).to_contain_text("socks5://127.0.0.1:18204")
+    expect(preview).to_contain_text("socks5://127.0.0.1:18205")
+    expect(preview).to_contain_text("http://127.0.0.1:18206")
+    expect(preview).to_contain_text("https://127.0.0.1:18207")
+    expect(preview).to_contain_text("可导入 7 条")
+
+    with panel.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/proxies/bulk")) as imported:
+        confirm.click()
+    assert imported.value.json()["data"]["created"] == 7
+    expect(dialog).not_to_be_visible()
+
+    with db.session() as conn:
+        saved = conn.execute("SELECT protocol, host, port FROM proxies ORDER BY port").fetchall()
+    assert [tuple(r) for r in saved] == [
+        ("socks5", "127.0.0.1", 18201),
+        ("socks5", "127.0.0.1", 18202),
+        ("socks5", "127.0.0.1", 18203),
+        ("socks5", "127.0.0.1", 18204),
+        ("socks5", "127.0.0.1", 18205),
+        ("http", "127.0.0.1", 18206),
+        ("https", "127.0.0.1", 18207),
+    ]
+
+    # Reopening resets default protocol back to HTTP; switching to SOCKS5 detects existing duplicate live.
+    start.click()
+    expect(proto_select).to_have_value("http")
+    text.fill("127.0.0.1:18201")
+    expect(preview).to_contain_text("可导入 1 条")
+    proto_select.select_option("socks5")
+    expect(preview).to_contain_text("重复 1 条")
+    expect(confirm).to_be_disabled()
+    dialog.get_by_role("button", name="取消").click()
+    expect(dialog).not_to_be_visible()
+
+
 def test_proxy_import_limits_and_unreadable_files_preserve_draft(panel):
     from moltskin.services.core import db
 

@@ -24,6 +24,7 @@ router = APIRouter(tags=["proxies"])
 class ProxyParseRequest(BaseModel):
     model_config = {"extra": "forbid"}
     text: str = Field(min_length=1, max_length=4096)
+    default_protocol: str = Field(default="http", max_length=32)
 
 
 class ProxyTestRequest(BaseModel):
@@ -1037,7 +1038,9 @@ def trigger_adhoc_refresh_url(payload: ProxyRefreshUrlRequest):
 @router.post("/api/v1/proxies/parse")
 def parse_proxy_input(payload: ProxyParseRequest):
     try:
-        parsed = proxy_parser.parse_proxy_text(payload.text)
+        parsed = proxy_parser.parse_proxy_text(
+            payload.text, default_protocol=payload.default_protocol
+        )
     except proxy_parser.ProxyParseError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PROXY_TEXT", "message": str(exc)}) from exc
     return {"data": parsed}

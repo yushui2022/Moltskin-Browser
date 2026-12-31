@@ -8285,5 +8285,6 @@
       "已达单轮工具上限（${X} 轮），可直接一键继续或调高轮次上限。",
       "Tool-Limit erreicht (${1} Runden). Direkt fortsetzen oder Limit erhöhen."
     ]
-  ]
+  ],
+  "每行粘贴一条（无前缀按默认协议解析，自带协议前缀优先），也支持端口段或直接粘贴 / 导入 Clash YAML": "Eine Zeile pro Proxy einfügen (ohne Präfix gilt das Standardprotokoll, explizite Präfixe haben Vorrang); unterstützt auch Portbereiche oder Clash YAML"
 }

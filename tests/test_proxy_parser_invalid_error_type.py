@@ -51,3 +51,30 @@ def test_valid_space_separated_proxy_still_parses(raw, expected):
     if len(expected) == 5:
         got += (parsed["username"], parsed["password"])
     assert got == expected
+
+
+def test_parse_proxy_route_supports_default_protocol_with_explicit_prefix_precedence(data_dir):
+    from fastapi.testclient import TestClient
+
+    from moltskin.services.core import db, main
+    from moltskin.services.core.security import get_token
+
+    db.init_db()
+    headers = {"Authorization": f"Bearer {get_token()}"}
+    with TestClient(main.app, headers=headers) as client:
+        bare = client.post(
+            "/api/v1/proxies/parse",
+            json={"text": "127.0.0.1:1080:u:p", "default_protocol": "socks5"},
+        ).raise_for_status().json()["data"]
+        assert (bare["protocol"], bare["host"], bare["port"], bare["username"], bare["password"]) == (
+            "socks5",
+            "127.0.0.1",
+            1080,
+            "u",
+            "p",
+        )
+        explicit = client.post(
+            "/api/v1/proxies/parse",
+            json={"text": "http://u:p@127.0.0.1:8080", "default_protocol": "socks5"},
+        ).raise_for_status().json()["data"]
+        assert explicit["protocol"] == "http"

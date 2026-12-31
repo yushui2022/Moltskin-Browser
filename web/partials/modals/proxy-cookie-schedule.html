@@ -245,9 +245,21 @@
           <input type="file" id="bulkProxyFile" accept=".txt,.csv,.yaml,.yml,text/plain,text/csv,text/yaml,application/x-yaml" aria-label="选择代理文件" hidden>
           <span>TXT / CSV / Clash YAML · UTF-8 · 最大 2 MiB</span>
         </div>
-        <div class="field" style="margin-bottom:8px">
-          <label class="import-label" for="bulkProxyGroup">导入后统一归入代理分组（可选）</label>
-          <input class="input" id="bulkProxyGroup" list="proxyGroupDatalist" maxlength="60" placeholder="留空表示未分组，例如 美区住宅 / 日本机房">
+        <div class="import-options-row" style="display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;margin-bottom:8px">
+          <div class="field" style="margin-bottom:0">
+            <label class="import-label" for="bulkProxyDefaultProto">默认协议</label>
+            <select class="select" id="bulkProxyDefaultProto" aria-label="默认协议">
+              <option value="http" selected>HTTP</option>
+              <option value="https">HTTPS</option>
+              <option value="socks5">SOCKS5</option>
+              <option value="socks5-tls">SOCKS5-TLS</option>
+              <option value="ssh">SSH</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="import-label" for="bulkProxyGroup">导入后统一归入代理分组（可选）</label>
+            <input class="input" id="bulkProxyGroup" list="proxyGroupDatalist" maxlength="60" placeholder="留空表示未分组，例如 美区住宅 / 日本机房">
+          </div>
         </div>
         <details class="import-range-box" id="bulkRangeBox">
           <summary>Clash / 本地多端口段一键生成（如 127.0.0.1:42001–42020）</summary>
@@ -266,7 +278,7 @@
         </details>
         <textarea class="input" id="bulkProxyText" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off"
           aria-describedby="bulkProxyFormat" placeholder="192.0.2.1:8080&#10;socks5://proxy.example:1080&#10;127.0.0.1:42001-42010#Clash节点&#10;或直接粘贴 Clash YAML 的 listeners: 多端口配置"></textarea>
-        <p class="import-hint" id="bulkProxyFormat">每行粘贴一条（默认 HTTP），也支持端口段或直接粘贴 / 导入 Clash YAML <code>listeners:</code> 多端口配置。</p>
+        <p class="import-hint" id="bulkProxyFormat">每行粘贴一条（无前缀按默认协议解析，自带协议前缀优先），也支持端口段或直接粘贴 / 导入 Clash YAML <code>listeners:</code> 多端口配置。</p>
         <details class="import-formats">
           <summary>支持的格式</summary>
           <code>主机:端口:用户名:密码</code>

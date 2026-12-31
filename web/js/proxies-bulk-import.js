@@ -114,19 +114,27 @@ function _tryParseClashYaml(text) {
   return entries.length ? entries : null;
 }
 
-function _normalizeBulkProtocol(raw) {
-  const p = String(raw || "http").trim().toLowerCase();
+function _normalizeBulkProtocol(raw, fallback = "http") {
+  const p = String(raw || fallback || "http").trim().toLowerCase();
   if (["socks5-tls", "socks5+tls", "socks5_tls", "socks5s", "socks5hs"].includes(p)) return "socks5-tls";
   if (["socks5", "socks5h", "socks"].includes(p)) return "socks5";
   if (["ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"].includes(p)) return "ssh";
   return p;
 }
 
-function _expandPortRangeLine(line) {
+function _resolveDefaultBulkProtocol(raw) {
+  const norm = _normalizeBulkProtocol(raw, "http");
+  return ["http", "https", "socks5", "socks5-tls", "ssh"].includes(norm) ? norm : "http";
+}
+
+function _expandPortRangeLine(line, defaultProtocol = "http") {
   // Matches `[proto://]host:start-end[#prefix]` (max 500 ports per line)
   const m = line.match(/^(?:(http|https|socks5(?:-tls|\+tls|_tls|s|hs|h)?):\/\/)?(\[[^\]]+\]|[^:\s/#@]+):(\d{1,5})-(\d{1,5})(?:\s*#\s*(.+))?$/i);
   if (!m) return null;
-  const proto = _normalizeBulkProtocol(m[1] || "http");
+  const proto = _normalizeBulkProtocol(m[1] || _resolveDefaultBulkProtocol(defaultProtocol));
+  if (proto === "ssh") {
+    throw new ProxyImportError("SSH 批量导入需包含用户名与密码（私钥认证请单条添加）");
+  }
   const host = canonicalProxyHost(m[2]);
   const start = Number(m[3]);
   const end = Number(m[4]);
@@ -190,8 +198,8 @@ function splitProxyColumns(line) {
   return fields;
 }
 
-function parseProxyLine(line) {
-  let protocol = "http", host, port, username = "", password = "", label = "";
+function parseProxyLine(line, defaultProtocol = "http") {
+  let protocol = _resolveDefaultBulkProtocol(defaultProtocol), host, port, username = "", password = "", label = "";
   if (/^[a-z][a-z\d+._-]*:\/\//i.test(line)) {
     const url = line.match(/^([a-z][a-z\d+._-]*):\/\/(?:([^@\s/?#\\]*)@)?(\[[^\]]+\]|[^:@\s/?#\\]+)(?::(\d+))?\/?(?:#([^\s]+))?$/i);
     if (!url) throw new ProxyImportError("代理网址格式错误，需要主机和端口");
@@ -268,7 +276,8 @@ function parseProxyLine(line) {
   return result;
 }
 
-function parseProxyImport(text, existing = []) {
+function parseProxyImport(text, existing = [], defaultProtocol = "http") {
+  const defProto = _resolveDefaultBulkProtocol(defaultProtocol);
   const key = proxy => JSON.stringify([proxy.protocol.toLowerCase(), proxy.host, Number(proxy.port)]);
   const known = new Set();
   for (const proxy of existing) {
@@ -305,7 +314,10 @@ function parseProxyImport(text, existing = []) {
           rows.push({ line: entry.line, batchLine: ++batchSeq, status: "invalid", reason: `跳过非 HTTP/SOCKS 监听器（type: ${f.type}）` });
           continue;
         }
-        const proto = (rawType === "socks" || rawType === "socks5") ? "socks5" : (rawType === "https" ? "https" : "http");
+        const fallbackListenerProto = ["http", "https", "socks5"].includes(defProto) ? defProto : "http";
+        const proto = (rawType === "socks" || rawType === "socks5")
+          ? "socks5"
+          : (rawType === "https" ? "https" : (rawType ? "http" : fallbackListenerProto));
         const listenRaw = String(f.listen || "127.0.0.1").trim();
         const hostRaw = (!listenRaw || listenRaw === "0.0.0.0" || listenRaw === "::" || listenRaw === "[::]") ? "127.0.0.1" : listenRaw;
         try {
@@ -354,12 +366,12 @@ function parseProxyImport(text, existing = []) {
     if (!value || value.startsWith("#")) return;
     const line = index + 1;
     try {
-      const expanded = _expandPortRangeLine(value);
+      const expanded = _expandPortRangeLine(value, defProto);
       if (expanded) {
         for (const item of expanded) pushItem(line, item);
         return;
       }
-      const item = parseProxyLine(value);
+      const item = parseProxyLine(value, defProto);
       if (!item) return;
       pushItem(line, item);
     } catch (error) {
@@ -375,7 +387,8 @@ let bulkProxyDraft = null;
 function renderBulkProxyImport() {
   const draft = bulkProxyDraft;
   if (!draft) return;
-  const rows = parseProxyImport($("bulkProxyText").value, [...state.proxies, ...draft.added]);
+  const defaultProto = _resolveDefaultBulkProtocol($("bulkProxyDefaultProto")?.value || "http");
+  const rows = parseProxyImport($("bulkProxyText").value, [...state.proxies, ...draft.added], defaultProto);
   for (const row of rows) {
     const issue = draft.serverIssues.get(row.batchLine);
     if (issue) Object.assign(row, {status: issue.status, reason: issue.reason});
@@ -401,6 +414,7 @@ function renderBulkProxyImport() {
   $("bulkProxyMore").hidden = rows.length <= draft.visible;
   $("bulkProxyChoose").disabled = draft.reading || draft.saving;
   $("bulkProxyFile").disabled = draft.reading || draft.saving;
+  if ($("bulkProxyDefaultProto")) $("bulkProxyDefaultProto").disabled = draft.reading || draft.saving;
   $("bulkProxyText").readOnly = draft.saving;
   $("bulkProxyMask").querySelectorAll("[data-close]").forEach(btn => { btn.disabled = draft.saving; });
   const submit = $("confirmBulkProxy");
@@ -459,6 +473,15 @@ $("bulkProxyText").oninput = () => {
   $("bulkProxyResult").textContent = "";
   renderBulkProxyImport();
 };
+if ($("bulkProxyDefaultProto")) {
+  $("bulkProxyDefaultProto").onchange = () => {
+    if (!bulkProxyDraft) return;
+    bulkProxyDraft.serverIssues.clear();
+    bulkProxyDraft.visible = 50;
+    $("bulkProxyResult").textContent = "";
+    renderBulkProxyImport();
+  };
+}
 $("bulkProxyChoose").onclick = () => $("bulkProxyFile").click();
 $("bulkProxyFile").onchange = async () => {
   const draft = bulkProxyDraft;
