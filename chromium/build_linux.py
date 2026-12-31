@@ -105,6 +105,12 @@ def build(checkout, *, jobs, install_deps, prepared):
         args.write_bytes(settings)
     subprocess.run(["gn", "gen", str(OUTPUT)], cwd=src, check=True)
     subprocess.run(["autoninja", "-C", str(OUTPUT), "-j", str(jobs), "chrome"], cwd=src, check=True)
+    cross_fonts_src = MODULE / "cross_os_fonts"
+    if cross_fonts_src.is_dir():
+        cross_fonts_dst = output / "cross_os_fonts"
+        if cross_fonts_dst.exists():
+            shutil.rmtree(cross_fonts_dst)
+        shutil.copytree(cross_fonts_src, cross_fonts_dst)
     binary, version, capabilities = native.probe_capabilities(output / "chrome")
     if version != pin["version"]:
         raise ValueError(f"{binary} reports {version}, expected {pin['version']}")

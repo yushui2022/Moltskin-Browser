@@ -537,6 +537,10 @@ def build_kernel_args(
     if _has_cap(chromium_native.FONT_FILTER_CAPABILITY) and (cross_os or local_fonts == "restricted"):
         if target_family in ("windows", "macos", "linux", "android", "ios"):
             args.append(f"--{chromium_native.FONT_FILTER_CAPABILITY}={target_family}")
+    if cross_os and _has_cap(chromium_native.CROSS_OS_FONTS_CAPABILITY):
+        cross_fonts_dir = chromium_native.resolve_cross_os_fonts_dir(build.binary if build is not None else None)
+        if cross_fonts_dir is not None:
+            args.append(f"--{chromium_native.CROSS_OS_FONTS_DIR_SWITCH}={cross_fonts_dir}")
 
     eff_lang = str(fp.get("browser_language") or "").strip()
     if eff_lang:

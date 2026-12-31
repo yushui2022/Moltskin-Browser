@@ -39,6 +39,8 @@ SPEECH_VOICES_CAPABILITY = "moltskin-speech-voices"
 SPEECH_FACTORY_ONLY_CAPABILITY = "moltskin-speech-factory-only"
 FONT_FILTER_CAPABILITY = "moltskin-font-filter"
 FONT_FILTER_PROFILES_CAPABILITY = "moltskin-font-filter-profiles"
+CROSS_OS_FONTS_CAPABILITY = "moltskin-cross-os-fonts"
+CROSS_OS_FONTS_DIR_SWITCH = "moltskin-cross-os-fonts-dir"
 BRAND_CAPABILITY = "moltskin-brand"
 WEBGPU_CAPABILITY = "moltskin-webgpu"
 WEBGPU_LIMITS_CAPABILITY = "moltskin-webgpu-limits"
@@ -65,6 +67,34 @@ DESKTOP_CAPABILITIES = frozenset({CAPABILITY, MEDIA_CAPTURE_CAPABILITY, GEOLOCAT
 
 def default_binary() -> Path:
     return host_platform.default_chromium_binary()
+
+
+def resolve_cross_os_fonts_dir(binary: Path | None = None) -> Path | None:
+    """Locate the bundled SIL OFL cross-OS substitute fonts directory for a Chromium binary.
+
+    On macOS, returns only bundle-internal paths (`<App>.app/Contents/Resources/cross_os_fonts`)
+    so the renderer stays strictly within its standard `bundle-path` sandbox allowlist.
+    """
+    candidates: list[Path] = []
+    if binary is not None:
+        resolved = Path(binary).expanduser()
+        if resolved.suffix == ".app":
+            candidates.append(resolved / "Contents" / "Resources" / "cross_os_fonts")
+        elif (
+            len(resolved.parts) >= 4
+            and resolved.parent.name == "MacOS"
+            and resolved.parent.parent.name == "Contents"
+            and resolved.parent.parent.parent.suffix == ".app"
+        ):
+            candidates.append(resolved.parent.parent / "Resources" / "cross_os_fonts")
+        else:
+            candidates.append(resolved.parent / "cross_os_fonts")
+    if host_platform.family != "macos":
+        candidates.append(_ROOT / "chromium" / "cross_os_fonts")
+    for cand in candidates:
+        if (cand / "windows" / "selawik-regular.ttf").is_file():
+            return cand
+    return None
 
 
 def probe_capabilities(path: Path) -> tuple[Path, str, frozenset[str]]:

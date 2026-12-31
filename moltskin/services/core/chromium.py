@@ -18,12 +18,12 @@ from moltskin._chromium.native import (
     CANVAS_READBACK_SWITCH, CAPABILITY, DOCK_BADGE_CAPABILITY, GEOLOCATION_CAPABILITY, GEOLOCATION_SPOOF_CAPABILITY,
     MEDIA_CAPTURE_CAPABILITY, PORT_SCAN_PROTECTION_CAPABILITY, PROFILE_BADGE_CAPABILITY,
     QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY, VERSION_PATTERN, WIDEVINE_CDM_PATH_CAPABILITY,
-    AUDIO_NOISE_CAPABILITY, CANVAS_NOISE_CAPABILITY, CLIENT_RECTS_NOISE_CAPABILITY, HARDWARE_REPORTING_CAPABILITY, LOCALE_CAPABILITY,
+    AUDIO_NOISE_CAPABILITY, CANVAS_NOISE_CAPABILITY, CLIENT_RECTS_NOISE_CAPABILITY, CROSS_OS_FONTS_CAPABILITY, CROSS_OS_FONTS_DIR_SWITCH, HARDWARE_REPORTING_CAPABILITY, LOCALE_CAPABILITY,
     FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_FACTORY_ONLY_CAPABILITY, SPEECH_VOICES_CAPABILITY,
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
     WEBDRIVER_CAPABILITY, WEBGL_DEBUG_INFO_CAPABILITY, WEBGL_GPU_FAMILIES_CAPABILITY, WEBGL_INFO_CAPABILITY, WEBGL_PARAMS_CAPABILITY,
     BRAND_CAPABILITY, HARDWARE_PROFILE_CAPABILITY, WEBGPU_CAPABILITY, WEBRTC_IP_CAPABILITY, WEBRTC_IPV6_RELAY_CAPABILITY,
-    check_access_policies, chromium_owns_directory, cleanup_stale_chromium_lock, resolve_build,
+    check_access_policies, chromium_owns_directory, cleanup_stale_chromium_lock, resolve_build, resolve_cross_os_fonts_dir,
 )
 from moltskin._chromium import macos_bundle
 
@@ -607,6 +607,10 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                 cross_os or local_fonts == "restricted"
             ):
                 args.append(f"--{FONT_FILTER_CAPABILITY}={target_family}")
+    if cross_os and CROSS_OS_FONTS_CAPABILITY in capabilities:
+        cross_fonts_dir = resolve_cross_os_fonts_dir(binary)
+        if cross_fonts_dir is not None:
+            args.append(f"--{CROSS_OS_FONTS_DIR_SWITCH}={cross_fonts_dir}")
     if chromium_webgl:
         _, vendor, renderer = chromium_webgl.split("|", 2)
         args.append("--moltskin-webgl-vendor=" + vendor)

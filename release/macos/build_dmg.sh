@@ -299,6 +299,10 @@ fi
 cp "$ROOT/run.py" "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_CODE_DIR/"
 
 ditto "$CHROMIUM" "$RES_DIR/Moltskin Browser.app"
+if [[ -d "$ROOT/chromium/cross_os_fonts" ]]; then
+  rm -rf "$RES_DIR/Moltskin Browser.app/Contents/Resources/cross_os_fonts"
+  ditto "$ROOT/chromium/cross_os_fonts" "$RES_DIR/Moltskin Browser.app/Contents/Resources/cross_os_fonts"
+fi
 "$ROOT/release/macos/make_icon.sh" "$RES_DIR/Moltskin Browser.app" "$ROOT/web/logo-browser.png" "Moltskin Browser" "org.moltskin.browser"
 
 # 7b. Verify every Mach-O binary inside the staged .app supports target $ARCH and has no Homebrew/local dylib leaks

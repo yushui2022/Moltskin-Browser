@@ -383,10 +383,18 @@ index 36cc5f5ab5..0b72db094e 100644
        font_description,
        FontFaceCreationParams(AdjustFamilyNameToAvoidUnsupportedFonts(family)),
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-index bfeaad7530..e27b45ae7a 100644
+index bfeaad7530..2d5204df45 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-@@ -437,7 +437,7 @@ bool IsSystemFontName(const AtomicString& font_name) {
+@@ -50,6 +50,7 @@
+ #include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
+ #include "third_party/blink/renderer/platform/fonts/mac/font_matcher_mac.h"
+ #include "third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.h"
++#include "third_party/blink/renderer/platform/fonts/moltskin_cross_os_fonts.h"
+ #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/scheduler/public/main_thread.h"
+@@ -437,7 +438,7 @@ bool IsSystemFontName(const AtomicString& font_name) {
    // any prefs.
    const SimpleFontData* simple_font_data =
        GetFontData(font_description, font_family_names::kTimes,
@@ -395,7 +403,7 @@ index bfeaad7530..e27b45ae7a 100644
    if (simple_font_data)
      return simple_font_data;
  
-@@ -446,7 +446,7 @@ bool IsSystemFontName(const AtomicString& font_name) {
+@@ -446,7 +447,7 @@ bool IsSystemFontName(const AtomicString& font_name) {
    // that's guaranteed to be there, according to Nathan Taylor. This is good
    // enough to avoid a crash at least.
    return GetFontData(font_description, font_family_names::kLucidaGrande,
@@ -404,12 +412,483 @@ index bfeaad7530..e27b45ae7a 100644
  }
  
  const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -472,6 +473,22 @@ bool IsSystemFontName(const AtomicString& font_name) {
+         creation_params.Family(), font_description.Weight(),
+         font_description.Style(), font_description.Stretch(), size);
+   }
++  if (!matched_font && IsMoltskinCrossOsFontProfile() &&
++      alternate_name != AlternateFontName::kLastResort &&
++      creation_params.CreationType() == FontFaceCreationType::kFamily &&
++      IsMoltskinFontAllowed(creation_params.Family())) {
++    if (const FontPlatformData* bundled =
++            CreateMoltskinCrossOsBundledFontPlatformData(
++                font_description, creation_params.Family(), size)) {
++      return bundled;
++    }
++    if (const char* host_alias = ResolveMoltskinCrossOsHostAlias(
++            GetMoltskinFontProfile(), creation_params.Family())) {
++      matched_font = MatchFontFamily(
++          AtomicString(host_alias), font_description.Weight(),
++          font_description.Style(), font_description.Stretch(), size);
++    }
++  }
+   if (!matched_font)
+     return nullptr;
+ 
+diff --git a/third_party/blink/renderer/platform/fonts/moltskin_cross_os_fonts.h b/third_party/blink/renderer/platform/fonts/moltskin_cross_os_fonts.h
+new file mode 100644
+index 0000000000..8b025a6eeb
+--- /dev/null
++++ b/third_party/blink/renderer/platform/fonts/moltskin_cross_os_fonts.h
+@@ -0,0 +1,442 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_CROSS_OS_FONTS_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_CROSS_OS_FONTS_H_
++
++#include <array>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <unordered_map>
++
++#include "base/command_line.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/synchronization/lock.h"
++#include "build/build_config.h"
++#include "third_party/blink/public/common/moltskin_switches.h"
++#include "third_party/blink/renderer/platform/fonts/font_description.h"
++#include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
++#include "third_party/blink/renderer/platform/fonts/moltskin_font_filter.h"
++#include "third_party/blink/renderer/platform/fonts/web_font_typeface_factory.h"
++#include "third_party/skia/include/core/SkData.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++
++namespace blink {
++
++struct MoltskinCrossOsAliasEntry {
++  std::string_view key;
++  const char* target;
++};
++
++template <size_t N>
++constexpr bool IsMoltskinSortedAliases(
++    const std::array<MoltskinCrossOsAliasEntry, N>& arr) {
++  for (size_t i = 1; i < N; ++i) {
++    if (!(arr[i - 1].key < arr[i].key)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++template <size_t N>
++inline const char* LookupMoltskinAlias(
++    const std::array<MoltskinCrossOsAliasEntry, N>& arr,
++    std::string_view key) {
++  auto it = std::lower_bound(
++      arr.begin(), arr.end(), key,
++      [](const MoltskinCrossOsAliasEntry& entry, std::string_view target) {
++        return entry.key < target;
++      });
++  if (it != arr.end() && it->key == key) {
++    return it->target;
++  }
++  return nullptr;
++}
++
++inline base::FilePath ResolveMoltskinCrossOsFontsDir() {
++  static const base::NoDestructor<base::FilePath> kCachedDir([]() {
++    const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++    if (!cmd) {
++      return base::FilePath();
++    }
++    if (cmd->HasSwitch(switches::kMoltskinCrossOsFontsDir)) {
++      const base::FilePath explicit_dir =
++          cmd->GetSwitchValuePath(switches::kMoltskinCrossOsFontsDir);
++      if (!explicit_dir.empty()) {
++        return explicit_dir;
++      }
++    }
++    const base::FilePath program = cmd->GetProgram();
++    if (program.empty()) {
++      return base::FilePath();
++    }
++#if BUILDFLAG(IS_MAC)
++    // Walk up from Chromium Helper (Renderer).app inside the outer Chromium.app
++    // bundle to Contents/Resources/cross_os_fonts (readable inside the standard
++    // macOS renderer sandbox via `(allow file-read* (subpath (param bundle-path)))`).
++    base::FilePath outer_match;
++    base::FilePath cur = program.DirName();
++    for (int depth = 0; depth < 14 && !cur.empty(); ++depth) {
++      const std::string base_name = cur.BaseName().value();
++      if (base_name.ends_with(".app")) {
++        base::FilePath cand = cur.AppendASCII("Contents")
++                                  .AppendASCII("Resources")
++                                  .AppendASCII("cross_os_fonts");
++        if (base::PathExists(cand.AppendASCII("windows")
++                                 .AppendASCII("selawik-regular.ttf"))) {
++          outer_match = cand;
++        }
++      } else if (base_name == "Current" || base_name.ends_with(".framework")) {
++        base::FilePath cand =
++            cur.AppendASCII("Resources").AppendASCII("cross_os_fonts");
++        if (outer_match.empty() &&
++            base::PathExists(cand.AppendASCII("windows")
++                                 .AppendASCII("selawik-regular.ttf"))) {
++          outer_match = cand;
++        }
++      }
++      base::FilePath parent = cur.DirName();
++      if (parent == cur) {
++        break;
++      }
++      cur = parent;
++    }
++    if (!outer_match.empty()) {
++      return outer_match;
++    }
++#endif
++    base::FilePath next_to_exe =
++        program.DirName().AppendASCII("cross_os_fonts");
++    if (base::PathExists(next_to_exe.AppendASCII("windows")
++                             .AppendASCII("selawik-regular.ttf"))) {
++      return next_to_exe;
++    }
++    return base::FilePath();
++  }());
++  return *kCachedDir;
++}
++
++// Maps Windows core UI/Office/Code families to our bundled SIL OFL 1.1
++// metric-compatible / style-matched .ttf files under cross_os_fonts/windows/.
++inline const char* ResolveMoltskinCrossOsBundledFontFile(
++    MoltskinFontProfile profile,
++    std::string_view key,
++    FontSelectionValue weight) {
++  if (profile != MoltskinFontProfile::kWindows) {
++    return nullptr;
++  }
++  if (key == "segoe ui" || key == "segoe ui historic") {
++    if (weight >= FontSelectionValue(650)) {
++      return "windows/selawik-bold.ttf";
++    }
++    if (weight >= FontSelectionValue(550)) {
++      return "windows/selawik-semibold.ttf";
++    }
++    if (weight <= FontSelectionValue(325)) {
++      return "windows/selawik-light.ttf";
++    }
++    if (weight <= FontSelectionValue(375)) {
++      return "windows/selawik-semilight.ttf";
++    }
++    return "windows/selawik-regular.ttf";
++  }
++  if (key == "segoe ui light" || key == "segoe ui variable small") {
++    return "windows/selawik-light.ttf";
++  }
++  if (key == "segoe ui semilight" || key == "segoe ui variable" ||
++      key == "segoe ui variable display" || key == "segoe ui variable text") {
++    return "windows/selawik-semilight.ttf";
++  }
++  if (key == "segoe ui semibold") {
++    return "windows/selawik-semibold.ttf";
++  }
++  if (key == "segoe ui black") {
++    return "windows/selawik-bold.ttf";
++  }
++  if (key == "calibri" || key == "calibri light") {
++    return "windows/carlito-regular.ttf";
++  }
++  if (key == "cambria") {
++    return "windows/caladea-regular.ttf";
++  }
++#if !BUILDFLAG(IS_MAC)
++  if (key == "cambria math") {
++    return "windows/caladea-regular.ttf";
++  }
++  if (key == "lucida console") {
++    return "windows/inconsolata-regular.ttf";
++  }
++#endif
++  if (key == "consolas") {
++    return "windows/inconsolata-regular.ttf";
++  }
++  if (key == "cascadia code" || key == "cascadia mono") {
++    return "windows/cascadiamono-regular.ttf";
++  }
++  if (key == "franklin gothic" || key == "franklin gothic medium" ||
++      key == "franklin gothic heavy" || key == "franklin gothic book" ||
++      key == "franklin gothic demi") {
++    return "windows/librefranklin-regular.ttf";
++  }
++  if (key == "bahnschrift") {
++    return "windows/barlow-regular.ttf";
++  }
++  if (key == "candara" || key == "candara light") {
++    return "windows/cabin-regular.ttf";
++  }
++  if (key == "corbel" || key == "corbel light") {
++    return "windows/lato-regular.ttf";
++  }
++  if (key == "constantia") {
++    return "windows/gelasio-regular.ttf";
++  }
++  return nullptr;
++}
++
++inline sk_sp<SkTypeface> LoadMoltskinCrossOsTypeface(
++    std::string_view rel_path) {
++  static base::NoDestructor<base::Lock> kLock;
++  static base::NoDestructor<std::unordered_map<std::string, sk_sp<SkTypeface>>>
++      kCache;
++
++  std::string key(rel_path);
++  {
++    base::AutoLock locker(*kLock);
++    auto it = kCache->find(key);
++    if (it != kCache->end()) {
++      return it->second;
++    }
++  }
++
++  sk_sp<SkTypeface> loaded;
++  const base::FilePath root = ResolveMoltskinCrossOsFontsDir();
++  if (!root.empty()) {
++    base::FilePath full_path = root.AppendASCII(rel_path);
++    if (std::optional<std::vector<uint8_t>> bytes =
++            base::ReadFileToBytes(full_path);
++        bytes && !bytes->empty()) {
++      sk_sp<SkData> sk_data =
++          SkData::MakeWithCopy(bytes->data(), bytes->size());
++      if (sk_data) {
++        WebFontTypefaceFactory::CreateTypeface(sk_data, loaded);
++      }
++    }
++  }
++
++  base::AutoLock locker(*kLock);
++  (*kCache)[key] = loaded;
++  return loaded;
++}
++
++inline std::string LowercaseMoltskinAsciiFamily(const AtomicString& family) {
++  const wtf_size_t len = family.length();
++  std::string out;
++  out.resize(len);
++  for (wtf_size_t i = 0; i < len; ++i) {
++    if (family[i] >= 0x80) {
++      return std::string();
++    }
++    out[i] = base::ToLowerASCII(static_cast<char>(family[i]));
++  }
++  return out;
++}
++
++inline const FontPlatformData* CreateMoltskinCrossOsBundledFontPlatformData(
++    const FontDescription& font_description,
++    const AtomicString& family,
++    float size) {
++  if (!IsMoltskinCrossOsFontProfile()) {
++    return nullptr;
++  }
++  const MoltskinFontProfile profile = GetMoltskinFontProfile();
++  const std::string key = LowercaseMoltskinAsciiFamily(family);
++  if (key.empty()) {
++    return nullptr;
++  }
++  const char* rel_path = ResolveMoltskinCrossOsBundledFontFile(
++      profile, key, font_description.Weight());
++  if (!rel_path) {
++    const std::string_view base_key = StripMoltskinFontStyleSuffix(key);
++    if (!base_key.empty()) {
++      rel_path = ResolveMoltskinCrossOsBundledFontFile(
++          profile, base_key, font_description.Weight());
++    }
++  }
++  if (!rel_path) {
++    return nullptr;
++  }
++  sk_sp<SkTypeface> typeface = LoadMoltskinCrossOsTypeface(rel_path);
++  if (!typeface) {
++    return nullptr;
++  }
++  const bool desired_bold =
++      font_description.Weight() > FontSelectionValue(500) ||
++      font_description.IsSyntheticBold();
++  const bool synthetic_bold = desired_bold && !typeface->isBold() &&
++                              font_description.SyntheticBoldAllowed();
++  const bool desired_italic =
++      font_description.Style() == kItalicSlopeValue ||
++      font_description.IsSyntheticItalic();
++  const bool synthetic_italic = desired_italic && !typeface->isItalic() &&
++                                font_description.SyntheticItalicAllowed();
++  return MakeGarbageCollected<FontPlatformData>(
++      std::move(typeface), std::string(), size, synthetic_bold,
++      synthetic_italic, font_description.TextRendering(),
++      font_description.ResolveFontFeatures(), font_description.Orientation());
++}
++
++// Private host-OS fallback alias table for cross-OS Windows profiles (CJK,
++// regional scripts, Emoji/Symbols/Icons, and classic Windows serif/script
++// families). Direct page queries for host macOS/Linux font names remain 100%
++// blocked by IsMoltskinFontAllowed() before this helper is ever consulted.
++inline const char* ResolveMoltskinCrossOsHostAlias(MoltskinFontProfile profile,
++                                                   const AtomicString& family) {
++  if (!IsMoltskinCrossOsFontProfile() ||
++      profile != MoltskinFontProfile::kWindows) {
++    return nullptr;
++  }
++  const std::string key = LowercaseMoltskinAsciiFamily(family);
++#if BUILDFLAG(IS_MAC)
++  if (key.empty()) {
++    const std::string norm = NormalizeMoltskinLocalizedUtf8(family.Utf8());
++    static constexpr std::array<MoltskinCrossOsAliasEntry, 16> kMacLocalized = {{
++        {"ms ゴシック", "Hiragino Kaku Gothic ProN"},
++        {"ms pゴシック", "Hiragino Maru Gothic ProN"},
++        {"游ゴシック", "Hiragino Sans"},
++        {"游ゴシック light", "Hiragino Sans"},
++        {"游ゴシック medium", "Hiragino Sans"},
++        {"游ゴシック ui", "Hiragino Sans"},
++        {"宋体", "Songti SC"},
++        {"微軟正黑體", "PingFang TC"},
++        {"微软正黑体", "PingFang TC"},
++        {"微软雅黑", "PingFang SC"},
++        {"新宋体", "Songti SC"},
++        {"新細明體", "Heiti TC"},
++        {"細明體", "Songti TC"},
++        {"맑은 고딕", "Apple SD Gothic Neo"},
++        {"ｍｓ ゴシック", "Hiragino Kaku Gothic ProN"},
++        {"ｍｓ ｐゴシック", "Hiragino Maru Gothic ProN"},
++    }};
++    for (const auto& entry : kMacLocalized) {
++      if (norm == entry.key) {
++        return entry.target;
++      }
++    }
++    return nullptr;
++  }
++  static constexpr std::array<MoltskinCrossOsAliasEntry, 46> kMacWinAliases = {{
++      {"cambria math", "STIX Two Math"},
++      {"ebrima", "Galvji"},
++      {"gabriola", "Apple Chancery"},
++      {"gadugi", "Plantagenet Cherokee"},
++      {"hololens mdl2 assets", "Copperplate"},
++      {"ink free", "Marker Felt"},
++      {"javanese text", "Optima"},
++      {"leelawadee ui", "Thonburi"},
++      {"lucida console", "Menlo"},
++      {"lucida sans unicode", "Lucida Grande"},
++      {"malgun gothic", "Apple SD Gothic Neo"},
++      {"marlett", "Luminari"},
++      {"microsoft himalaya", "Mukta Mahee"},
++      {"microsoft jhenghei", "AppleGothic"},
++      {"microsoft jhenghei ui", "Heiti TC"},
++      {"microsoft new tai lue", "Skia"},
++      {"microsoft phagspa", "Baskerville"},
++      {"microsoft tai le", "Didot"},
++      {"microsoft yahei", "PingFang SC"},
++      {"microsoft yahei ui", "Avenir Next"},
++      {"microsoft yi baiti", "Cochin"},
++      {"mingliu-extb", "AppleMyungjo"},
++      {"mingliu_hkscs-extb", "STIX Two Text"},
++      {"mongolian baiti", "Big Caslon"},
++      {"ms gothic", "Hiragino Kaku Gothic ProN"},
++      {"ms pgothic", "Hiragino Maru Gothic ProN"},
++      {"ms ui gothic", "Hiragino Mincho ProN"},
++      {"mv boli", "Kefa III"},
++      {"myanmar text", "Myanmar MN"},
++      {"nirmala ui", "Kohinoor Devanagari"},
++      {"nsimsun", "Songti SC"},
++      {"palatino linotype", "Palatino"},
++      {"pmingliu-extb", "PT Serif"},
++      {"segoe fluent icons", "Copperplate"},
++      {"segoe mdl2 assets", "Copperplate"},
++      {"segoe print", "Bradley Hand"},
++      {"segoe script", "Snell Roundhand"},
++      {"segoe ui emoji", "Apple Color Emoji"},
++      {"segoe ui symbol", "Apple Symbols"},
++      {"simsun", "Songti SC"},
++      {"simsun-extb", "STSong"},
++      {"sitka", "Charter"},
++      {"sitka banner", "Charter"},
++      {"sitka display", "Charter"},
++      {"sitka heading", "Charter"},
++      {"sitka small", "Charter"},
++  }};
++  static_assert(IsMoltskinSortedAliases(kMacWinAliases),
++                "kMacWinAliases must remain strictly sorted");
++  if (const char* hit = LookupMoltskinAlias(kMacWinAliases, key)) {
++    return hit;
++  }
++  if (key == "sitka subheading" || key == "sitka text") {
++    return "Charter";
++  }
++  if (key == "sylfaen") {
++    return "Hoefler Text";
++  }
++  if (key == "yu gothic" || key == "yu gothic ui") {
++    return "Hiragino Sans";
++  }
++  const std::string_view base_key = StripMoltskinFontStyleSuffix(key);
++  if (!base_key.empty()) {
++    if (const char* hit = LookupMoltskinAlias(kMacWinAliases, base_key)) {
++      return hit;
++    }
++    if (base_key == "yu gothic" || base_key == "yu gothic ui") {
++      return "Hiragino Sans";
++    }
++  }
++  return nullptr;
++#elif BUILDFLAG(IS_LINUX)
++  if (key.empty()) {
++    return nullptr;
++  }
++  static constexpr std::array<MoltskinCrossOsAliasEntry, 13>
++      kLinuxWinAliases = {{
++          {"arial", "Liberation Sans"},
++          {"courier new", "Liberation Mono"},
++          {"malgun gothic", "Noto Sans CJK KR"},
++          {"microsoft jhenghei", "Noto Sans CJK TC"},
++          {"microsoft yahei", "Noto Sans CJK SC"},
++          {"ms gothic", "Noto Sans CJK JP"},
++          {"palatino linotype", "Liberation Serif"},
++          {"segoe ui emoji", "Noto Color Emoji"},
++          {"segoe ui symbol", "DejaVu Sans"},
++          {"simsun", "Noto Serif CJK SC"},
++          {"times new roman", "Liberation Serif"},
++          {"verdana", "DejaVu Sans"},
++          {"yu gothic", "Noto Sans CJK JP"},
++      }};
++  static_assert(IsMoltskinSortedAliases(kLinuxWinAliases),
++                "kLinuxWinAliases must remain strictly sorted");
++  if (const char* hit = LookupMoltskinAlias(kLinuxWinAliases, key)) {
++    return hit;
++  }
++  const std::string_view base_key = StripMoltskinFontStyleSuffix(key);
++  if (!base_key.empty()) {
++    return LookupMoltskinAlias(kLinuxWinAliases, base_key);
++  }
++  return nullptr;
++#else
++  return nullptr;
++#endif
++}
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_CROSS_OS_FONTS_H_
 diff --git a/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
 new file mode 100644
-index 0000000000..bc868c193f
+index 0000000000..67a8ddca96
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,1609 @@
+@@ -0,0 +1,1613 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1182,7 +1661,7 @@ index 0000000000..bc868c193f
 +
 +// Full authentic stock Windows 10/11 factory baseline. macOS-exclusive families
 +// (Helvetica, PingFang, Hiragino, Futura, Geneva, Apple*, SF*, etc.) stay hidden.
-+inline constexpr std::array<std::string_view, 92> kWindowsCoreAllowed = {{
++inline constexpr std::array<std::string_view, 96> kWindowsCoreAllowed = {{
 +    "arial",
 +    "arial black",
 +    "bahnschrift",
@@ -1203,6 +1682,7 @@ index 0000000000..bc868c193f
 +    "courier new",
 +    "ebrima",
 +    "fixedsys",
++    "franklin gothic",
 +    "franklin gothic medium",
 +    "gabriola",
 +    "gadugi",
@@ -1253,6 +1733,9 @@ index 0000000000..bc868c193f
 +    "segoe ui historic",
 +    "segoe ui symbol",
 +    "segoe ui variable",
++    "segoe ui variable display",
++    "segoe ui variable small",
++    "segoe ui variable text",
 +    "simsun",
 +    "simsun-extb",
 +    "sitka",
@@ -2019,6 +2502,42 @@ index 0000000000..bc868c193f
 +}  // namespace blink
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
+diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+index 0e1e1c8e52..7eadac4fc5 100644
+--- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
++++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+@@ -51,6 +51,7 @@
+ #include "third_party/blink/renderer/platform/fonts/font_face_creation_params.h"
+ #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
+ #include "third_party/blink/renderer/platform/fonts/font_global_context.h"
++#include "third_party/blink/renderer/platform/fonts/moltskin_cross_os_fonts.h"
+ #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
+ #include "third_party/blink/renderer/platform/fonts/skia/sktypeface_factory.h"
+ #include "third_party/blink/renderer/platform/language.h"
+@@ -341,6 +342,23 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+   typeface = CreateTypeface(font_description, creation_params, name);
+ #endif
+ 
++  if (!typeface && IsMoltskinCrossOsFontProfile() &&
++      alternate_name != AlternateFontName::kLastResort &&
++      creation_params.CreationType() == FontFaceCreationType::kFamily &&
++      IsMoltskinFontAllowed(creation_params.Family())) {
++    if (const FontPlatformData* bundled =
++            CreateMoltskinCrossOsBundledFontPlatformData(
++                font_description, creation_params.Family(), font_size)) {
++      return bundled;
++    }
++    if (const char* host_alias = ResolveMoltskinCrossOsHostAlias(
++            GetMoltskinFontProfile(), creation_params.Family())) {
++      typeface = MatchFamilyStyle(host_alias, font_description.SkiaFontStyle());
++      if (typeface) {
++        name = host_alias;
++      }
++    }
++  }
+   if (!typeface)
+     return nullptr;
+ 
 diff --git a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
 index c1a11e47f3..24cbf05873 100644
 --- a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc

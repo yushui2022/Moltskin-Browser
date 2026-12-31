@@ -159,6 +159,10 @@ for d in locales MEIPreload IwaKeyDistribution hyphen-data resources; do
     cp -a "$CHROMIUM_OUT/$d" "$BROWSER_DIR/"
   fi
 done
+if [[ -d "$ROOT/chromium/cross_os_fonts" ]]; then
+  rm -rf "$BROWSER_DIR/cross_os_fonts"
+  cp -a "$ROOT/chromium/cross_os_fonts" "$BROWSER_DIR/cross_os_fonts"
+fi
 # Strip unneeded symbols from large binaries if strip is installed
 if command -v strip >/dev/null 2>&1; then
   strip --strip-unneeded "$BROWSER_DIR/chrome" 2>/dev/null || true

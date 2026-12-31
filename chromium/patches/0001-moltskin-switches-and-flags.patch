@@ -10,7 +10,7 @@ index 2a95c14be1..9292d086a8 100644
  #include "chrome/common/profiler/chrome_thread_group_profiler_client.h"
  #include "chrome/common/profiler/chrome_thread_profiler_client.h"
  #include "chrome/common/profiler/core_unwinders.h"
-@@ -439,6 +440,61 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
+@@ -439,6 +440,62 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
    } else {
      printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
             chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
@@ -27,6 +27,7 @@ index 2a95c14be1..9292d086a8 100644
 +      puts("moltskin-client-rects-noise");
 +      puts("moltskin-font-filter");
 +      puts("moltskin-font-filter-profiles");
++      puts("moltskin-cross-os-fonts");
 +      puts("moltskin-limit-hardware-reporting");
 +      puts("moltskin-hardware-profile");
 +      puts("moltskin-locale");
@@ -208,11 +209,12 @@ index 4b2211e518..fd616c4158 100644
  #include "components/variations/net/variations_command_line.h"
  #include "components/variations/variations_ids_provider.h"
  #include "content/app/mojo_ipc_support.h"
-@@ -319,6 +321,8 @@ ZygoteLaunchCompletionCallback LaunchZygoteHelper(base::CommandLine* cmd_line,
+@@ -319,6 +321,9 @@ ZygoteLaunchCompletionCallback LaunchZygoteHelper(base::CommandLine* cmd_line,
    static const char* const kForwardSwitches[] = {
        switches::kAllowCommandLinePlugins,
        switches::kClearKeyCdmPathForTesting,
 +      switches::kMoltskinWidevineCdmPath,
++      blink::switches::kMoltskinCrossOsFontsDir,
 +      blink::switches::kMoltskinLocale,
        switches::kEnableLogging,  // Support, e.g., --enable-logging=stderr.
        // Need to tell the zygote that it is headless so that we don't try to use
@@ -229,7 +231,7 @@ index a9e7322280..2833b128f6 100644
  #include "third_party/blink/public/common/page/launching_process_state.h"
  #include "third_party/blink/public/common/storage_key/storage_key.h"
  #include "third_party/blink/public/common/switches.h"
-@@ -4068,6 +4069,33 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+@@ -4068,6 +4069,34 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
        blink::switches::kMinHeightForGpuRasterTile,
        blink::switches::kMaxUntiledLayerWidth,
        blink::switches::kMaxUntiledLayerHeight,
@@ -241,6 +243,7 @@ index a9e7322280..2833b128f6 100644
 +      blink::switches::kMoltskinBrandFullVersion,
 +      blink::switches::kMoltskinCanvasNoise,
 +      blink::switches::kMoltskinClientRectsNoise,
++      blink::switches::kMoltskinCrossOsFontsDir,
 +      blink::switches::kMoltskinFontFilter,
 +      blink::switches::kMoltskinHideWebdriver,
 +      blink::switches::kMoltskinDeviceMemory,
@@ -893,7 +896,7 @@ new file mode 100644
 index 0000000000..1111111111
 --- /dev/null
 +++ b/third_party/blink/public/common/moltskin_switches.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -983,6 +986,11 @@ index 0000000000..1111111111
 +
 +// Restricts locally matched CSS families to a cross-platform allowlist.
 +inline constexpr char kMoltskinFontFilter[] = "moltskin-font-filter";
++
++// Optional directory containing bundled SIL OFL cross-OS substitute fonts
++// (e.g. windows/selawik-regular.ttf). Auto-discovered from app Resources when unset.
++inline constexpr char kMoltskinCrossOsFontsDir[] =
++    "moltskin-cross-os-fonts-dir";
 +
 +// Synthesizes/replaces WebRTC public ICE candidate IP with the proxy exit IP.
 +inline constexpr char kMoltskinWebrtcPublicIp[] = "moltskin-webrtc-public-ip";
