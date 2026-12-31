@@ -50,6 +50,7 @@ class ProfileProxyAssignRequest(BaseModel):
     proxy_id: str | None = None
     text: str | None = Field(default=None, max_length=4096)
     name: str | None = Field(default=None, max_length=80)
+    group_name: str | None = Field(default=None, max_length=60)
     protocol: str = "http"
     host: str | None = Field(default=None, max_length=255)
     port: int | None = Field(default=None, ge=1, le=65535)
@@ -72,6 +73,28 @@ class BatchProxyRelayRequest(BaseModel):
     relay_mode: Literal["inherit", "auto", "always", "off"] = "inherit"
     relay_url: str | None = Field(default=None, max_length=1024)
     relay_proxy_id: str | None = Field(default=None, max_length=80)
+
+
+class BatchProxyGroupRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    ids: list[str] = Field(min_length=1, max_length=500)
+    group_name: str = Field(default="", max_length=60)
+
+
+class ProxyGroupRenameRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    old_name: str = Field(min_length=1, max_length=60)
+    new_name: str = Field(default="", max_length=60)
+
+
+def _clean_proxy_group_name(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("代理分组名称必须为文本")
+    if re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", raw):
+        raise ValueError("代理分组名称包含无效字符")
+    return raw.strip()[:60]
 
 
 class ProxyRefreshUrlRequest(BaseModel):
@@ -272,6 +295,7 @@ def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> di
     return {
         "id": row["id"],
         "name": row["name"],
+        "group_name": str(row["group_name"] or "").strip() if "group_name" in row_keys else "",
         "protocol": row["protocol"],
         "host": row["host"],
         "port": row["port"],
@@ -354,7 +378,8 @@ def _bulk_proxy_fields(item: Any) -> dict:
             clean_ssh_pp = ""
         if not password and not clean_ssh_key:
             raise ValueError("SSH 代理请填写密码或 SSH 私钥")
-    return {"name": name or f"{host}:{port}", "protocol": protocol, "host": host,
+    group_name = _clean_proxy_group_name(item.get("group_name"))
+    return {"name": name or f"{host}:{port}", "group_name": group_name, "protocol": protocol, "host": host,
             "port": port, "username": username or None, "password": password or None,
             "ssh_private_key": clean_ssh_key, "ssh_passphrase": clean_ssh_pp}
 
@@ -371,6 +396,7 @@ def _upsert_custom_proxy(
     conn: sqlite3.Connection,
     *,
     name: str | None,
+    group_name: str | None = None,
     protocol: str,
     host: str,
     port: int,
@@ -432,6 +458,12 @@ def _upsert_custom_proxy(
             if name and name.strip() and row["name"] == f"{clean_host}:{port}":
                 updates.append("name=?")
                 params.append(name.strip()[:80])
+            if group_name is not None:
+                try:
+                    updates.append("group_name=?")
+                    params.append(_clean_proxy_group_name(group_name))
+                except ValueError as exc:
+                    raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
             relay_updates = _prepare_per_proxy_relay_fields(
                 conn,
                 proxy_id=row["id"],
@@ -467,14 +499,19 @@ def _upsert_custom_proxy(
     )
     ts = db.now()
     final_name = (name or "").strip()[:80] or proxy_parser._build_smart_name("", clean_host, int(port), clean_user)
+    try:
+        final_group = _clean_proxy_group_name(group_name)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
     conn.execute(
-        "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+        "INSERT INTO proxies(id, name, group_name, protocol, host, port, username, password, "
         "ssh_private_key, ssh_passphrase, "
         "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, status, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
         (
             proxy_id,
             final_name,
+            final_group,
             clean_proto,
             clean_host,
             int(port),
@@ -533,6 +570,13 @@ def create_proxy(payload: ProxyCreate):
         encrypted_refresh_url = proxy_checker.encrypt_refresh_url(clean_refresh_url)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
+    try:
+        clean_group_name = _clean_proxy_group_name(payload.group_name)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
+    clean_name = payload.name.strip()
+    if not clean_name:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "代理名称不能为空"})
     proxy_id = new_id("px")
     ts = db.now()
     with db.session() as conn:
@@ -544,13 +588,14 @@ def create_proxy(payload: ProxyCreate):
             relay_proxy_id=payload.relay_proxy_id,
         )
         conn.execute(
-            "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+            "INSERT INTO proxies(id, name, group_name, protocol, host, port, username, password, "
             "ssh_private_key, ssh_passphrase, "
             "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, "
-            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
             (
                 proxy_id,
-                payload.name,
+                clean_name,
+                clean_group_name,
                 clean_protocol,
                 payload.host,
                 payload.port,
@@ -567,14 +612,15 @@ def create_proxy(payload: ProxyCreate):
                 ts,
             ),
         )
-    db.log("proxy.create", proxy_id, {"name": payload.name})
+    db.log("proxy.create", proxy_id, {"name": clean_name, "group_name": clean_group_name})
     redacted_relay = proxy_settings.redact_proxy_url(
         proxy_settings.decrypt_relay_url(relay_fields.get("relay_url", ""))
     ) or ""
     return {
         "data": {
             "id": proxy_id,
-            "name": payload.name,
+            "name": clean_name,
+            "group_name": clean_group_name,
             "protocol": clean_protocol,
             "status": "unchecked",
             "has_ssh_key": bool(clean_ssh_key),
@@ -597,6 +643,10 @@ def bulk_create_proxies(payload: Any = Body(default=None)):
         raise HTTPException(422, detail={"code": "INVALID_PAYLOAD", "message": "proxies 不能为空"})
     if len(items) > 500:
         raise HTTPException(422, detail={"code": "PROXY_BATCH_LIMIT", "message": "每次最多导入 500 条代理"})
+    try:
+        default_group_name = _clean_proxy_group_name(payload.get("default_group_name") if isinstance(payload, dict) else "")
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
     created, skipped = [], []
     ts = db.now()
     with db.session() as conn:
@@ -617,15 +667,17 @@ def bulk_create_proxies(payload: Any = Body(default=None)):
             except ValueError as exc:
                 skipped.append({"line": line, "status": "invalid", "reason": str(exc)})
                 continue
+            if not values["group_name"] and default_group_name:
+                values["group_name"] = default_group_name
             key = (values["protocol"], values["host"], values["port"])
             if key in existing:
                 skipped.append({"line": line, "status": "duplicate", "reason": "已存在"})
                 continue
             proxy_id = new_id("px")
             conn.execute(
-                "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+                "INSERT INTO proxies(id, name, group_name, protocol, host, port, username, password, "
                 "ssh_private_key, ssh_passphrase, "
-                "status, created_at, updated_at) VALUES (:id, :name, :protocol, :host, :port, "
+                "status, created_at, updated_at) VALUES (:id, :name, :group_name, :protocol, :host, :port, "
                 ":username, :password, :ssh_private_key, :ssh_passphrase, 'unchecked', :ts, :ts)",
                 {**values, "id": proxy_id, "ts": ts,
                  "password": encrypt(values["password"]),
@@ -633,7 +685,7 @@ def bulk_create_proxies(payload: Any = Body(default=None)):
                  "ssh_passphrase": encrypt(values["ssh_passphrase"]) or ""},
             )
             existing.add(key)
-            created.append({"id": proxy_id, "name": values["name"], "line": line})
+            created.append({"id": proxy_id, "name": values["name"], "group_name": values["group_name"], "line": line})
     if created:
         db.log("proxy.bulk_create", None, {"count": len(created)})
     return {"data": {"created": len(created), "items": created, "skipped": skipped}}
@@ -652,6 +704,16 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
     raw_ssh_key = fields.get("ssh_private_key")
     has_ssh_pp_field = "ssh_passphrase" in fields
     raw_ssh_pp = fields.get("ssh_passphrase")
+    if "name" in fields and fields["name"] is not None:
+        clean_name = fields["name"].strip()
+        if not clean_name:
+            raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "代理名称不能为空"})
+        fields["name"] = clean_name[:80]
+    if "group_name" in fields:
+        try:
+            fields["group_name"] = _clean_proxy_group_name(fields["group_name"])
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
     if "protocol" in fields and fields["protocol"] is not None:
         try:
             fields["protocol"] = proxy_settings.normalize_proxy_protocol(fields["protocol"], "http")
@@ -786,6 +848,51 @@ def batch_update_proxy_relay(payload: BatchProxyRelayRequest):
             updated += 1
     db.log("proxy.batch_relay", None, {"updated": updated, "relay_mode": payload.relay_mode})
     return {"data": {"updated": updated, "skipped": skipped}}
+
+
+@router.post("/api/v1/proxies/batch-group")
+def batch_update_proxy_group(payload: BatchProxyGroupRequest):
+    """Batch-assign or clear ``group_name`` across selected proxy nodes without affecting check status."""
+    clean_ids = list(dict.fromkeys(str(x).strip() for x in payload.ids if str(x).strip()))
+    if not clean_ids:
+        raise HTTPException(422, detail={"code": "EMPTY_PROXIES", "message": "请先选择至少一条代理"})
+    try:
+        clean_group = _clean_proxy_group_name(payload.group_name)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
+    ts = db.now()
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        placeholders = ",".join("?" for _ in clean_ids)
+        cur = conn.execute(
+            f"UPDATE proxies SET group_name=?, updated_at=? WHERE id IN ({placeholders})",
+            (clean_group, ts, *clean_ids),
+        )
+        updated = cur.rowcount
+    db.log("proxy.batch_group", None, {"updated": updated, "group_name": clean_group})
+    return {"data": {"updated": updated, "group_name": clean_group}}
+
+
+@router.post("/api/v1/proxies/groups/rename")
+def rename_proxy_group(payload: ProxyGroupRenameRequest):
+    """Rename, merge, or clear a proxy group across all proxies belonging to ``old_name``."""
+    try:
+        old_name = _clean_proxy_group_name(payload.old_name)
+        new_name = _clean_proxy_group_name(payload.new_name)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": str(exc)}) from exc
+    if not old_name:
+        raise HTTPException(422, detail={"code": "INVALID_PROXY_GROUP", "message": "原分组名称不能为空"})
+    ts = db.now()
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE proxies SET group_name=?, updated_at=? WHERE group_name=?",
+            (new_name, ts, old_name),
+        )
+        updated = cur.rowcount
+    db.log("proxy.group_rename", None, {"old_name": old_name, "new_name": new_name, "updated": updated})
+    return {"data": {"old_name": old_name, "new_name": new_name, "updated": updated}}
 
 
 @router.delete("/api/v1/proxies/{proxy_id}")
@@ -1235,6 +1342,7 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                 target_proxy_id = _upsert_custom_proxy(
                     conn,
                     name=payload.name or parsed["name"],
+                    group_name=payload.group_name,
                     protocol=parsed["protocol"],
                     host=parsed["host"],
                     port=parsed["port"],
@@ -1254,6 +1362,7 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                 target_proxy_id = _upsert_custom_proxy(
                     conn,
                     name=payload.name,
+                    group_name=payload.group_name,
                     protocol=payload.protocol,
                     host=payload.host,
                     port=int(payload.port),

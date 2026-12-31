@@ -51,6 +51,8 @@
               <option value="sequence">序号</option>
               <option value="remark">备注</option>
               <option value="proxy">代理 IP</option>
+              <option value="custom_group">自定义分组</option>
+              <option value="tags">标签</option>
               <option value="group">所属模块</option>
             </select>
             <select class="select" id="searchOp" style="width:102px" aria-label="匹配方式">
@@ -60,7 +62,9 @@
             </select>
           </div>
           <div class="field-row filter-pickers" id="filterPickers">
-            <button class="btn" id="groupFilterBtn"><svg class="i"><use href="#i-folder"/></svg>所属模块</button>
+            <button class="btn" id="customGroupFilterBtn" type="button" title="按自定义分组筛选或管理分组"><svg class="i"><use href="#i-folder"/></svg><span>分组</span></button>
+            <button class="btn" id="tagFilterBtn" type="button" title="按自定义标签筛选"><svg class="i"><use href="#i-tag"/></svg><span>标签</span></button>
+            <button class="btn" id="groupFilterBtn" type="button"><svg class="i"><use href="#i-layers"/></svg>所属模块</button>
           </div>
           <span id="filterChips" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></span>
         </div>
@@ -200,6 +204,8 @@
             </div>
           </div>
           <div class="field"><label for="pName">备注名称</label><input class="input" id="pName" placeholder="例如 美国 · 48.45.79.140" required></div>
+          <div class="field"><label for="pGroupName">代理分组（可选）</label><input class="input" id="pGroupName" list="proxyGroupDatalist" maxlength="60" placeholder="例如 美区住宅 / 日本ISP"></div>
+          <datalist id="proxyGroupDatalist"></datalist>
           <div class="field"><label for="pProtocol">协议</label>
             <select class="select" id="pProtocol">
               <option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option><option value="socks5-tls">SOCKS5-TLS</option><option value="ssh">SSH 动态转发</option>
@@ -259,6 +265,9 @@
               <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
               <input type="search" class="input" id="proxySearch" aria-label="搜索代理名称、地址或出口 IP" placeholder="搜索名称、地址或出口 IP…">
             </label>
+            <select class="select" id="proxyGroupFilter" aria-label="筛选代理分组" style="width:auto;min-width:104px">
+              <option value="all">全部分组</option>
+            </select>
             <select class="select" id="proxyProtoFilter" aria-label="筛选代理协议" style="width:auto;min-width:96px">
               <option value="all">全部协议</option>
               <option value="http">HTTP</option>
@@ -283,11 +292,20 @@
               <button class="btn" id="checkAllProxies" type="button" hidden disabled><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg><span>全部检测</span></button>
             </div>
           </div>
+          <div class="proxy-group-pills" id="proxyGroupPills" hidden></div>
+          <div class="batch-bar proxy-batch-bar" id="proxyBatchBar" hidden>
+            <span>已选 <b id="proxySelCount">0</b> 条代理</span>
+            <div class="spacer"></div>
+            <button class="btn small" type="button" id="proxyBatchGroupBtn"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>批量改分组</button>
+            <button class="btn small" type="button" id="proxyBatchCheckBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>批量检测</button>
+            <button class="btn small ghost" type="button" id="proxyBatchClearBtn">取消选择</button>
+          </div>
           <div class="proxy-table-wrap">
           <table class="grid proxy-table" aria-label="代理列表">
             <thead>
               <tr>
-                <th scope="col">名称 / 地址</th><th scope="col">出口 IP / 地区</th>
+                <th scope="col" class="col-select" style="width:32px"><input type="checkbox" id="proxySelectAll" aria-label="全选当前筛选代理"></th>
+                <th scope="col">名称 / 分组 / 地址</th><th scope="col">出口 IP / 地区</th>
                 <th scope="col">IP 类型 / 纯净度</th>
                 <th scope="col">状态 / 延迟</th><th scope="col">绑定环境</th>
                 <th scope="col">最近检测</th><th scope="col">操作</th>

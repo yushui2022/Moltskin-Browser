@@ -47,6 +47,7 @@ def profile_query() -> str:
                ep.social_platform AS email_profile_platform,
                ep.account_username AS email_profile_account,
                px.name AS proxy_name,
+               COALESCE(px.group_name, '') AS proxy_group_name,
                px.protocol AS proxy_protocol,
                px.exit_ip AS proxy_exit_ip,
                px.country AS proxy_country,
@@ -259,6 +260,7 @@ def serialize_profile(
             {
                 "id": row["proxy_id"],
                 "name": row["proxy_name"],
+                "group_name": (row["proxy_group_name"] if "proxy_group_name" in row.keys() else "") or "",
                 "protocol": row["proxy_protocol"] if "proxy_protocol" in row.keys() else None,
                 "exit_ip": row["proxy_exit_ip"],
                 "country": row["proxy_country"],
@@ -299,6 +301,7 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
+        "group_name": (row["group_name"] if "group_name" in row.keys() else "") or "",
         "protocol": row["protocol"],
         "host": row["host"],
         "port": row["port"],

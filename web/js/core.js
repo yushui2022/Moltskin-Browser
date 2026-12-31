@@ -79,6 +79,8 @@ $("skipContent").onclick = (event) => {
 const COLUMNS = [
   { key: "sequence", label: "序号" },
   { key: "daily_task", label: "今日任务", visible: 0 },
+  { key: "custom_group", label: "自定义分组" },
+  { key: "tags", label: "标签" },
   { key: "group", label: "所属模块" },
   { key: "last_opened", label: "最近打开时间" },
   { key: "task_checked_at", label: "完成时间", visible: 0 },
@@ -122,13 +124,15 @@ function saveSortPref() {
 
 const COL_WIDTH_STORAGE_KEY = "moltskin.colWidths.v1";
 const COL_WIDTH_SPEC = {
-  name: { def: 256, min: 180, max: 720 },
-  sequence: { def: 54, min: 46, max: 120 },
+  name: { def: 212, min: 164, max: 720 },
+  sequence: { def: 52, min: 46, max: 120 },
   daily_task: { def: 68, min: 56, max: 110 },
-  group: { def: 128, min: 88, max: 320 },
-  last_opened: { def: 160, min: 110, max: 260 },
+  custom_group: { def: 124, min: 86, max: 280 },
+  tags: { def: 132, min: 92, max: 360 },
+  group: { def: 118, min: 88, max: 320 },
+  last_opened: { def: 146, min: 110, max: 260 },
   task_checked_at: { def: 122, min: 92, max: 200 },
-  proxy: { def: 230, min: 140, max: 420 },
+  proxy: { def: 214, min: 140, max: 420 },
   remark: { def: 156, min: 80, max: 480 },
   created_at: { def: 118, min: 92, max: 220 },
   config: { def: 196, min: 120, max: 460 },
@@ -327,6 +331,8 @@ const ACTION_LABEL = {
   "proxy.update": "修改代理",
   "proxy.delete": "删除代理",
   "proxy.check": "检测代理",
+  "proxy.batch_group": "批量修改代理分组",
+  "proxy.group_rename": "重命名代理分组",
   "group.create": "新建分组",
   "group.update": "重命名分组",
   "group.delete": "删除分组",
@@ -556,29 +562,75 @@ async function api(path, options = {}, _retriedAuth = false) {
 /* ---------------- 弹层 ---------------- */
 const pop = $("pop");
 let popAnchor = null;
+let popHighlightEl = null;
+let _popOpenedAt = 0;
 function closePop() {
+  if (popHighlightEl) {
+    popHighlightEl.classList.remove("is-ctx-active");
+    popHighlightEl = null;
+  }
   if (pop.contains(document.activeElement)) popAnchor?.focus({ preventScroll: true });
-  pop.classList.remove("show");
+  pop.classList.remove("show", "is-ctx-menu", "is-proxy-pop");
+  pop.style.maxHeight = "";
+  pop.style.overflowY = "";
   pop.replaceChildren();
   popAnchor = null;
 }
-function openPop(anchor, html, { align = "left" } = {}) {
-  if (popAnchor === anchor) { closePop(); return; }
-  pop.innerHTML = html;
-  pop.classList.add("show");
-  const r = anchor.getBoundingClientRect();
+function _positionPopRect(x, y, { align = "left", anchorRect = null } = {}) {
+  const maxH = Math.max(180, window.innerHeight - 16);
+  pop.style.maxHeight = `${maxH}px`;
+  pop.style.overflowY = "auto";
   const width = pop.offsetWidth;
+  const height = Math.min(pop.offsetHeight, maxH);
   const isRtl = document.documentElement.dir === "rtl";
   const effAlign = isRtl ? (align === "right" ? "left" : "right") : align;
-  let left = effAlign === "right" ? r.right - width : r.left;
+  let left = anchorRect
+    ? (effAlign === "right" ? anchorRect.right - width : anchorRect.left)
+    : x;
+  if (!anchorRect && left + width > window.innerWidth - 8) {
+    left = Math.max(8, x - width);
+  }
   left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
-  let top = r.bottom + 6;
-  if (top + pop.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - pop.offsetHeight - 6);
+  let top = anchorRect ? anchorRect.bottom + 6 : y;
+  if (top + height > window.innerHeight - 8) {
+    top = anchorRect
+      ? Math.max(8, anchorRect.top - height - 6)
+      : Math.max(8, window.innerHeight - height - 8);
+  }
   pop.style.left = left + "px";
   pop.style.top = top + "px";
+}
+function openPop(anchor, html, { align = "left", extraClass = "" } = {}) {
+  if (popAnchor === anchor) { closePop(); return; }
+  closePop();
+  pop.innerHTML = html;
+  if (extraClass) pop.classList.add(extraClass);
+  pop.classList.add("show");
+  _popOpenedAt = performance.now();
+  _positionPopRect(0, 0, { align, anchorRect: anchor.getBoundingClientRect() });
   popAnchor = anchor;
+  pop.querySelector('input:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
+}
+function openPopAt(clientX, clientY, html, { highlightEl = null, extraClass = "is-ctx-menu" } = {}) {
+  closePop();
+  pop.innerHTML = html;
+  if (extraClass) pop.classList.add(extraClass);
+  pop.classList.add("show");
+  _popOpenedAt = performance.now();
+  if (highlightEl) {
+    highlightEl.classList.add("is-ctx-active");
+    popHighlightEl = highlightEl;
+  }
+  _positionPopRect(clientX, clientY);
+  popAnchor = null;
   pop.querySelector('button:not(:disabled), input:not(:disabled)')?.focus({ preventScroll: true });
 }
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && pop.classList.contains("show")) {
+    e.stopPropagation();
+    closePop();
+  }
+});
 document.addEventListener("click", (e) => {
   if (!pop.classList.contains("show")) return;
   if (pop.contains(e.target)) return;
@@ -587,7 +639,9 @@ document.addEventListener("click", (e) => {
 });
 window.addEventListener("resize", closePop);
 document.addEventListener("scroll", (e) => {
-  if (pop.classList.contains("show") && !pop.contains(e.target)) closePop();
+  if (!pop.classList.contains("show") || pop.contains(e.target)) return;
+  if (performance.now() - _popOpenedAt < 180) return;
+  closePop();
 }, true);
 
 /* ---------------- 弹窗 ---------------- */

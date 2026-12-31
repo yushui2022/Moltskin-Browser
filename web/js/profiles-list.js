@@ -152,10 +152,12 @@ function visibleProfileColKeys() {
   if (c.sequence) keys.push("sequence");
   if (c.daily_task) keys.push("daily_task");
   keys.push("name");
-  if (c.group) keys.push("group");
+  if (c.custom_group) keys.push("custom_group");
+  if (c.tags) keys.push("tags");
+  if (c.proxy) keys.push("proxy");
+  if (c.group && MODULES.length) keys.push("group");
   if (c.last_opened) keys.push("last_opened");
   if (c.task_checked_at) keys.push("task_checked_at");
-  if (c.proxy) keys.push("proxy");
   if (c.remark) keys.push("remark");
   if (c.created) keys.push("created_at");
   if (c.config) keys.push("config");
@@ -217,10 +219,12 @@ function theadHtml(pageItems = []) {
     ${c.sequence ? sortBtn("sequence", "序号", "sequence", "col-seq") : ""}
     ${c.daily_task ? plainTh("daily_task", "今日任务", { cls: "col-daily-task", title: "按天自动重置的每日任务打卡（点击切换今日完成状态）" }) : ""}
     ${sortBtn("name", "窗口名称", "name")}
-    ${c.group ? plainTh("group", "所属模块") : ""}
+    ${c.custom_group ? plainTh("custom_group", "分组") : ""}
+    ${c.tags ? plainTh("tags", "标签") : ""}
+    ${c.proxy ? plainTh("proxy", "代理 IP") : ""}
+    ${c.group && MODULES.length ? plainTh("group", "所属模块") : ""}
     ${c.last_opened ? sortBtn("last_opened", "最近打开时间", "last_opened") : ""}
     ${c.task_checked_at ? sortBtn("task_checked_at", "完成时间", "task_checked_at") : ""}
-    ${c.proxy ? plainTh("proxy", "代理 IP") : ""}
     ${c.remark ? plainTh("remark", "备注") : ""}
     ${c.created ? sortBtn("created_at", "创建时间", "created_at") : ""}
     ${c.config ? plainTh("config", "配置") : ""}
@@ -269,7 +273,9 @@ function filtered() {
         const values = {
           name: p.name,
           remark: p.remark,
-          proxy: p.proxy?.exit_ip || "",
+          proxy: [p.proxy?.name, p.proxy?.exit_ip, p.proxy?.group_name].filter(Boolean).join(" "),
+          custom_group: p.group?.name || "",
+          tags: (p.tags || []).join(" "),
           group: moduleLabelsText(p),
         };
         const pool = state.field === "all" ? Object.values(values) : [values[state.field] || ""];
@@ -459,29 +465,47 @@ function rowHtml(p, index) {
         <span class="profile-meta">${statusHtml(p)}<span class="profile-engine" title="${esc(cfg)}" translate="no">Chromium</span>${socialRowBadges(p)}${typeof window.teamSyncRowBadge === "function" ? window.teamSyncRowBadge(p) : ""}</span>
       </div>
     </td>
-    ${c.group ? `<td>
-      ${MODULES.length ? `<div class="group-cell" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块（支持多选）">
+    ${c.custom_group ? `<td>
+      <div class="group-cell" data-action="quick-group" data-id="${p.id}" title="${p.group?.name ? esc(`分组：${p.group.name}（点击切换或新建分组）`) : "点击归入或新建自定义分组"}">
+        <span class="group-cell-pill${p.group?.name ? " assigned" : ""}">${icon("folder")}<span class="ellipsis">${esc(p.group?.name || "未分组")}</span></span>
+        <button type="button" class="group-edit-btn" data-action="quick-group" data-id="${p.id}" aria-label="修改分组" title="修改分组">${icon("edit")}</button>
+      </div>
+    </td>` : ""}
+    ${c.tags ? `<td>
+      <div class="tags-cell" data-action="quick-tags" data-id="${p.id}" title="${(p.tags || []).length ? esc(`标签：${p.tags.join("、")}（点击编辑）`) : "点击添加自定义标签"}">
+        <div class="tags-cell-list">${(p.tags || []).length
+          ? p.tags.slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join("")
+            + (p.tags.length > 3 ? `<span class="tag dim">+${p.tags.length - 3}</span>` : "")
+          : `<span class="tags-empty-hint">+ 标签</span>`}</div>
+        <button type="button" class="tags-edit-btn" data-action="quick-tags" data-id="${p.id}" aria-label="编辑标签" title="编辑标签">${icon("edit")}</button>
+      </div>
+    </td>` : ""}
+    ${c.proxy ? `<td>
+      <div class="ip-cell">
+        <div class="ip-cell-trigger" data-action="inline-proxy-pop" data-id="${p.id}" data-seq="${profileSeq(p.id)}" role="button" tabindex="0" title="${p.status === "running" ? "窗口运行中，关闭后可切换代理" : "点击快速切换代理（或点右侧铅笔自定义/粘贴代理）"}">
+          ${proxy.badgeHtml || `<span class="badge">${proxy.flag || icon("globe")}</span>`}
+          <div class="stack">
+            ${proxy.directIp
+              ? `<span class="ip-head"><span class="addr" title="${esc(proxy.text)}">${esc(proxy.text)}</span>${proxy.directCountry ? `<span class="geo" title="${esc(proxy.directCountry)}">${esc(proxy.directCountry)}</span>` : ""}</span>
+                 <span class="ip-exit" title="${esc(proxy.directIp)}">${esc(proxy.directIp)}</span>`
+              : `<span class="addr" title="${esc(proxy.text)}">${esc(proxy.text)}</span>
+                 ${proxy.geo ? `<span class="geo" title="${esc(proxy.geo)}">${esc(proxy.geo)}</span>` : ""}`}
+          </div>
+          <span class="ip-switch-caret" aria-hidden="true">${icon("chev")}</span>
+        </div>
+        <button type="button" class="ip-edit-btn" data-action="quick-proxy" data-id="${p.id}" data-seq="${profileSeq(p.id)}" aria-label="完整代理设置" title="完整代理设置 / 粘贴新代理">${icon("edit")}</button>
+      </div>
+    </td>` : ""}
+    ${c.group && MODULES.length ? `<td>
+      <div class="group-cell" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块（支持多选）">
         <div class="module-pills-wrap">${profileModulesOf(p).length
           ? profileModulesOf(p).map((k) => `<span class="group-cell-pill assigned">${icon("folder")}<span class="ellipsis">${esc(moduleLabel(k))}</span></span>`).join("")
           : `<span class="group-cell-pill"><span class="ellipsis">未选择</span></span>`}</div>
         <button type="button" class="group-edit-btn" data-action="quick-module" data-id="${p.id}" aria-label="修改所属模块" title="修改所属模块">${icon("edit")}</button>
-      </div>` : `<span class="muted">—</span>`}
+      </div>
     </td>` : ""}
     ${c.last_opened ? `<td class="muted nowrap">${lastOpenedHtml(p.last_opened_at)}</td>` : ""}
     ${c.task_checked_at ? `<td class="muted nowrap">${formatTaskCheckedAtHtml(p.task_checked_at)}</td>` : ""}
-    ${c.proxy ? `<td>
-      <div class="ip-cell">
-        ${proxy.badgeHtml || `<span class="badge">${proxy.flag || icon("globe")}</span>`}
-        <div class="stack">
-          ${proxy.directIp
-            ? `<span class="ip-head"><span class="addr" title="${esc(proxy.text)}">${esc(proxy.text)}</span>${proxy.directCountry ? `<span class="geo" title="${esc(proxy.directCountry)}">${esc(proxy.directCountry)}</span>` : ""}</span>
-               <span class="ip-exit" title="${esc(proxy.directIp)}">${esc(proxy.directIp)}</span>`
-            : `<span class="addr" title="${esc(proxy.text)}">${esc(proxy.text)}</span>
-               ${proxy.geo ? `<span class="geo" title="${esc(proxy.geo)}">${esc(proxy.geo)}</span>` : ""}`}
-        </div>
-        <button type="button" class="ip-edit-btn" data-action="quick-proxy" data-id="${p.id}" data-seq="${profileSeq(p.id)}" aria-label="修改代理" title="修改代理">${icon("edit")}</button>
-      </div>
-    </td>` : ""}
     ${c.remark ? `<td class="muted ellipsis" title="${esc(p.remark || "")}">${esc(p.remark || "—")}</td>` : ""}
     ${c.created ? `<td class="muted nowrap">${esc(fmtTime(p.created_at))}</td>` : ""}
     ${c.config ? `<td>
@@ -516,23 +540,23 @@ function openBtn(p) {
 
 function cardHtml(p) {
   const proxy = proxyLabel(p);
-  return `<article class="env-card ${state.selected.has(p.id) ? "selected" : ""}">
+  return `<article class="env-card ${state.selected.has(p.id) ? "selected" : ""}" data-profile-id="${p.id}">
     <div class="env-card-head">
       <input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}">
       <div class="grow">
         <button type="button" class="env-card-name" data-action="detail" data-id="${p.id}" aria-haspopup="dialog">${esc(p.name)}</button>
-        <div class="env-card-sub">${engineName(p)} · <button type="button" class="card-group-link" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块">${esc(moduleLabelsText(p))}</button>${(parseProfilePlatforms(p).length > 0 || p.account_username) && !p.has_account_password ? ` · <button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" title="点击填写该窗口的账号与密码">账号密码待输入中</button>` : ""}${(p.has_email_oauth || p.email_profile_id) && typeof formatBoundEmailBadgeLabel === "function" ? ` · <button type="button" class="mini-act" data-action="bound-email-menu" data-id="${p.id}">${esc(formatBoundEmailBadgeLabel(p))}</button>` : ""}${p.sms_phone && typeof formatBoundSmsBadgeLabel === "function" ? ` · <button type="button" class="mini-act" data-action="bound-sms-menu" data-id="${p.id}">${esc(formatBoundSmsBadgeLabel(p))}</button>` : ""}</div>
+        <div class="env-card-sub">${engineName(p)} · <button type="button" class="card-group-link" data-action="quick-group" data-id="${p.id}" title="点击切换自定义分组">${esc(p.group?.name || "未分组")}</button>${MODULES.length ? ` · <button type="button" class="card-group-link" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块">${esc(moduleLabelsText(p))}</button>` : ""}${(parseProfilePlatforms(p).length > 0 || p.account_username) && !p.has_account_password ? ` · <button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" title="点击填写该窗口的账号与密码">账号密码待输入中</button>` : ""}${(p.has_email_oauth || p.email_profile_id) && typeof formatBoundEmailBadgeLabel === "function" ? ` · <button type="button" class="mini-act" data-action="bound-email-menu" data-id="${p.id}">${esc(formatBoundEmailBadgeLabel(p))}</button>` : ""}${p.sms_phone && typeof formatBoundSmsBadgeLabel === "function" ? ` · <button type="button" class="mini-act" data-action="bound-sms-menu" data-id="${p.id}">${esc(formatBoundSmsBadgeLabel(p))}</button>` : ""}</div>
       </div>
       ${statusHtml(p)}
     </div>
     <div class="env-card-meta">
-      <div><span class="k">代理</span><span class="v mono">${esc(proxy.text)}${proxy.geo ? ` · ${esc(proxy.geo)}` : ""}</span></div>
+      <div><span class="k">代理</span><button type="button" class="v mono card-group-link" data-action="inline-proxy-pop" data-id="${p.id}" data-seq="${profileSeq(p.id)}" title="点击快速切换代理">${esc(proxy.text)}${proxy.geo ? ` · ${esc(proxy.geo)}` : ""}</button></div>
       <div><span class="k">指纹设置</span><span class="v">${esc(chromiumConfigSummary(p))}</span></div>
       <div><span class="k">打开次数</span><span class="v">${p.open_count || 0} 次</span></div>
       <div><span class="k">上次版本</span><span class="v">${esc(lastBrowserVersion(p))}</span></div>
       <div><span class="k">最近打开</span><span class="v">${lastOpenedHtml(p.last_opened_at)}</span></div>
     </div>
-    ${(p.tags || []).length ? `<div class="env-card-tags">${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
+    <div class="env-card-tags" data-action="quick-tags" data-id="${p.id}" style="cursor:pointer" title="点击编辑标签">${(p.tags || []).length ? p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("") : `<span class="tags-empty-hint">+ 标签</span>`}</div>
     <div class="env-card-foot">
       ${openBtn(p)}
       <button class="icon-btn" data-menu="${p.id}" aria-label="更多操作">${icon("more")}</button>
@@ -812,6 +836,19 @@ function renderFilterBar() {
   $("filterChips").innerHTML = chips.length
     ? chips.join("") + `<button class="btn small ghost" data-clear="all">清除全部</button>`
     : "";
+  if ($("customGroupFilterBtn")) {
+    const activeName = state.groupId === "__none__"
+      ? "未分组"
+      : (state.groupId ? (state.groups.find((g) => g.id === state.groupId)?.name || "分组") : "");
+    $("customGroupFilterBtn").classList.toggle("is-filter-on", Boolean(state.groupId));
+    const span = $("customGroupFilterBtn").querySelector("span");
+    if (span) span.textContent = activeName ? `分组：${activeName}` : "分组";
+  }
+  if ($("tagFilterBtn")) {
+    $("tagFilterBtn").classList.toggle("is-filter-on", Boolean(state.tag));
+    const span = $("tagFilterBtn").querySelector("span");
+    if (span) span.textContent = state.tag ? `标签：${state.tag}` : "标签";
+  }
 }
 
 function setTab(tab) {
@@ -935,9 +972,37 @@ function setView(view, remember = false) {
 }
 
 $("columnsBtn").onclick = (e) => {
-  const html = `<div class="pop-title">显示的列</div>` + COLUMNS.map((c) =>
+  const cols = COLUMNS.filter((c) => c.key !== "group" || MODULES.length > 0);
+  const html = `<div class="pop-title">显示的列</div>` + cols.map((c) =>
     `<label class="opt"><input type="checkbox" data-col="${c.key}" ${state.columns[c.key] ? "checked" : ""}>${c.label}</label>`).join("")
     + `<div class="sep"></div><button type="button" data-reset-col-widths="1">${icon("refresh")}恢复默认列宽</button>`;
+  openPop(e.currentTarget, html, { align: "right" });
+};
+
+if ($("customGroupFilterBtn")) $("customGroupFilterBtn").onclick = (e) => {
+  const visibleProfs = selectableProfiles(state.profiles || []);
+  const ungroupedCnt = visibleProfs.filter((p) => !p.group).length;
+  const grpRows = (state.groups || []).map((g) => {
+    const cnt = visibleProfs.filter((p) => p.group?.id === g.id).length;
+    const on = state.groupId === g.id;
+    return `<div class="pop-grp-row${on ? " is-active" : ""}">
+      <button type="button" class="pop-grp-pick" data-group-pick="${esc(g.id)}">
+        ${icon("folder")}<span class="ellipsis" style="flex:1">${esc(g.name)}</span><span class="dim">${cnt}</span>
+      </button>
+      <button type="button" class="pop-grp-act" data-group-members="${esc(g.id)}" title="管理分组成员" aria-label="管理分组成员">${icon("list")}</button>
+      <button type="button" class="pop-grp-act" data-group-rename="${esc(g.id)}" title="重命名分组" aria-label="重命名分组">${icon("edit")}</button>
+      <button type="button" class="pop-grp-act danger" data-group-del="${esc(g.id)}" title="删除分组" aria-label="删除分组">${icon("trash")}</button>
+    </div>`;
+  }).join("");
+  const html = `
+    <div class="pop-title">自定义分组筛选与管理</div>
+    <div class="scroll-list">
+      <button type="button" class="${!state.groupId ? "is-active" : ""}" data-group-pick=""><span style="flex:1">全部分组</span><span class="dim">${visibleProfs.length}</span></button>
+      <button type="button" class="${state.groupId === "__none__" ? "is-active" : ""}" data-group-pick="__none__"><span style="flex:1">未分组</span><span class="dim">${ungroupedCnt}</span></button>
+      ${grpRows ? '<div class="sep"></div>' + grpRows : ""}
+    </div>
+    <div class="sep"></div>
+    <button type="button" data-group-create="1">${icon("plus")}新建自定义分组…</button>`;
   openPop(e.currentTarget, html, { align: "right" });
 };
 
@@ -955,13 +1020,22 @@ $("groupFilterBtn").onclick = (e) => {
 };
 
 if ($("tagFilterBtn")) $("tagFilterBtn").onclick = (e) => {
+  const tagMap = new Map();
+  (state.tags || []).forEach((t) => { if (t?.tag) tagMap.set(t.tag, Number(t.count || 0)); });
+  selectableProfiles(state.profiles || []).forEach((p) => {
+    (p.tags || []).forEach((t) => { if (t && !tagMap.has(t)) tagMap.set(t, 1); });
+  });
+  const tagList = [...tagMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const items = [
-    `<button data-tag-pick="">全部标签</button>`,
-    state.tags.length ? '<div class="sep"></div>' : "",
-    ...state.tags.map((t) => `<button data-tag-pick="${esc(t.tag)}">
-      <span style="flex:1">${esc(t.tag)}</span><span class="dim">${t.count}</span></button>`),
+    `<button type="button" class="${!state.tag ? "is-active" : ""}" data-tag-pick=""><span style="flex:1">全部标签</span></button>`,
+    tagList.length
+      ? '<div class="sep"></div>' + tagList.map(([tag, cnt]) =>
+          `<button type="button" class="${state.tag === tag ? "is-active" : ""}" data-tag-pick="${esc(tag)}">
+            ${icon("tag")}<span class="ellipsis" style="flex:1">${esc(tag)}</span><span class="dim">${cnt}</span></button>`
+        ).join("")
+      : `<div class="pop-title" style="padding:8px 9px">暂无标签，可在窗口行内或右键添加</div>`,
   ];
-  openPop(e.currentTarget, `<div class="scroll-list">${items.join("")}</div>`, { align: "right" });
+  openPop(e.currentTarget, `<div class="pop-title">按标签筛选</div><div class="scroll-list">${items.join("")}</div>`, { align: "right" });
 };
 
 pop.addEventListener("click", async (e) => {
@@ -972,6 +1046,72 @@ pop.addEventListener("click", async (e) => {
     closePop();
     renderList();
     toast("已恢复默认列宽");
+    return;
+  }
+  const gPick = e.target.closest("[data-group-pick]");
+  if (gPick) {
+    state.groupId = gPick.dataset.groupPick || "";
+    state.pageNo = 1;
+    closePop();
+    renderList();
+    return;
+  }
+  const gCreate = e.target.closest("[data-group-create]");
+  if (gCreate) {
+    closePop();
+    const raw = (window.prompt("请输入新分组名称（例如：TikTok 美区、跨境主店）：") || "").trim();
+    if (!raw) return;
+    try {
+      const created = await api("/groups", { method: "POST", body: JSON.stringify({ name: raw }) });
+      await refresh({ silent: true });
+      state.groupId = created.id;
+      state.pageNo = 1;
+      renderList();
+      toast(`已创建分组「${raw}」`);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const gMem = e.target.closest("[data-group-members]");
+  if (gMem) {
+    const gid = gMem.dataset.groupMembers;
+    closePop();
+    if (typeof openGroupMembersModal === "function") openGroupMembersModal(gid);
+    return;
+  }
+  const gRen = e.target.closest("[data-group-rename]");
+  if (gRen) {
+    const gid = gRen.dataset.groupRename;
+    const grp = (state.groups || []).find((x) => x.id === gid);
+    closePop();
+    if (!grp) return;
+    const next = (window.prompt("重命名分组：", grp.name) || "").trim();
+    if (!next || next === grp.name) return;
+    try {
+      await api(`/groups/${encodeURIComponent(gid)}`, { method: "PATCH", body: JSON.stringify({ name: next }) });
+      await refresh({ silent: true });
+      toast(`分组已重命名为「${next}」`);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const gDel = e.target.closest("[data-group-del]");
+  if (gDel) {
+    const gid = gDel.dataset.groupDel;
+    const grp = (state.groups || []).find((x) => x.id === gid);
+    closePop();
+    if (!grp) return;
+    const ok = await askConfirm({
+      title: "删除自定义分组",
+      text: `删除分组「<b>${esc(grp.name)}</b>」？组内浏览器窗口不会被删除，会自动变为「未分组」。`,
+      okText: "删除分组",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api(`/groups/${encodeURIComponent(gid)}`, { method: "DELETE" });
+      if (state.groupId === gid) state.groupId = "";
+      await refresh({ silent: true });
+      toast(`已删除分组「${grp.name}」`);
+    } catch (err) { toast(err.message, true); }
     return;
   }
   const m = e.target.closest("[data-module-pick]");

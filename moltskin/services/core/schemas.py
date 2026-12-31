@@ -151,6 +151,7 @@ class DuplicateProfileRequest(BaseModel):
 
 class ProxyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    group_name: str = Field(default="", max_length=60)
     protocol: str = "http"
     host: str = Field(min_length=1)
     port: int = Field(gt=0, lt=65536)
@@ -166,7 +167,8 @@ class ProxyCreate(BaseModel):
 
 
 class ProxyUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    group_name: str | None = Field(default=None, max_length=60)
     protocol: str | None = None
     host: str | None = None
     port: int | None = None

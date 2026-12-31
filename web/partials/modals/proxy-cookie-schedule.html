@@ -139,6 +139,96 @@
   </div>
 </dialog>
 
+<!-- 编辑代理（改名 / 分组 / 连接参数） -->
+<dialog class="mask" id="proxyEditMask" aria-labelledby="proxyEditTitle">
+  <form class="modal" id="proxyEditForm" style="width:min(520px, 95vw)">
+    <div class="head">
+      <h2 id="proxyEditTitle">编辑代理</h2>
+      <button class="x" type="button" data-close="proxyEditMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:grid;gap:12px">
+      <input type="hidden" id="peId">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field">
+          <label for="peName">代理备注名称 *</label>
+          <input class="input" id="peName" maxlength="80" required placeholder="例如 美区静态住宅-01">
+        </div>
+        <div class="field">
+          <label for="peGroupName">所属代理分组</label>
+          <input class="input" id="peGroupName" list="proxyGroupDatalist" maxlength="60" placeholder="留空表示未分组，或输入新分组名">
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:120px 1fr 100px;gap:10px">
+        <div class="field">
+          <label for="peProtocol">协议</label>
+          <select class="select" id="peProtocol">
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+            <option value="socks5">SOCKS5</option>
+            <option value="socks5-tls">SOCKS5-TLS</option>
+            <option value="ssh">SSH</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="peHost">主机 *</label>
+          <input class="input mono" id="peHost" dir="ltr" spellcheck="false" required>
+        </div>
+        <div class="field">
+          <label for="pePort">端口 *</label>
+          <input class="input mono" id="pePort" type="number" min="1" max="65535" required>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field">
+          <label for="peUser">用户名</label>
+          <input class="input" id="peUser" dir="ltr" spellcheck="false" placeholder="可选">
+        </div>
+        <div class="field">
+          <label for="pePass">密码</label>
+          <input class="input" id="pePass" type="password" autocomplete="new-password" placeholder="留空保持原密码不变">
+        </div>
+      </div>
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <label for="peRefreshUrl" style="margin:0">刷新 URL（可选）</label>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;cursor:pointer">
+            <input type="checkbox" id="peAutoRefresh">
+            <span>开窗前自动刷新出口 IP</span>
+          </label>
+        </div>
+        <input class="input mono" id="peRefreshUrl" dir="ltr" spellcheck="false" placeholder="https://api.proxy-provider.com/rotate?key=...">
+      </div>
+      <div class="hint">仅修改备注名称或所属分组不会重置已检测的连通状态；修改主机/端口/账号将需要重新检测。</div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="proxyEditMask">取消</button>
+      <button type="submit" class="btn primary" id="peSaveBtn">保存修改</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 批量修改代理分组 -->
+<dialog class="mask" id="proxyBatchGroupMask" aria-labelledby="proxyBatchGroupTitle">
+  <div class="modal" style="width:min(440px, 94vw)">
+    <div class="head">
+      <span id="proxyBatchGroupTitle">批量修改代理分组</span>
+      <button class="x" type="button" data-close="proxyBatchGroupMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+      <div class="muted" id="proxyBatchGroupSub" style="font-size:12px"></div>
+      <div class="field">
+        <label for="pbgInput">目标代理分组（留空设为未分组）</label>
+        <input class="input" id="pbgInput" list="proxyGroupDatalist" maxlength="60" placeholder="选择已有分组或输入新分组名称">
+      </div>
+      <div class="qtag-pool" id="pbgQuickList"></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="proxyBatchGroupMask">取消</button>
+      <button type="button" class="btn primary" id="pbgSaveBtn">确认应用</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- 批量导入代理 -->
 <dialog class="mask" id="bulkProxyMask" aria-labelledby="bulkProxyTitle">
   <div class="modal proxy-import">
@@ -154,6 +244,10 @@
           <button type="button" class="btn" id="bulkProxyChoose"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>选择文件</button>
           <input type="file" id="bulkProxyFile" accept=".txt,.csv,.yaml,.yml,text/plain,text/csv,text/yaml,application/x-yaml" aria-label="选择代理文件" hidden>
           <span>TXT / CSV / Clash YAML · UTF-8 · 最大 2 MiB</span>
+        </div>
+        <div class="field" style="margin-bottom:8px">
+          <label class="import-label" for="bulkProxyGroup">导入后统一归入代理分组（可选）</label>
+          <input class="input" id="bulkProxyGroup" list="proxyGroupDatalist" maxlength="60" placeholder="留空表示未分组，例如 美区住宅 / 日本机房">
         </div>
         <details class="import-range-box" id="bulkRangeBox">
           <summary>Clash / 本地多端口段一键生成（如 127.0.0.1:42001–42020）</summary>

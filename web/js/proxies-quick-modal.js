@@ -72,6 +72,31 @@ function syncQuickProxyLayout() {
   $("qpTestBtn").querySelector("span").textContent = isDirect ? "检测本机 IP" : "检测代理";
 }
 
+function populateQuickProxyPoolSelect(selectedId = "") {
+  const sel = $("qpPoolSelect");
+  if (!sel) return;
+  const grpFilter = $("qpPoolGroupFilter");
+  const curGrp = grpFilter ? grpFilter.value || "all" : "all";
+  const all = state.proxies || [];
+  const filtered = all.filter((px) => {
+    const g = String(px.group_name || "").trim();
+    if (curGrp === "all") return true;
+    if (curGrp === "__none__") return !g;
+    return g === curGrp;
+  });
+  const poolOpts = [
+    ["", "直连模式（不使用代理）"],
+    ...filtered.map((px) => {
+      const gPrefix = px.group_name ? `[${px.group_name}] ` : "";
+      return [
+        px.id,
+        `${gPrefix}${px.name} · ${px.protocol.toUpperCase()}://${px.host}:${px.port}${px.exit_ip ? " (" + px.exit_ip + ")" : ""}`,
+      ];
+    }),
+  ];
+  updateOptions(sel, poolOpts, selectedId);
+}
+
 function openQuickProxyModal(profileId, seqLabel = "") {
   const p = state.profiles.find((x) => x.id === profileId);
   if (!p) return;
@@ -82,12 +107,21 @@ function openQuickProxyModal(profileId, seqLabel = "") {
   const idx = seqLabel || profileSeq(profileId);
   $("quickProxyTitle").textContent = `修改代理（序号：${idx} · ${p.name}）`;
 
-  // Populate pool dropdown
-  const poolOpts = [["", "直连模式（不使用代理）"], ...state.proxies.map((px) => [
-    px.id,
-    `${px.name} · ${px.protocol.toUpperCase()}://${px.host}:${px.port}${px.exit_ip ? " (" + px.exit_ip + ")" : ""}`,
-  ])];
-  updateOptions($("qpPoolSelect"), poolOpts, p.proxy?.id || "");
+  // Populate pool group filter & dropdown
+  const grpFilter = $("qpPoolGroupFilter");
+  if (grpFilter) {
+    const groups = [...new Set((state.proxies || []).map((x) => String(x.group_name || "").trim()).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, "zh-CN"));
+    const hasUngrouped = (state.proxies || []).some((x) => !String(x.group_name || "").trim());
+    grpFilter.innerHTML = [
+      `<option value="all">全部分组</option>`,
+      ...groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`),
+      ...(hasUngrouped ? [`<option value="__none__">未分组</option>`] : []),
+    ].join("");
+    grpFilter.value = "all";
+    grpFilter.hidden = groups.length === 0;
+  }
+  populateQuickProxyPoolSelect(p.proxy?.id || "");
 
   $("qpPasteText").value = "";
   $("qpCheckStatus").hidden = true;
@@ -141,6 +175,10 @@ function openQuickProxyModal(profileId, seqLabel = "") {
 $("qpSourceCustom").onchange = $("qpSourcePool").onchange = syncQuickProxyLayout;
 $("qpType").onchange = syncQuickProxyLayout;
 $("qpPoolSelect").onchange = syncQuickProxyLayout;
+$("qpPoolGroupFilter")?.addEventListener("change", () => {
+  populateQuickProxyPoolSelect($("qpPoolSelect")?.value || "");
+  syncQuickProxyLayout();
+});
 $("qpRelayMode")?.addEventListener("change", syncQuickProxyRelayFields);
 $("qpRelayNodeSelect")?.addEventListener("change", () => {
   if ($("qpRelayNodeSelect").value && $("qpRelayUrl")) $("qpRelayUrl").value = "";

@@ -1144,17 +1144,17 @@
   display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; min-width: 0;
 }
 .tags-edit-btn {
-  width: 22px; height: 22px; border: 0; border-radius: 5px; padding: 0; flex: none;
-  background: transparent; color: var(--dim); display: inline-grid; place-items: center;
-  cursor: pointer; opacity: 0; transition: opacity .12s, background .12s, color .12s;
+  width: 20px; height: 20px; border: 0; border-radius: 5px; padding: 0; flex: none;
+  background: transparent; color: var(--dim); display: none; place-items: center;
+  cursor: pointer; transition: background .12s, color .12s;
 }
-tr:hover .tags-edit-btn, .tags-cell:focus-within .tags-edit-btn { opacity: 1; }
+tr:hover .tags-edit-btn, .tags-cell:focus-within .tags-edit-btn { display: inline-grid; }
 .tags-edit-btn:hover { background: var(--raised); color: var(--text); }
 .tags-edit-btn .i { width: 12.5px; height: 12.5px; }
 
 /* Quick Group Cell & Modals */
 .group-cell {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-width: 0; cursor: pointer;
 }
 .group-cell-pill {
   display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
@@ -1168,11 +1168,11 @@ tr:hover .tags-edit-btn, .tags-cell:focus-within .tags-edit-btn { opacity: 1; }
 }
 .group-cell-pill .i { width: 12px; height: 12px; color: var(--muted); flex: none; }
 .group-edit-btn {
-  width: 22px; height: 22px; border: 0; border-radius: 5px; padding: 0; flex: none;
-  background: transparent; color: var(--dim); display: inline-grid; place-items: center;
-  cursor: pointer; opacity: 0; transition: opacity .12s, background .12s, color .12s;
+  width: 20px; height: 20px; border: 0; border-radius: 5px; padding: 0; flex: none;
+  background: transparent; color: var(--dim); display: none; place-items: center;
+  cursor: pointer; transition: background .12s, color .12s;
 }
-tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { opacity: 1; }
+tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { display: inline-grid; }
 .group-edit-btn:hover { background: var(--raised); color: var(--text); }
 .group-edit-btn .i { width: 12.5px; height: 12.5px; }
 .card-group-link {

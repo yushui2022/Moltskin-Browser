@@ -191,6 +191,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("relay_proxy_id", "TEXT REFERENCES proxies(id) ON DELETE SET NULL"),
         ("ssh_private_key", "TEXT NOT NULL DEFAULT ''"),
         ("ssh_passphrase", "TEXT NOT NULL DEFAULT ''"),
+        ("group_name", "TEXT NOT NULL DEFAULT ''"),
     ):
         if proxy_columns_after and name not in proxy_columns_after:
             conn.execute(f"ALTER TABLE proxies ADD COLUMN {name} {ddl}")
@@ -210,6 +211,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 CREATE TABLE proxies__ssh_new (
                   id              TEXT PRIMARY KEY,
                   name            TEXT NOT NULL,
+                  group_name      TEXT NOT NULL DEFAULT '',
                   protocol        TEXT NOT NULL CHECK (protocol IN ('http','https','socks5','socks5-tls','ssh')),
                   host            TEXT NOT NULL,
                   port            INTEGER NOT NULL,
@@ -243,7 +245,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 """
             )
             copy_cols_ssh = (
-                "id, name, protocol, host, port, username, password, ssh_private_key, ssh_passphrase, "
+                "id, name, group_name, protocol, host, port, username, password, ssh_private_key, ssh_passphrase, "
                 "exit_ip, country, timezone, latitude, longitude, latency_ms, isp_org, ip_type, "
                 "purity_score, usage_label, google_country, google_status, google_captcha, "
                 "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, status, "

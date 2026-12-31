@@ -500,9 +500,13 @@ $("confirmBulkProxy").onclick = async () => {
   draft.saving = true;
   renderBulkProxyImport();
   try {
+    const defaultGroup = ($("bulkProxyGroup")?.value || "").trim();
     const result = await api("/proxies/bulk", {
       method: "POST",
-      body: JSON.stringify({proxies: valid.map(({batchLine, item}) => ({...item, line: batchLine}))}),
+      body: JSON.stringify({
+        default_group_name: defaultGroup,
+        proxies: valid.map(({batchLine, item}) => ({...item, line: batchLine})),
+      }),
     });
     const skipped = new Map(result.skipped.map(row => [row.line, row]));
     for (const {batchLine, item} of valid) {

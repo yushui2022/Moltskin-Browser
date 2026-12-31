@@ -14,6 +14,7 @@ async function handleProfileAction(e) {
   if (action === "toggle-daily-task") return toggleDailyTaskCheck(id);
   if (action === "quick-module") return openModulePicker([id]);
   if (action === "quick-group") return openQuickGroupModal([id]);
+  if (action === "inline-proxy-pop") return openInlineProxySwitcher(el, id);
   if (action === "quick-proxy") return openQuickProxyModal(id, el.dataset.seq);
   if (action === "quick-tags") return openQuickTagsModal(id);
   if (action === "edit-credentials") {
@@ -60,6 +61,162 @@ async function handleProfileAction(e) {
 }
 $("rows").addEventListener("click", handleProfileAction);
 $("cards").addEventListener("click", handleProfileAction);
+$("rows").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const trigger = e.target.closest('[data-action="inline-proxy-pop"]');
+  if (!trigger) return;
+  e.preventDefault();
+  openInlineProxySwitcher(trigger, trigger.dataset.id);
+});
+
+function handleProfileContextMenu(e) {
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  const host = e.target.closest("tr[data-profile-id], .env-card[data-profile-id]");
+  if (!host) return;
+  const id = host.dataset.profileId;
+  if (!id || !state.profiles.find((x) => x.id === id)) return;
+  e.preventDefault();
+  const html = buildProfileMenuHtml(id, { contextMenu: true });
+  if (!html) return;
+  openPopAt(e.clientX, e.clientY, html, { highlightEl: host, extraClass: "is-ctx-menu" });
+}
+$("rows").addEventListener("contextmenu", handleProfileContextMenu);
+$("cards").addEventListener("contextmenu", handleProfileContextMenu);
+
+let _inlineProxyState = { profileId: "", group: "all", query: "" };
+
+function _renderInlineProxyList() {
+  const box = $("inlinePxList");
+  if (!box) return;
+  const p = state.profiles.find((x) => x.id === _inlineProxyState.profileId);
+  if (!p) return;
+  const running = p.status === "running";
+  const curId = p.proxy?.id || "";
+  const q = (_inlineProxyState.query || "").trim().toLowerCase();
+  const grp = _inlineProxyState.group || "all";
+  const list = (state.proxies || []).filter((px) => {
+    const g = (px.group_name || "").trim();
+    if (grp === "__none__" && g) return false;
+    if (grp !== "all" && grp !== "__none__" && g !== grp) return false;
+    if (!q) return true;
+    return [px.name, px.group_name, px.host, px.exit_ip, px.country, px.protocol]
+      .some((v) => String(v || "").toLowerCase().includes(q));
+  });
+  const directHtml = (!q || "直连系统网络direct".includes(q)) && grp === "all"
+    ? `<button type="button" class="ipx-row${!curId ? " is-current" : ""}" data-inline-px-apply="" ${running ? "disabled" : ""}>
+        <span class="ipx-flag">${icon("globe")}</span>
+        <span class="ipx-body">
+          <span class="ipx-name">直连模式（系统网络）</span>
+          <span class="ipx-meta">不使用代理池节点</span>
+        </span>
+        ${!curId ? '<span class="ipx-cur">当前</span>' : ""}
+      </button>`
+    : "";
+  const rowsHtml = list.map((px) => {
+    const isCur = curId === px.id;
+    const flag = px.country ? flagOf(px.country) : (px.protocol || "HTTP").toUpperCase().slice(0, 4);
+    const meta = [
+      px.exit_ip || `${px.host}:${px.port}`,
+      px.latency_ms != null ? `${px.latency_ms}ms` : "",
+      px.used_by ? `${px.used_by}窗` : "",
+    ].filter(Boolean).join(" · ");
+    const gTag = px.group_name ? `<span class="ipx-grp">${esc(px.group_name)}</span>` : "";
+    return `<button type="button" class="ipx-row${isCur ? " is-current" : ""}" data-inline-px-apply="${esc(px.id)}" ${running ? "disabled" : ""}>
+      <span class="ipx-flag"><span class="ipx-dot ${esc(px.status || "unchecked")}"></span>${flag}</span>
+      <span class="ipx-body">
+        <span class="ipx-name">${esc(px.name)}${gTag}</span>
+        <span class="ipx-meta mono">${esc(meta)}</span>
+      </span>
+      ${isCur ? '<span class="ipx-cur">当前</span>' : ""}
+    </button>`;
+  }).join("");
+  box.innerHTML = (directHtml + rowsHtml) || '<div class="ipx-empty">没有匹配的代理节点</div>';
+}
+
+function openInlineProxySwitcher(anchor, profileId) {
+  const p = state.profiles.find((x) => x.id === profileId);
+  if (!p) return;
+  const running = p.status === "running";
+  _inlineProxyState = { profileId, group: "all", query: "" };
+  const groupCounts = new Map();
+  let ungrouped = 0;
+  for (const px of (state.proxies || [])) {
+    const g = (px.group_name || "").trim();
+    if (g) groupCounts.set(g, (groupCounts.get(g) || 0) + 1);
+    else ungrouped += 1;
+  }
+  const groupNames = [...groupCounts.keys()].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const chipsHtml = groupNames.length
+    ? `<div class="ipx-groups" id="inlinePxGroups">
+        <button type="button" class="ipx-gchip is-active" data-inline-px-grp="all">全部 (${(state.proxies || []).length})</button>
+        ${groupNames.map((g) => `<button type="button" class="ipx-gchip" data-inline-px-grp="${esc(g)}">${esc(g)} (${groupCounts.get(g)})</button>`).join("")}
+        ${ungrouped ? `<button type="button" class="ipx-gchip" data-inline-px-grp="__none__">未分组 (${ungrouped})</button>` : ""}
+      </div>`
+    : "";
+  const html = `
+    <div class="ipx-head">
+      <span class="ellipsis"><b>快速切换代理</b> · #${profileSeq(profileId)} ${esc(p.name)}</span>
+    </div>
+    ${running ? `<div class="ipx-warn">窗口运行中，请先关闭窗口再切换代理</div>` : ""}
+    <div class="ipx-search-wrap">
+      <input type="search" class="input ipx-search" id="inlinePxSearch" placeholder="搜索代理名称、分组或出口 IP…" autocomplete="off">
+    </div>
+    ${chipsHtml}
+    <div class="ipx-list" id="inlinePxList"></div>
+    <div class="sep"></div>
+    <button type="button" data-inline-px-full="${esc(profileId)}" ${running ? "disabled" : ""}>${icon("sliders")}完整代理设置 / 粘贴新代理…</button>`;
+  openPop(anchor, html, { align: "left", extraClass: "is-proxy-pop" });
+  _renderInlineProxyList();
+}
+
+pop.addEventListener("input", (e) => {
+  if (e.target.id === "inlinePxSearch") {
+    _inlineProxyState.query = e.target.value || "";
+    _renderInlineProxyList();
+  }
+});
+
+pop.addEventListener("click", async (e) => {
+  const grpBtn = e.target.closest("[data-inline-px-grp]");
+  if (grpBtn) {
+    _inlineProxyState.group = grpBtn.dataset.inlinePxGrp || "all";
+    pop.querySelectorAll("[data-inline-px-grp]").forEach((b) => b.classList.toggle("is-active", b === grpBtn));
+    _renderInlineProxyList();
+    return;
+  }
+  const fullBtn = e.target.closest("[data-inline-px-full]");
+  if (fullBtn) {
+    const pid = fullBtn.dataset.inlinePxFull;
+    closePop();
+    openQuickProxyModal(pid);
+    return;
+  }
+  const applyBtn = e.target.closest("[data-inline-px-apply]");
+  if (applyBtn) {
+    const proxyId = applyBtn.dataset.inlinePxApply || "";
+    const profileId = _inlineProxyState.profileId;
+    if (!profileId) return;
+    applyBtn.disabled = true;
+    try {
+      await api(`/profiles/${encodeURIComponent(profileId)}/proxy`, {
+        method: "PUT",
+        body: JSON.stringify(
+          proxyId
+            ? { mode: "pool", proxy_id: proxyId, auto_check: false }
+            : { mode: "direct", auto_check: false }
+        ),
+      });
+      closePop();
+      const px = proxyId ? (state.proxies || []).find((x) => x.id === proxyId) : null;
+      toast(px ? `已切换代理：${px.name}` : "已切换为直连模式（系统网络）");
+      await refresh({ silent: true });
+    } catch (err) {
+      toast(err.message || "切换代理失败", true);
+      applyBtn.disabled = false;
+    }
+    return;
+  }
+});
 
 async function toggleDailyTaskCheck(id) {
   const p = state.profiles.find((x) => x.id === id);
@@ -176,17 +333,38 @@ document.addEventListener("click", (e) => {
   else if (action === "import") $("importFile").click();
 });
 
-function openRowMenu(anchor, id) {
+function buildProfileMenuHtml(id, { contextMenu = false } = {}) {
   const p = state.profiles.find((x) => x.id === id);
-  if (!p) return;
+  if (!p) return "";
   const running = p.status === "running";
   const hasCreds = Boolean(p.account_username || p.has_account_password || p.has_totp);
-  const html = `
+  const batchPrefix = contextMenu && state.selected.size > 1 && state.selected.has(id)
+    ? `<div class="pop-title">批量操作（已选 ${state.selected.size} 个窗口）</div>
+      <div class="ctx-batch-strip">
+        <button type="button" data-batch-menu="launch">${icon("play")}批量打开</button>
+        <button type="button" data-batch-menu="stop">${icon("stop")}批量关闭</button>
+        <button type="button" data-batch-menu="batch-proxy">${icon("globe")}批量换代理</button>
+        <button type="button" data-batch-menu="group">${icon("folder")}批量分组</button>
+        <button type="button" data-batch-menu="tags">${icon("tag")}批量标签</button>
+      </div>
+      <div class="sep"></div>`
+    : "";
+  const headerHtml = contextMenu
+    ? `<div class="pop-title ctx-head"><span class="ellipsis">#${profileSeq(id)} · ${esc(p.name)}</span></div>`
+    : "";
+  return `${batchPrefix}${headerHtml}
     <button data-cmd="${running ? "stop" : "start"}" data-id="${id}" ${state.busy.has(id) ? "disabled" : ""}>${icon(running ? "stop" : "play")}${running ? "关闭窗口" : "打开窗口"}</button>
     ${running
       ? `<button data-cmd="live-view" data-id="${id}">${icon("expand")}内嵌实时操控（点击/输入/扫码）</button>`
       : `<button data-cmd="start-live" data-id="${id}" ${state.busy.has(id) ? "disabled" : ""}>${icon("expand")}后台静默打开并内嵌操控</button>`}
+    <div class="sep"></div>
+    <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}快速切换代理</button>
+    <button data-cmd="quick-group" data-id="${id}">${icon("folder")}移动自定义分组</button>
+    <button data-cmd="quick-tags" data-id="${id}">${icon("tag")}编辑自定义标签</button>
+    ${MODULES.length ? `<button data-cmd="quick-module" data-id="${id}">${icon("layers")}设置所属模块</button>` : ""}
+    <div class="sep"></div>
     <button data-cmd="detail" data-id="${id}">${icon("finger")}查看详情</button>
+    <button data-cmd="edit" data-id="${id}">${icon("edit")}编辑环境</button>
     ${hasCreds ? `<button data-cmd="autofill" data-id="${id}" ${running ? "" : "disabled"}>${icon("shield")}一键仿真填入账密/2FA</button>` : ""}
     ${p.has_totp ? `<button data-cmd="copy-totp" data-id="${id}">${icon("copy")}复制 2FA 动态码</button>` : ""}
     ${(p.has_email_oauth || p.email_profile_id) ? `<button data-cmd="autofill-email-otp" data-id="${id}">${icon("at")}读取邮箱验证码并填入</button>` : ""}
@@ -198,9 +376,6 @@ function openRowMenu(anchor, id) {
     ${running ? `<button data-cmd="hibernate" data-id="${id}">${icon("layers")}休眠省内存（保留标签页）</button>` : ""}
     <button data-cmd="toggle-pin-resident" data-id="${id}">${icon("pin")}${p.pinned_resident ? "取消常驻锁定" : "常驻锁定（豁免自动换出）"}</button>
     <div class="sep"></div>
-    <button data-cmd="edit" data-id="${id}">${icon("edit")}编辑环境</button>
-    <button data-cmd="quick-module" data-id="${id}">${icon("folder")}设置所属模块</button>
-    <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}修改代理</button>
     <button data-cmd="duplicate" data-id="${id}">${icon("copy")}复制环境</button>
     <button data-cmd="duplicate-fresh" data-id="${id}">${icon("shuffle")}复制并换新硬件</button>
     <button data-cmd="export-one" data-id="${id}">${icon("export")}导出指纹与配置</button>
@@ -209,7 +384,12 @@ function openRowMenu(anchor, id) {
     <button data-cmd="sync-pull" data-id="${id}" ${running ? "disabled" : ""}>${icon("import")}从团队云盘拉取</button>` : ""}
     <button data-cmd="randomize-chromium" data-id="${id}" ${running ? "disabled" : ""}>${icon("shuffle")}重新生成自洽画像</button>
     <div class="sep"></div>
-    <button data-cmd="trash" data-id="${id}">${icon("trash")}移入回收站</button>`;
+    <button class="danger" data-cmd="trash" data-id="${id}">${icon("trash")}移入回收站</button>`;
+}
+
+function openRowMenu(anchor, id) {
+  const html = buildProfileMenuHtml(id, { contextMenu: false });
+  if (!html) return;
   openPop(anchor, html, { align: "right" });
 }
 pop.addEventListener("click", async (e) => {

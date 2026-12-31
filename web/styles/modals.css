@@ -566,17 +566,18 @@
 .proxy-toolbar .btn.icon { width: 32px; padding: 0; }
 .proxy-list-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .proxy-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.proxy-table.grid { min-width: 860px; width: 100%; table-layout: fixed; }
+.proxy-table.grid { min-width: 900px; width: 100%; table-layout: fixed; }
 .proxy-table.grid th { position: static; background: #fafbfc; border-color: var(--border-soft); color: var(--muted);
   font-size: 11px; font-weight: 540; text-transform: none; letter-spacing: 0; padding-block: 8.5px; white-space: nowrap; }
-.proxy-table th:first-child { width: auto; }
-.proxy-table th:nth-child(2) { width: 132px; }
-.proxy-table th:nth-child(3) { width: 168px; }
-.proxy-table th:nth-child(4) { width: 84px; }
-.proxy-table th:nth-child(5) { width: 74px; }
-.proxy-table th:nth-child(6) { width: 96px; }
-.proxy-table th:last-child { width: 148px; text-align: end; }
-.proxy-table.grid :is(th,td):first-child { padding-left: 16px; }
+.proxy-table th:nth-child(1) { width: 38px; text-align: center; }
+.proxy-table th:nth-child(2) { width: auto; }
+.proxy-table th:nth-child(3) { width: 128px; }
+.proxy-table th:nth-child(4) { width: 152px; }
+.proxy-table th:nth-child(5) { width: 82px; }
+.proxy-table th:nth-child(6) { width: 72px; }
+.proxy-table th:nth-child(7) { width: 92px; }
+.proxy-table th:last-child { width: 172px; text-align: end; }
+.proxy-table.grid :is(th,td):first-child { padding-left: 12px; padding-right: 4px; text-align: center; }
 .proxy-table.grid :is(th,td):last-child { padding-right: 14px; }
 .proxy-table.grid td { padding: 12px 8px; font-variant-numeric: tabular-nums; vertical-align: middle; }
 .proxy-table.grid tbody tr { transition: background .12s; }
@@ -595,6 +596,34 @@
 .proxy-lines { display: grid; justify-items: start; min-width: 0; gap: 2px; flex: 1; }
 .proxy-lines > * { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .proxy-lines strong { font-size: 13px; font-weight: 590; color: var(--text); }
+.proxy-name-row { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.proxy-name-row strong { overflow: hidden; text-overflow: ellipsis; }
+.proxy-tags-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; white-space: normal; }
+.px-group-tag {
+  display: inline-flex; align-items: center; gap: 3px; height: 19px; padding: 0 6px;
+  border-radius: 999px; border: 1px solid var(--border-soft); background: var(--panel-2);
+  color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; flex: none;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.px-group-tag:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.px-group-tag .i { width: 10.5px; height: 10.5px; }
+.proxy-group-pills {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 0 14px 10px; border-bottom: 1px solid var(--border-soft);
+}
+.proxy-group-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px;
+  border-radius: 999px; border: 1px solid var(--border-soft); background: var(--panel-2);
+  color: var(--muted); font-size: 12px; cursor: pointer; transition: all .12s;
+}
+.proxy-group-pill span { font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
+.proxy-group-pill:hover { border-color: var(--border); color: var(--text); }
+.proxy-group-pill.is-active {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 550;
+}
+.proxy-group-pill.is-action { margin-inline-start: auto; background: transparent; }
+.proxy-group-pill .i { width: 12px; height: 12px; }
+.proxy-batch-bar { margin: 8px 14px 0; border-radius: 8px; }
 .proxy-detail { color: var(--muted); font-size: 11px; letter-spacing: -.01em; }
 .proxy-state-inline { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .proxy-status { display: inline-flex; gap: 5px; align-items: center; padding: 2px 7.5px; border-radius: 999px;

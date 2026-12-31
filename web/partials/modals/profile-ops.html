@@ -115,7 +115,12 @@
           </select>
         </div>
         <div class="field" id="qpPoolField" hidden>
-          <label for="qpPoolSelect">已保存代理</label>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <label for="qpPoolSelect" style="margin:0">已保存代理</label>
+            <select class="select" id="qpPoolGroupFilter" aria-label="按代理分组筛选" style="height:26px;font-size:12px;width:auto;min-width:104px;padding-inline:8px 24px">
+              <option value="all">全部分组</option>
+            </select>
+          </div>
           <select class="select" id="qpPoolSelect"><option value="">不使用代理（直连模式）</option></select>
         </div>
         <div class="field">

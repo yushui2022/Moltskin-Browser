@@ -1257,7 +1257,30 @@ table.grid { width: 100%; min-width: 1000px; border-collapse: separate; border-s
 .cfg .i { width: 15px; height: 15px; color: var(--dim); flex: none; }
 .cfg .sub { color: var(--dim); font-size: 11px; }
 .flag { font-size: 13px; line-height: 1; }
-.ip-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ip-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ip-cell-trigger {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
+  padding: 3px 5px; margin: -3px -4px -3px -5px; border-radius: 6px;
+  cursor: pointer; transition: background .12s;
+}
+.ip-cell-trigger:hover, .ip-cell-trigger:focus-visible { background: var(--panel-2); outline: none; }
+.ip-cell-trigger .ip-switch-caret {
+  width: 14px; height: 14px; flex: none; display: inline-grid; place-items: center;
+  color: var(--dim); opacity: 0; transition: opacity .12s;
+}
+.ip-cell-trigger:hover .ip-switch-caret, .ip-cell-trigger:focus-visible .ip-switch-caret { opacity: 1; }
+.ip-cell-trigger .ip-switch-caret .i { width: 12px; height: 12px; }
+.tags-empty-hint {
+  font-size: 11.5px; color: var(--dim); padding: 1px 6px; border-radius: 4px;
+  border: 1px dashed var(--border-soft); transition: color .12s, border-color .12s, background .12s;
+}
+.tags-cell:hover .tags-empty-hint { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+#filterPickers .btn.is-filter-on {
+  border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
+}
+tr.is-ctx-active td, .env-card.is-ctx-active {
+  background: var(--accent-soft) !important;
+}
 .ip-cell .badge { width: 20px; height: 20px; border-radius: 5px; background: #f0f0f0;
   display: grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; }
 .ip-cell .badge.badge-direct { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); font-size: 13.5px; line-height: 1; }
@@ -1597,6 +1620,84 @@ body.is-col-resizing, body.is-col-resizing * { cursor: col-resize !important; us
   border-radius: var(--r-sm); cursor: pointer; font-size: 12.5px; }
 .pop label.opt:hover { background: #f3f3f5; }
 .pop .scroll-list { max-height: 260px; overflow: auto; }
+.pop.is-ctx-menu { min-width: 224px; }
+.pop .ctx-head {
+  display: flex; align-items: center; color: var(--text); font-weight: 600;
+  border-bottom: 1px solid var(--border-soft); margin-bottom: 4px; padding-bottom: 7px;
+}
+.pop .ctx-batch-strip {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+}
+.pop .pop-grp-row {
+  display: flex; align-items: center; gap: 2px; border-radius: var(--r-sm);
+}
+.pop .pop-grp-row.is-active, .pop button.is-active { background: var(--accent-soft); color: var(--accent); }
+.pop .pop-grp-pick { flex: 1; min-width: 0; }
+.pop .pop-grp-act {
+  width: 26px !important; height: 26px !important; padding: 0 !important; flex: none;
+  justify-content: center; opacity: .7;
+}
+.pop .pop-grp-act:hover { opacity: 1; }
+.pop.is-proxy-pop { width: min(352px, 92vw); padding: 8px; }
+.pop .ipx-head {
+  display: flex; align-items: center; padding: 2px 4px 6px; font-size: 12px; color: var(--muted);
+}
+.pop .ipx-head b { color: var(--text); font-weight: 600; }
+.pop .ipx-warn {
+  margin: 0 2px 6px; padding: 5px 8px; border-radius: 6px; font-size: 11.5px;
+  background: color-mix(in srgb, #f59e0b 14%, var(--panel)); color: #b45309;
+}
+:root[data-mode="dark"] .pop .ipx-warn { color: #fbbf24; }
+.pop .ipx-search-wrap { padding: 0 2px 6px; }
+.pop .ipx-search { width: 100%; height: 30px; font-size: 12px; }
+.pop .ipx-groups {
+  display: flex; gap: 4px; flex-wrap: wrap; padding: 0 2px 6px;
+}
+.pop .ipx-gchip {
+  width: auto !important; height: 22px !important; padding: 0 8px !important;
+  font-size: 11px !important; border-radius: 999px !important;
+  background: var(--panel-2) !important; color: var(--muted) !important;
+  border: 1px solid var(--border-soft) !important;
+}
+.pop .ipx-gchip.is-active {
+  background: var(--accent-soft) !important; color: var(--accent) !important;
+  border-color: var(--accent) !important; font-weight: 500;
+}
+.pop .ipx-list { max-height: 248px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.pop .ipx-row {
+  height: auto !important; min-height: 38px; padding: 6px 8px !important;
+  align-items: center !important; gap: 8px !important;
+}
+.pop .ipx-row.is-current { background: var(--accent-soft); }
+.pop .ipx-flag {
+  position: relative; width: 24px; height: 24px; border-radius: 6px; flex: none;
+  background: var(--panel-2); border: 1px solid var(--border-soft);
+  display: inline-grid; place-items: center; font-size: 12px; font-weight: 600;
+}
+.pop .ipx-dot {
+  position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%;
+  border: 1.5px solid var(--panel); background: #94a3b8;
+}
+.pop .ipx-dot.ok { background: #10b981; }
+.pop .ipx-dot.slow { background: #f59e0b; }
+.pop .ipx-dot.failed { background: #ef4444; }
+.pop .ipx-body { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.pop .ipx-name {
+  display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 500;
+  color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pop .ipx-grp {
+  font-size: 10.5px; font-weight: 500; padding: 0 5px; border-radius: 4px;
+  background: var(--panel-2); color: var(--muted); border: 1px solid var(--border-soft); flex: none;
+}
+.pop .ipx-meta { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop .ipx-cur {
+  font-size: 10.5px; font-weight: 600; color: var(--accent); padding: 1px 6px;
+  border-radius: 999px; background: var(--panel); border: 1px solid var(--accent); flex: none;
+}
+.pop .ipx-empty { padding: 14px 8px; text-align: center; font-size: 12px; color: var(--dim); }
+:root[data-mode="dark"] .pop button:hover, :root[data-mode="dark"] .pop label.opt:hover { background: var(--panel-2); }
+:root[data-mode="dark"] .pop button.danger:hover { background: color-mix(in srgb, #ef4444 14%, var(--panel)); }
 input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
 
 /* ---------------- KPI / home (Architectural Studio Overview) ---------------- */
