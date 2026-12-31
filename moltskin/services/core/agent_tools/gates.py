@@ -301,6 +301,15 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
         return (f"创建定时任务 · {args.get('name', '')}", f"{args.get('action', '')} · {args.get('mode') or ('once' if args.get('run_at') else 'daily')} {when}".strip(), prof)
     if tool_name == "list_schedules":
         return ("查询定时任务", "", prof)
+    if tool_name == "read_activity_logs":
+        parts = [
+            f"动作：{args['action']}" if args.get("action") else "",
+            f"目标：{args['target_id']}" if args.get("target_id") else "",
+            f"关键词：{args['keyword']}" if args.get("keyword") else "",
+            "仅失败" if coerce_bool(args.get("only_errors"), False) else "",
+        ]
+        detail = " · ".join(p for p in parts if p) or "最近操作记录（自动脱敏）"
+        return ("读取操作日志", detail, prof)
     if tool_name == "manage_schedule":
         sid = str(args.get("schedule_id") or "")
         act_key = str(args.get("action") or "").strip().lower()
@@ -415,6 +424,8 @@ _CURATED_DESCRIBE_TOOLS = frozenset(
         "ai_window_manage",
         "create_recurring_schedule",
         "list_schedules",
+        "manage_schedule",
+        "read_activity_logs",
         "handle_dialog",
         "upload_file",
         "manage_tab",

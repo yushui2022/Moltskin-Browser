@@ -38,6 +38,7 @@ from moltskin.services.core._mcp.tools_infra import (  # noqa: E402, F401
     engine_info,
     get_cookies,
     get_direct_ip,
+    list_activity_logs,
     list_extensions,
     list_groups,
     list_proxies,

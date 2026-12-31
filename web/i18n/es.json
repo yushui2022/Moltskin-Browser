@@ -6125,7 +6125,12 @@
     "筛选代理分组": "Filtrar grupo de proxy",
     "编辑代理": "Editar proxy",
     "自定义分组": "Grupo personalizado",
-    "选择已有分组或输入新分组名称": "Elige un grupo existente o escribe uno nuevo"
+    "选择已有分组或输入新分组名称": "Elige un grupo existente o escribe uno nuevo",
+    "失败自动重试次数": "Reintentos automáticos tras fallo",
+    "重试间隔（分钟）": "Intervalo de reintento (minutos)",
+    "0 表示不重试": "0 desactiva los reintentos",
+    "任务失败（含模型调用失败、单次任务失败）后自动重排下一次的最大重试次数，0 表示不重试": "Número máximo de reintentos automáticos tras un fallo (incluidos errores de modelo y tareas únicas). 0 para desactivar.",
+    "失败后等待多少分钟自动再次执行（1–1440 分钟）": "Minutos de espera antes de reintentar una ejecución fallida (1–1440)."
   },
   "tpl": [
     [

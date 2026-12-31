@@ -18,6 +18,7 @@ READ_ONLY_TOOLS = frozenset(
         "create_profile",
         "list_calendar_posts",
         "list_schedules",
+        "read_activity_logs",
         "check_proxy_purity",
         "ai_accounts_list",
         "ai_web_dashboard",
@@ -70,6 +71,20 @@ _SCHEDULE_POST_ACTION_SCHEMA = {
     "type": "string",
     "enum": ["hibernate", "keep", "stop"],
     "description": "action=ai_agent 执行完后如何处理由任务自动打开的窗口：hibernate=休眠省内存（默认），keep=保持打开，stop=关闭",
+}
+_SCHEDULE_RETRY_PARAMETERS = {
+    "retry_max_attempts": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10,
+        "description": "可选：任务执行失败（含模型调用失败、单次任务失败）后的最大自动重试次数，0 表示不重试（默认 0，建议 1–5）",
+    },
+    "retry_delay_minutes": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1440,
+        "description": "可选：自动重试间隔分钟数（1–1440，默认 5）",
+    },
 }
 
 AGENT_TOOLS: list[dict[str, Any]] = [
@@ -831,7 +846,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "create_recurring_schedule",
-            "description": "在「定时任务」模块创建一条自动定时调度（支持每日/每日多时段/固定间隔/指定日期单次，可执行养号、AI 指令、启动、休眠、关闭或代理批量检测）。",
+            "description": "在「定时任务」模块创建一条自动定时调度（支持每日/每日多时段/固定间隔/指定日期单次，以及可选的失败自动重试次数与间隔；可执行养号、AI 指令、启动、休眠、关闭或代理批量检测）。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -841,6 +856,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     "target_ids": {"type": "array", "items": {"type": "string"}, "description": "目标窗口 ID 列表（不填则作用于全部窗口）"},
                     "agent_prompt": {"type": "string", "description": "action=ai_agent 时让 AI 定时执行的自然语言指令"},
                     "post_action": _SCHEDULE_POST_ACTION_SCHEMA,
+                    **_SCHEDULE_RETRY_PARAMETERS,
                 },
                 "required": ["name", "action"],
             },
@@ -850,7 +866,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_schedules",
-            "description": "查看「定时任务」模块里的已有任务（返回 schedule_id、触发方式、目标窗口、是否启用、下次与上次执行情况），并返回当前本机时间 now。修改、暂停、恢复或删除任务前先调用它获取 schedule_id。发帖排期请用 list_calendar_posts。",
+            "description": "查看「定时任务」模块里的已有任务（返回 schedule_id、触发方式、目标窗口、是否启用、重试配置与待重试状态、下次与上次执行情况），并返回当前本机时间 now。修改、暂停、恢复或删除任务前先调用它获取 schedule_id。发帖排期请用 list_calendar_posts。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -863,7 +879,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "manage_schedule",
-            "description": "管理「定时任务」模块里的已有任务：修改（update，只传要改的字段）、暂停（pause）、恢复（resume）或删除（delete）。已执行过的单次任务要再次执行，先 update 新的 run_at，再 resume。",
+            "description": "管理「定时任务」模块里的已有任务：修改（update，只传要改的字段，含失败重试次数 retry_max_attempts 与重试间隔 retry_delay_minutes）、暂停（pause）、恢复（resume）或删除（delete）。已执行过的单次任务要再次执行，先 update 新的 run_at，再 resume。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -874,8 +890,51 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     "target_ids": {"type": "array", "items": {"type": "string"}, "description": "update 时新的目标窗口 ID 列表"},
                     "agent_prompt": {"type": "string", "description": "update 时新的 AI 指令"},
                     "post_action": _SCHEDULE_POST_ACTION_SCHEMA,
+                    **_SCHEDULE_RETRY_PARAMETERS,
                 },
                 "required": ["action", "schedule_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_activity_logs",
+            "description": (
+                "读取 Moltskin「操作日志」的完整记录与详情（支持按动作 action、目标 target_id、关键词 keyword 或只看失败 only_errors 筛选），"
+                "用于排查定时任务失败原因、窗口启动/代理异常或近期操作历史。所有敏感信息（密码、API Key、私钥、Cookie、验证码、链接里的账号与 token）会自动脱敏打码。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "可选：按动作类型模糊筛选，如 schedule、schedule.run、schedule.error、profile、proxy、session、agent",
+                    },
+                    "target_id": {
+                        "type": "string",
+                        "description": "可选：按目标 ID 筛选（如定时任务 ID sch_...、窗口 ID pf_... 或 #序号、代理 ID px_...）",
+                    },
+                    "keyword": {
+                        "type": "string",
+                        "description": "可选：按关键词检索动作或日志详情（如 429、timeout、失败）",
+                    },
+                    "only_errors": {
+                        "type": "boolean",
+                        "description": "可选：设为 true 时仅返回报错/失败/告警类日志（默认 false）",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "description": "返回条数上限（默认 30，最大 100）",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "分页偏移量（默认 0）",
+                    },
+                },
             },
         },
     },

@@ -6125,7 +6125,12 @@
     "筛选代理分组": "Proxy grubunu filtrele",
     "编辑代理": "Proxy Düzenle",
     "自定义分组": "Özel Grup",
-    "选择已有分组或输入新分组名称": "Mevcut bir grup seçin veya yeni ad yazın"
+    "选择已有分组或输入新分组名称": "Mevcut bir grup seçin veya yeni ad yazın",
+    "失败自动重试次数": "Hata durumunda otomatik yeniden deneme",
+    "重试间隔（分钟）": "Yeniden deneme aralığı (dakika)",
+    "0 表示不重试": "0 yeniden denemeyi kapatır",
+    "任务失败（含模型调用失败、单次任务失败）后自动重排下一次的最大重试次数，0 表示不重试": "Başarısız çalıştırmadan sonra (model hataları ve tek seferlik görevler dahil) en fazla otomatik yeniden deneme sayısı. Kapatmak için 0.",
+    "失败后等待多少分钟自动再次执行（1–1440 分钟）": "Başarısız çalıştırmayı yeniden denemeden önce beklenecek dakika (1–1440)."
   },
   "tpl": [
     [

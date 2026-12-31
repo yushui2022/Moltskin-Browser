@@ -609,6 +609,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
             if current and name not in current:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} INTEGER NOT NULL DEFAULT {default}")
 
+    sch_cols_post = {row["name"] for row in conn.execute("PRAGMA table_info(schedules)")}
+    if sch_cols_post and "retry_state" not in sch_cols_post:
+        conn.execute("ALTER TABLE schedules ADD COLUMN retry_state TEXT NOT NULL DEFAULT '{}'")
+
     mem_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_window_memories)")}
     mem_additions = {
         "sop_playbook": "TEXT NOT NULL DEFAULT ''",

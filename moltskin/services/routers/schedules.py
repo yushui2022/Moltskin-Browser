@@ -27,6 +27,7 @@ def _serialize_schedule(row: sqlite3.Row) -> dict[str, Any]:
         data["last_result"] = json.loads(data["last_result"]) if data.get("last_result") else None
     except json.JSONDecodeError:
         data["last_result"] = None
+    data["retry_state"] = data.get("retry_state") or None
     data["next_run_at"] = scheduler.next_run(data) if data["enabled"] else None
     return data
 
@@ -90,6 +91,36 @@ def _validate_schedule(fields: dict[str, Any]) -> None:
                     ZoneInfo(tz_name)
                 except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
                     raise HTTPException(422, detail={"code": "INVALID_TIMEZONE", "message": f"无效的 IANA 时区：{tz_name}"}) from exc
+        if cfg.get("retry_max_attempts") is not None and cfg.get("retry_max_attempts") != "":
+            if isinstance(cfg["retry_max_attempts"], bool):
+                raise HTTPException(422, detail={"code": "INVALID_RETRY_CONFIG", "message": "失败重试次数必须为整数"})
+            try:
+                rmax = int(cfg["retry_max_attempts"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, detail={"code": "INVALID_RETRY_CONFIG", "message": "失败重试次数必须为整数"}) from exc
+            if not 0 <= rmax <= scheduler.MAX_RETRY_ATTEMPTS:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "INVALID_RETRY_CONFIG",
+                        "message": f"失败重试次数范围 0–{scheduler.MAX_RETRY_ATTEMPTS}",
+                    },
+                )
+        if cfg.get("retry_delay_minutes") is not None and cfg.get("retry_delay_minutes") != "":
+            if isinstance(cfg["retry_delay_minutes"], bool):
+                raise HTTPException(422, detail={"code": "INVALID_RETRY_CONFIG", "message": "重试间隔必须为整数分钟"})
+            try:
+                rdelay = int(cfg["retry_delay_minutes"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(422, detail={"code": "INVALID_RETRY_CONFIG", "message": "重试间隔必须为整数分钟"}) from exc
+            if not 1 <= rdelay <= scheduler.MAX_RETRY_DELAY_MINUTES:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "INVALID_RETRY_CONFIG",
+                        "message": f"重试间隔范围 1–{scheduler.MAX_RETRY_DELAY_MINUTES} 分钟",
+                    },
+                )
         if act == "ai_agent" and not str(cfg.get("agent_prompt") or "").strip():
             raise HTTPException(422, detail={"code": "MISSING_AGENT_PROMPT", "message": "请填写 AI 智能体定时指令内容"})
         if act == "custom_flow":
@@ -296,7 +327,17 @@ def update_schedule_record(
             if trigger_changed:
                 # A one-off fires only while it has no run history, so a new time must start clean.
                 fields["last_run_at"] = None
+                fields["retry_state"] = "{}"
                 conn.execute("DELETE FROM schedule_profile_runs WHERE schedule_id=?", (schedule_id,))
+        if (
+            not eff_enabled
+            or trigger_changed
+            or eff_action != str(cur["action"])
+            or eff_target_type != str(cur["target_type"])
+            or eff_target_ids != cur_target_ids
+            or eff_cfg.get("retry_max_attempts", 0) == 0
+        ):
+            fields["retry_state"] = "{}"
         if "weekdays" in fields:
             fields["weekdays"] = json.dumps(sorted(set(fields["weekdays"])))
         if "target_ids" in fields:

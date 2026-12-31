@@ -39,6 +39,9 @@ _log = logging.getLogger(__name__)
 CHECK_INTERVAL = 20  # 秒
 GRACE_MINUTES = 10  # 服务重启后，错过不久的任务仍然补跑
 ONCE_GRACE_MINUTES = 30  # A one-off gets a single chance, so its catch-up window is wider
+MAX_RETRY_ATTEMPTS = 10
+DEFAULT_RETRY_DELAY_MINUTES = 5
+MAX_RETRY_DELAY_MINUTES = 1440
 
 SCHEDULE_ACTIONS = (
     "launch",
@@ -103,6 +106,15 @@ def normalize_permissions(raw: Any, action: str = "launch") -> dict[str, bool]:
     return base
 
 
+def _safe_int(val: Any, default: int) -> int:
+    if val is None or isinstance(val, bool) or val == "":
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def normalize_task_config(raw: Any, action: str = "launch") -> dict[str, Any]:
     if isinstance(raw, str):
         try:
@@ -141,21 +153,88 @@ def normalize_task_config(raw: Any, action: str = "launch") -> dict[str, Any]:
         "run_times": run_times[:8],
         "timezone_mode": tz_mode,
         "timezone": tz_name,
-        "jitter_minutes": max(0, min(int(d.get("jitter_minutes") or 0), 60)),
+        "jitter_minutes": max(0, min(_safe_int(d.get("jitter_minutes"), 0), 60)),
+        "retry_max_attempts": max(0, min(_safe_int(d.get("retry_max_attempts"), 0), MAX_RETRY_ATTEMPTS)),
+        "retry_delay_minutes": max(1, min(_safe_int(d.get("retry_delay_minutes"), DEFAULT_RETRY_DELAY_MINUTES), MAX_RETRY_DELAY_MINUTES)),
         "headless_run": bool(d.get("headless_run", action not in ("launch",))),
-        "stagger_seconds": max(0, min(int(d.get("stagger_seconds") or 0), 120)),
+        "stagger_seconds": max(0, min(_safe_int(d.get("stagger_seconds"), 0), 120)),
         "post_action": post_act,
         "webhook_url": str(d.get("webhook_url") or "").strip()[:512],
         "agent_prompt": str(d.get("agent_prompt") or "").strip()[:2000],
         "warmup_template_key": str(d.get("warmup_template_key") or "").strip()[:64],
         "custom_urls": urls[:10],
         "dwell_seconds": max(0.5, min(float(d.get("dwell_seconds") or 2.5), 30.0)),
-        "scroll_rounds": max(0, min(int(d.get("scroll_rounds") if d.get("scroll_rounds") is not None else 2), 15)),
+        "scroll_rounds": max(0, min(_safe_int(d.get("scroll_rounds"), 2), 15)),
         "click_selector": str(d.get("click_selector") or "").strip()[:240],
         "fill_selector": str(d.get("fill_selector") or "").strip()[:240],
         "fill_text": str(d.get("fill_text") or "")[:1000],
         "extract_selector": str(d.get("extract_selector") or "").strip()[:240],
     }
+
+
+def normalize_retry_state(raw: Any) -> dict[str, Any]:
+    """Normalize persisted runtime retry state into either `{}` or a validated dict."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:  # noqa: BLE001
+            raw = {}
+    if not isinstance(raw, dict):
+        return {}
+    attempts = _safe_int(raw.get("attempts"), 0)
+    next_at = str(raw.get("next_at") or "").strip()
+    if attempts <= 0 or not next_at:
+        return {}
+    try:
+        dt = datetime.fromisoformat(next_at.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        norm_next = dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return {}
+    raw_pids = raw.get("failed_profile_ids")
+    failed_pids = (
+        [str(x).strip() for x in raw_pids if str(x).strip()]
+        if isinstance(raw_pids, list)
+        else []
+    )
+    return {
+        "attempts": max(1, min(attempts, MAX_RETRY_ATTEMPTS)),
+        "max_attempts": max(1, min(_safe_int(raw.get("max_attempts"), attempts), MAX_RETRY_ATTEMPTS)),
+        "next_at": norm_next,
+        "failed_profile_ids": list(dict.fromkeys(failed_pids)),
+        "last_error": str(raw.get("last_error") or "").strip()[:300],
+    }
+
+
+def _parse_retry_next_at(retry_state: dict[str, Any] | None) -> datetime | None:
+    if not isinstance(retry_state, dict):
+        return None
+    raw = str(retry_state.get("next_at") or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _retry_is_due(schedule: dict[str, Any], *, now: datetime | None = None) -> bool:
+    if not schedule.get("enabled"):
+        return False
+    rstate = normalize_retry_state(schedule.get("retry_state"))
+    next_dt = _parse_retry_next_at(rstate)
+    if next_dt is None:
+        return False
+    cur_utc = (
+        (now if now.tzinfo is not None else now.astimezone()).astimezone(timezone.utc)
+        if now is not None
+        else datetime.now(timezone.utc)
+    )
+    return cur_utc >= next_dt
 
 
 def parse_run_at(raw: Any) -> datetime | None:
@@ -427,7 +506,7 @@ def _due_profiles_for_proxy_tz(
     return due_list
 
 
-def _due(schedule: dict[str, Any], *, now: datetime | None = None) -> bool:
+def _due_normal(schedule: dict[str, Any], *, now: datetime | None = None) -> bool:
     if not schedule["enabled"]:
         return False
     mode = str(schedule.get("mode") or "daily")
@@ -438,6 +517,14 @@ def _due(schedule: dict[str, Any], *, now: datetime | None = None) -> bool:
         return bool(_due_profiles_for_proxy_tz(schedule, cfg, now=now))
     tz_info = resolve_tzinfo(cfg.get("timezone")) if cfg.get("timezone_mode") == "custom" else None
     return _due_for_tz(schedule, cfg, now=now, tz=tz_info)
+
+
+def _due(schedule: dict[str, Any], *, now: datetime | None = None) -> bool:
+    if not schedule["enabled"]:
+        return False
+    if _retry_is_due(schedule, now=now):
+        return True
+    return _due_normal(schedule, now=now)
 
 
 def resolve_profiles(schedule: dict[str, Any]) -> list[dict[str, Any]]:
@@ -582,7 +669,7 @@ def _run_ai_agent_on_profile(
             if ev.get("type") == "error":
                 last_err = str(ev.get("message") or "AI 执行失败")
             elif ev.get("type") in ("delta", "content_delta", "text"):
-                txt = ev.get("content") or ev.get("text") or ""
+                txt = ev.get("content") or ev.get("text") or ev.get("delta") or ""
                 if txt:
                     reply_chunks.append(str(txt))
             elif ev.get("type") == "confirm_required" or ev.get("awaiting_confirm") is True:
@@ -725,7 +812,7 @@ def _execute_profile_in_schedule(
     except memory_governor.ProfileBusy:
         return "busy", ""
     except Exception as exc:  # noqa: BLE001
-        return "failed", f"{profile['name']}: {exc}"[:160]
+        return "failed", f"{profile['name']}: {exc}"[:400]
 
 
 def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
@@ -733,7 +820,8 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     cfg = schedule["task_config"]
     perms = schedule["permissions"]
     target_profile_ids = schedule.get("_due_profile_ids")
-    executed_pids: list[str] = []
+    succeeded_pids: list[str] = []
+    failed_pids: list[str] = []
 
     if action == "proxy_check":
         result = _run_proxy_check_schedule(schedule)
@@ -761,17 +849,17 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             status, detail = _execute_profile_in_schedule(schedule, profile, action, cfg, perms, warmup_urls)
             if status == "ok":
                 ok += 1
-                executed_pids.append(str(profile["id"]))
+                succeeded_pids.append(str(profile["id"]))
                 if detail:
                     notes.append(detail)
             elif status == "skipped":
                 skipped += 1
-                executed_pids.append(str(profile["id"]))
+                succeeded_pids.append(str(profile["id"]))
             elif status == "busy":
                 pending_busy.append(profile)
             else:
                 failed += 1
-                executed_pids.append(str(profile["id"]))
+                failed_pids.append(str(profile["id"]))
                 if detail:
                     errors.append(detail)
 
@@ -790,17 +878,17 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 if status == "ok":
                     ok += 1
                     retried_ok += 1
-                    executed_pids.append(str(profile["id"]))
+                    succeeded_pids.append(str(profile["id"]))
                     if detail:
                         notes.append(detail)
                 elif status == "skipped":
                     skipped += 1
-                    executed_pids.append(str(profile["id"]))
+                    succeeded_pids.append(str(profile["id"]))
                 elif status == "busy":
                     still_busy.append(profile)
                 else:
                     failed += 1
-                    executed_pids.append(str(profile["id"]))
+                    failed_pids.append(str(profile["id"]))
                     if detail:
                         errors.append(detail)
             pending_busy = still_busy
@@ -811,9 +899,11 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             "ok": ok,
             "failed": failed,
             "skipped": skipped,
-            "errors": errors[:5],
-            "summary": notes[0] if notes else "",
+            "errors": errors[:10],
+            "summary": notes[0] if notes else (errors[0][:140] if errors else ""),
         }
+        if failed_pids:
+            result["failed_profile_ids"] = list(dict.fromkeys(failed_pids))
         if retried_ok:
             result["retried_busy_ok"] = retried_ok
 
@@ -828,7 +918,12 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             result["summary"] = f"{busy} 个窗口仍被其他任务占用，重试后已跳过{name_hint}"
             if busy == len(profiles):
                 result["reason"] = "profile_busy"
-    schedule["_executed_profile_ids"] = executed_pids
+    if schedule.get("_is_retry"):
+        result["is_retry"] = True
+        result["retry_attempt"] = int(schedule.get("_retry_attempt") or 1)
+    schedule["_succeeded_profile_ids"] = list(dict.fromkeys(succeeded_pids))
+    schedule["_failed_profile_ids"] = list(dict.fromkeys(failed_pids))
+    schedule["_executed_profile_ids"] = list(dict.fromkeys([*succeeded_pids, *failed_pids]))
     return result
 
 
@@ -838,6 +933,7 @@ def load_schedule(row: Any) -> dict[str, Any]:
         schedule[field] = json.loads(schedule.get(field) or "[]")
     schedule["task_config"] = normalize_task_config(schedule.get("task_config"), schedule["action"])
     schedule["permissions"] = normalize_permissions(schedule.get("permissions"), schedule["action"])
+    schedule["retry_state"] = normalize_retry_state(schedule.get("retry_state"))
     return schedule
 
 
@@ -855,13 +951,22 @@ def _claim_schedule(
             raise task_state.TaskConflict("定时任务正在执行中")
         schedule = load_schedule(row)
         cfg = schedule["task_config"]
+        rstate = schedule["retry_state"]
         if scheduled_only:
-            if _uses_proxy_timezone(schedule, cfg):
-                due_profs = _due_profiles_for_proxy_tz(schedule, cfg, now=now)
-                if not due_profs:
-                    raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
-                due_profile_ids = [str(p["id"]) for p in due_profs]
-            elif not _due(schedule, now=now):
+            normal_due = _due_normal(schedule, now=now)
+            retry_due = _retry_is_due(schedule, now=now)
+            if normal_due:
+                if _uses_proxy_timezone(schedule, cfg):
+                    due_profs = _due_profiles_for_proxy_tz(schedule, cfg, now=now)
+                    if not due_profs:
+                        raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
+                    due_profile_ids = [str(p["id"]) for p in due_profs]
+            elif retry_due:
+                schedule["_is_retry"] = True
+                schedule["_retry_attempt"] = int(rstate.get("attempts") or 1)
+                if schedule["action"] != "proxy_check" and rstate.get("failed_profile_ids"):
+                    due_profile_ids = list(rstate["failed_profile_ids"])
+            else:
                 raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
         claimed = conn.execute(
             "UPDATE schedules SET run_owner=?, version=version+1 "
@@ -880,6 +985,8 @@ def _finish_schedule(
     *,
     interrupted: bool = False,
     executed_profile_ids: list[str] | None = None,
+    succeeded_profile_ids: list[str] | None = None,
+    failed_profile_ids: list[str] | None = None,
     run_ts: str | None = None,
 ) -> None:
     # An entirely busy wave must not consume a once-only schedule. Never repeat a partially executed wave.
@@ -887,9 +994,72 @@ def _finish_schedule(
     cfg = schedule.get("task_config") or {}
     uses_proxy_tz = _uses_proxy_timezone(schedule, cfg)
     ts = run_ts or db.now()
+    retry_max = max(0, _safe_int(cfg.get("retry_max_attempts"), 0))
+    retry_delay = max(1, _safe_int(cfg.get("retry_delay_minutes"), DEFAULT_RETRY_DELAY_MINUTES))
+    current_attempt = int(schedule.get("_retry_attempt") or 0) if schedule.get("_is_retry") else 0
+    has_failure = int(result.get("failed") or 0) > 0
+    should_retry = (
+        (not interrupted)
+        and consumed
+        and has_failure
+        and retry_max > 0
+        and current_attempt < retry_max
+    )
+
+    try:
+        ts_dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if ts_dt.tzinfo is None:
+            ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+        else:
+            ts_dt = ts_dt.astimezone(timezone.utc)
+    except ValueError:
+        ts_dt = datetime.now(timezone.utc)
+
+    next_retry_state: dict[str, Any] = {}
+    if not consumed and schedule.get("_is_retry"):
+        # Busy retry wave: keep the same retry count and back off gently without consuming an attempt.
+        prev_rstate = normalize_retry_state(schedule.get("retry_state"))
+        if prev_rstate:
+            backoff_min = max(1, min(retry_delay, 2))
+            next_retry_state = {
+                **prev_rstate,
+                "next_at": (ts_dt + timedelta(minutes=backoff_min)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+    elif should_retry:
+        next_attempt = current_attempt + 1
+        next_retry_iso = (ts_dt + timedelta(minutes=retry_delay)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        retry_pids = list(dict.fromkeys(failed_profile_ids or []))
+        if not retry_pids and isinstance(result.get("failed_profile_ids"), list):
+            retry_pids = [str(x).strip() for x in result["failed_profile_ids"] if str(x).strip()]
+        first_err = ""
+        if isinstance(result.get("errors"), list) and result["errors"]:
+            first_err = str(result["errors"][0])[:300]
+        elif result.get("summary"):
+            first_err = str(result["summary"])[:300]
+        next_retry_state = {
+            "attempts": next_attempt,
+            "max_attempts": retry_max,
+            "next_at": next_retry_iso,
+            "failed_profile_ids": retry_pids,
+            "last_error": first_err,
+        }
+        result["retry_scheduled"] = True
+        result["retry_attempt"] = next_attempt
+        result["retry_max_attempts"] = retry_max
+        result["retry_delay_minutes"] = retry_delay
+        result["retry_next_at"] = next_retry_iso
+        retry_note = f"将在 {retry_delay} 分钟后自动重试（第 {next_attempt}/{retry_max} 次）"
+        base_summary = str(result.get("summary") or "").strip()
+        result["summary"] = f"{base_summary}；{retry_note}" if base_summary else retry_note
+    elif has_failure and retry_max > 0 and current_attempt >= retry_max:
+        result["retry_exhausted"] = True
+        result["retry_attempts_used"] = current_attempt
+        result["retry_max_attempts"] = retry_max
+
+    pids_to_record = succeeded_profile_ids if should_retry else executed_profile_ids
     with db.session() as conn:
-        if consumed and executed_profile_ids:
-            for pid in dict.fromkeys(executed_profile_ids):
+        if consumed and pids_to_record:
+            for pid in dict.fromkeys(pids_to_record):
                 conn.execute(
                     "INSERT INTO schedule_profile_runs(schedule_id, profile_id, last_run_at) "
                     "VALUES (?, ?, ?) "
@@ -898,6 +1068,8 @@ def _finish_schedule(
                 )
         if interrupted:
             disable = True
+        elif should_retry:
+            disable = False
         elif consumed and schedule["mode"] == "once":
             if uses_proxy_tz:
                 all_targets = {str(p["id"]) for p in resolve_profiles(schedule)}
@@ -912,11 +1084,19 @@ def _finish_schedule(
         else:
             disable = False
         updated = conn.execute(
-            "UPDATE schedules SET last_run_at=COALESCE(?,last_run_at), last_result=?, "
+            "UPDATE schedules SET last_run_at=COALESCE(?,last_run_at), last_result=?, retry_state=?, "
             "enabled=CASE WHEN ? THEN 0 ELSE enabled END, updated_at=?, run_owner=0, version=version+1 "
             "WHERE id=? AND version=? AND run_owner=?",
-            (ts if consumed else None, json.dumps(result, ensure_ascii=False), disable, ts,
-             schedule["id"], schedule["version"], os.getpid()),
+            (
+                ts if consumed else None,
+                json.dumps(result, ensure_ascii=False),
+                json.dumps(next_retry_state, ensure_ascii=False),
+                disable,
+                ts,
+                schedule["id"],
+                schedule["version"],
+                os.getpid(),
+            ),
         )
         if updated.rowcount != 1:
             raise task_state.TaskConflict("定时任务结果写入失败，请核对后再运行")
@@ -942,9 +1122,18 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now:
             _log.exception("Failed to record interrupted state for schedule %s", schedule["id"])
         raise
     executed_pids = schedule.pop("_executed_profile_ids", None)
+    succeeded_pids = schedule.pop("_succeeded_profile_ids", None)
+    failed_pids = schedule.pop("_failed_profile_ids", None)
     schedule.pop("_due_profile_ids", None)
     try:
-        _finish_schedule(schedule, result, executed_profile_ids=executed_pids, run_ts=run_ts)
+        _finish_schedule(
+            schedule,
+            result,
+            executed_profile_ids=executed_pids,
+            succeeded_profile_ids=succeeded_pids,
+            failed_profile_ids=failed_pids,
+            run_ts=run_ts,
+        )
     except task_state.TaskConflict:
         raise
     except Exception:
@@ -959,8 +1148,20 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now:
         except Exception:
             _log.exception("Failed to clear run_owner for schedule %s", schedule["id"])
         raise
+    finally:
+        schedule.pop("_is_retry", None)
+        schedule.pop("_retry_attempt", None)
     try:
-        db.log("schedule.run", schedule["id"], {"action": schedule["action"], **result})
+        db.log(
+            "schedule.run",
+            schedule["id"],
+            {
+                "schedule_name": schedule.get("name") or "",
+                "mode": schedule.get("mode") or "daily",
+                "action": schedule["action"],
+                **result,
+            },
+        )
         if result.get("reason") != "profile_busy":
             _post_webhook_if_configured(schedule, schedule["task_config"], result)
     except Exception:
@@ -1063,32 +1264,32 @@ def _next_run_in_tz(
 
 
 def next_run(schedule: dict[str, Any], *, now: datetime | None = None) -> str | None:
-    """算出下一次触发时间（供前端展示，支持本机 / 跟随代理 / 指定固定时区）。"""
+    """算出下一次触发时间（供前端展示，支持本机 / 跟随代理 / 指定固定时区，以及失败自动重试时间）。"""
     mode = str(schedule.get("mode") or "daily")
     cfg = normalize_task_config(schedule.get("task_config"), str(schedule.get("action") or "launch"))
     cur_local, _ = _now_in_tz(now, None)
 
+    retry_dt_utc = _parse_retry_next_at(normalize_retry_state(schedule.get("retry_state")))
+    retry_cand = retry_dt_utc.astimezone(cur_local.tzinfo) if retry_dt_utc is not None else None
+
+    normal_cand: datetime | None = None
     if mode == "interval":
         minutes = int(schedule.get("interval_minutes") or 0)
-        if minutes <= 0:
-            return None
-        last = schedule.get("last_run_at") or schedule.get("created_at")
-        base = cur_local
-        if last:
-            try:
-                base = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
-                if base.tzinfo is None:
-                    base = base.replace(tzinfo=cur_local.tzinfo)
-                else:
-                    base = base.astimezone(cur_local.tzinfo)
-            except ValueError:
-                base = cur_local
-        candidate = base + timedelta(minutes=minutes)
-        if candidate <= cur_local:
-            return cur_local.isoformat()
-        return candidate.isoformat()
-
-    if _uses_proxy_timezone(schedule, cfg):
+        if minutes > 0:
+            last = schedule.get("last_run_at") or schedule.get("created_at")
+            base = cur_local
+            if last:
+                try:
+                    base = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+                    if base.tzinfo is None:
+                        base = base.replace(tzinfo=cur_local.tzinfo)
+                    else:
+                        base = base.astimezone(cur_local.tzinfo)
+                except ValueError:
+                    base = cur_local
+            candidate = base + timedelta(minutes=minutes)
+            normal_cand = cur_local if candidate <= cur_local else candidate
+    elif _uses_proxy_timezone(schedule, cfg):
         targets = resolve_profiles(schedule)
         if targets:
             run_map = _load_profile_last_runs(str(schedule.get("id") or ""))
@@ -1101,11 +1302,17 @@ def next_run(schedule: dict[str, Any], *, now: datetime | None = None) -> str | 
                 )
                 if cand is not None and (earliest is None or cand < earliest):
                     earliest = cand
-            return earliest.isoformat() if earliest is not None else None
+            normal_cand = earliest
+        else:
+            tz_info = resolve_tzinfo(cfg.get("timezone")) if cfg.get("timezone_mode") == "custom" else None
+            normal_cand = _next_run_in_tz(schedule, cfg, now=cur_local, tz=tz_info)
+    else:
+        tz_info = resolve_tzinfo(cfg.get("timezone")) if cfg.get("timezone_mode") == "custom" else None
+        normal_cand = _next_run_in_tz(schedule, cfg, now=cur_local, tz=tz_info)
 
-    tz_info = resolve_tzinfo(cfg.get("timezone")) if cfg.get("timezone_mode") == "custom" else None
-    cand = _next_run_in_tz(schedule, cfg, now=cur_local, tz=tz_info)
-    return cand.isoformat() if cand is not None else None
+    if retry_cand is not None and (normal_cand is None or retry_cand <= normal_cand):
+        return retry_cand.isoformat()
+    return normal_cand.isoformat() if normal_cand is not None else None
 
 
 def once_is_pending(schedule: dict[str, Any], *, now: datetime | None = None, fresh: bool = False) -> bool:
@@ -1113,6 +1320,8 @@ def once_is_pending(schedule: dict[str, Any], *, now: datetime | None = None, fr
 
     ``fresh`` ignores the run history (new schedule, or one whose trigger was just changed).
     """
+    if not fresh and normalize_retry_state(schedule.get("retry_state")).get("next_at"):
+        return True
     cfg = normalize_task_config(schedule.get("task_config"), str(schedule.get("action") or "launch"))
     cur, _ = _now_in_tz(now, None)
     # (tz, last_run_at) per independent trigger; None falls back to schedule["last_run_at"].
@@ -1140,10 +1349,14 @@ def start(stop_event: threading.Event) -> threading.Thread:
 
 
 __all__ = [
+    "DEFAULT_RETRY_DELAY_MINUTES",
+    "MAX_RETRY_ATTEMPTS",
+    "MAX_RETRY_DELAY_MINUTES",
     "SCHEDULE_ACTIONS",
     "SCHEDULE_MODES",
     "default_permissions",
     "normalize_permissions",
+    "normalize_retry_state",
     "normalize_task_config",
     "once_is_pending",
     "parse_run_at",

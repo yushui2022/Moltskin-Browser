@@ -500,6 +500,18 @@
         <div class="pool-check-grid" id="scTargetChecks" style="max-height:136px;overflow-y:auto"></div>
       </div>
 
+      <!-- 失败自动重试配置 -->
+      <div class="field full" id="scRetryRow" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field" id="scRetryMaxWrap">
+          <label for="scRetryMax">失败自动重试次数</label>
+          <input class="input" id="scRetryMax" type="number" min="0" max="10" value="0" placeholder="0 表示不重试" title="任务失败（含模型调用失败、单次任务失败）后自动重排下一次的最大重试次数，0 表示不重试">
+        </div>
+        <div class="field" id="scRetryDelayWrap">
+          <label for="scRetryDelay">重试间隔（分钟）</label>
+          <input class="input" id="scRetryDelay" type="number" min="1" max="1440" value="5" title="失败后等待多少分钟自动再次执行（1–1440 分钟）">
+        </div>
+      </div>
+
       <!-- 权限授权面板 -->
       <div class="field full" id="scPermSection">
         <label>任务执行权限授权（细粒度控制无人值守操作边界）</label>

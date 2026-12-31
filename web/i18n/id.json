@@ -6125,7 +6125,12 @@
     "筛选代理分组": "Filter grup proxy",
     "编辑代理": "Edit Proxy",
     "自定义分组": "Grup Khusus",
-    "选择已有分组或输入新分组名称": "Pilih grup yang ada atau ketik nama baru"
+    "选择已有分组或输入新分组名称": "Pilih grup yang ada atau ketik nama baru",
+    "失败自动重试次数": "Percobaan ulang otomatis saat gagal",
+    "重试间隔（分钟）": "Interval coba ulang (menit)",
+    "0 表示不重试": "0 menonaktifkan coba ulang",
+    "任务失败（含模型调用失败、单次任务失败）后自动重排下一次的最大重试次数，0 表示不重试": "Maksimum percobaan ulang otomatis setelah gagal (termasuk error model dan tugas sekali jalan). Setel 0 untuk menonaktifkan.",
+    "失败后等待多少分钟自动再次执行（1–1440 分钟）": "Menit menunggu sebelum menjalankan ulang otomatis setelah gagal (1–1440)."
   },
   "tpl": [
     [
