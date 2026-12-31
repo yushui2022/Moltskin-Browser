@@ -52,7 +52,7 @@
 
 ## Features
 
-- **C++ Kernel Fingerprint Isolation**: Built on Chromium `159.0.8154.113` with 10 orthogonal C++ patches (`42/42` native capability probes) — per-window OS/GPU/screen/font/Canvas/WebAudio profiles, coherent random hardware sampling without replacement, and WebRTC leak protection (while keeping the optional Personal Browser 100% native).
+- **C++ Kernel Fingerprint Isolation**: Built on Chromium `159.0.8154.113` with 10 orthogonal C++ patches (`43/43` native capability probes) — per-window OS/GPU/screen/font/Canvas/WebAudio profiles, coherent random hardware sampling without replacement, and WebRTC leak protection (while keeping the optional Personal Browser 100% native).
 - **Smart Proxy Pool, Pre-Proxy Chaining & Geo-Alignment**: Paste `SOCKS5` / `HTTP(S)` links, vendor `curl` commands, Clash/Mihomo `listeners:` YAML, or port ranges (`127.0.0.1:42001-42020`) directly; supports custom pre-proxy chaining (e.g. local Clash → residential IP without TUN/system proxy), dynamic IP rotation URLs, exit-IP duplicate warnings, and automatic timezone/language alignment.
 - **Zero-Extension Native Chrome Translate**: Built-in address-bar and right-click full-page translation (**Replace** or **Bilingual** view) with local SQLite caching, routed strictly through each window's bound proxy without altering `navigator.language` or `Accept-Language`.
 - **Batch Operations & 1-Click Migration**: Batch proxy/tag/startup/cache tools, extension auto-mount, local encrypted credential Vault with 2FA TOTP autofill, multi-window Synchronizer, Excel/CSV/AdsPower/BitBrowser import, and AdsPower / BitBrowser Local API compatibility bridges.

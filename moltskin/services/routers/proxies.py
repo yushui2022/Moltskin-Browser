@@ -207,7 +207,7 @@ def _prepare_per_proxy_relay_fields(
                     422,
                     detail={
                         "code": "INVALID_PROXY_RELAY_NODE",
-                        "message": "暂不支持将 SSH 代理作为其他代理的前置中转节点，请选择 HTTP / HTTPS / SOCKS5 / SOCKS5-TLS 代理",
+                        "message": "所选前置代理节点协议不受支持，请选择 HTTP / HTTPS / SOCKS5 / SOCKS5-TLS / SSH 代理",
                     },
                 )
             if proxy_id:
@@ -735,18 +735,6 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
             if row is None:
                 raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
             eff_proto = str(fields.get("protocol") or row["protocol"]).strip().lower()
-            if eff_proto == "ssh" and str(row["protocol"]).strip().lower() != "ssh":
-                dep = conn.execute(
-                    "SELECT name FROM proxies WHERE relay_proxy_id=? LIMIT 1", (proxy_id,)
-                ).fetchone()
-                if dep is not None:
-                    raise HTTPException(
-                        409,
-                        detail={
-                            "code": "PROXY_IN_USE_AS_RELAY",
-                            "message": f"该代理正被「{dep['name']}」用作前置中转，无法切换为 SSH 协议",
-                        },
-                    )
             eff_user = fields["username"] if "username" in fields else row["username"]
             try:
                 eff_pass = raw_password if has_password_field else (decrypt(row["password"]) if row["password"] else None)

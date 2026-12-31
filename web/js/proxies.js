@@ -63,11 +63,11 @@ function populateAddProxyRelayNodes() {
   if (!sel) return;
   const cur = sel.value;
   const opts = (state.proxies || [])
-    .filter((px) => String(px.protocol || "").toLowerCase() !== "ssh")
-    .map((px) => (
-      `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
-    )).join("");
-  sel.innerHTML = `<option value="">— 或选代理池前置节点 —</option>${opts}`;
+    .map((px) => {
+      const tag = px.has_ssh_key ? " · SSH 私钥" : "";
+      return `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)}${tag})</option>`;
+    }).join("");
+  sel.innerHTML = `<option value="">— 或选代理池前置节点（支持 HTTP/SOCKS5/SSH）—</option>${opts}`;
   if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
 }
 

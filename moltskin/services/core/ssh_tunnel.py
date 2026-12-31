@@ -184,6 +184,69 @@ class _RelaySocketPump:
         await _close_stream_writer(self._relay_writer)
 
 
+class _PumpedStreamWriter:
+    """Wraps an asyncio StreamWriter paired with a ``_RelaySocketPump`` so closing cleans up both."""
+
+    def __init__(self, writer: asyncio.StreamWriter, pump: _RelaySocketPump):
+        self._writer = writer
+        self._pump = pump
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._writer, name)
+
+    def write(self, data: bytes | bytearray | memoryview) -> None:
+        self._writer.write(data)
+
+    async def drain(self) -> None:
+        await self._writer.drain()
+
+    def can_write_eof(self) -> bool:
+        return self._writer.can_write_eof()
+
+    def write_eof(self) -> None:
+        self._writer.write_eof()
+
+    def close(self) -> None:
+        self._writer.close()
+
+    async def wait_closed(self) -> None:
+        try:
+            await self._writer.wait_closed()
+        finally:
+            await self._pump.close()
+
+
+async def wrap_stream_with_tls(
+    reader: Any,
+    writer: Any,
+    ssl_ctx: ssl.SSLContext,
+    *,
+    server_hostname: str,
+    timeout: float,
+    limit: int = 64 * 1024,
+) -> tuple[asyncio.StreamReader, _PumpedStreamWriter]:
+    """Upgrade a non-Transport stream (e.g. asyncssh direct-tcpip channel) with TLS."""
+    s_tls, pump = await _RelaySocketPump.start(reader, writer)
+    try:
+        tls_reader, tls_writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                sock=s_tls,
+                ssl=ssl_ctx,
+                server_hostname=server_hostname,
+                limit=limit,
+            ),
+            timeout=timeout,
+        )
+    except BaseException:
+        try:
+            s_tls.close()
+        except OSError:
+            pass
+        await pump.close()
+        raise
+    return tls_reader, _PumpedStreamWriter(tls_writer, pump)
+
+
 class SshTunnelSession:
     """Manages one persistent, multiplexed ``asyncssh`` connection per ``ProxyBridge``."""
 
@@ -194,11 +257,13 @@ class SshTunnelSession:
         direct_connect_error_cls: type[Exception],
         bridge_error_cls: type[Exception],
         auth_error_cls: type[Exception],
+        label: str = "SSH",
     ):
         self._proxy = proxy
         self._direct_connect_error_cls = direct_connect_error_cls
         self._bridge_error_cls = bridge_error_cls
         self._auth_error_cls = auth_error_cls
+        self._label = label
         self._conn: Any = None
         self._relay_pump: _RelaySocketPump | None = None
         self._connect_lock: asyncio.Lock | None = None
@@ -247,7 +312,7 @@ class SshTunnelSession:
         port = int(self._proxy["port"])
         username = str(self._proxy.get("username") or "").strip()
         if not username:
-            raise self._auth_error_cls("SSH 代理缺少用户名")
+            raise self._auth_error_cls(f"{self._label}缺少用户名")
         password = self._proxy.get("password")
         password_str = str(password) if (password is not None and str(password) != "") else None
         raw_key = self._proxy.get("ssh_private_key")
@@ -259,7 +324,7 @@ class SshTunnelSession:
             raise self._auth_error_cls(str(exc)) from exc
 
         if not client_keys and not password_str:
-            raise self._auth_error_cls("SSH 代理认证失败（请提供登录密码或 SSH 私钥）")
+            raise self._auth_error_cls(f"{self._label}认证失败（请提供登录密码或 SSH 私钥）")
 
         sock: socket.socket | None = None
         pump: _RelaySocketPump | None = None
@@ -294,26 +359,34 @@ class SshTunnelSession:
             return conn, pump
         except ssh_mod.PermissionDenied as exc:
             await self._cleanup_failed_attempt(sock, pump)
-            raise self._auth_error_cls("SSH 认证失败（请检查用户名、密码或私钥）") from exc
+            prefix = "SSH " if self._label == "SSH" else self._label
+            raise self._auth_error_cls(f"{prefix}认证失败（请检查用户名、密码或私钥）") from exc
         except ssh_mod.KeyImportError as exc:
             await self._cleanup_failed_attempt(sock, pump)
-            raise self._auth_error_cls(f"SSH 私钥无效：{exc}") from exc
+            prefix = "SSH " if self._label == "SSH" else self._label
+            raise self._auth_error_cls(f"{prefix}私钥无效：{exc}") from exc
         except ssh_mod.DisconnectError as exc:
             await self._cleanup_failed_attempt(sock, pump)
+            prefix = "SSH " if self._label == "SSH" else self._label
             disc_no_auth = getattr(ssh_mod, "DISC_NO_MORE_AUTH_METHODS_AVAILABLE", 14)
             if getattr(exc, "code", None) == disc_no_auth or "auth" in str(exc).lower():
-                raise self._auth_error_cls(f"SSH 认证失败：{exc}") from exc
+                raise self._auth_error_cls(f"{prefix}认证失败：{exc}") from exc
             if open_relay_stream is None:
-                raise self._direct_connect_error_cls(f"连接上游代理失败（SSH 断开）：{exc}") from exc
-            raise self._bridge_error_cls(f"SSH 连接断开：{exc}") from exc
+                if self._label == "SSH":
+                    raise self._direct_connect_error_cls(f"连接上游代理失败（SSH 断开）：{exc}") from exc
+                raise self._direct_connect_error_cls(f"连接{self._label}失败（SSH 断开）：{exc}") from exc
+            raise self._bridge_error_cls(f"{prefix}连接断开：{exc}") from exc
         except (OSError, asyncio.TimeoutError, ssh_mod.ConnectionLost) as exc:
             await self._cleanup_failed_attempt(sock, pump)
             if open_relay_stream is None:
-                raise self._direct_connect_error_cls(f"连接上游代理失败：{exc}") from exc
-            raise self._bridge_error_cls(f"经前置代理建立 SSH 隧道失败：{exc}") from exc
+                if self._label == "SSH":
+                    raise self._direct_connect_error_cls(f"连接上游代理失败：{exc}") from exc
+                raise self._direct_connect_error_cls(f"连接{self._label}失败：{exc}") from exc
+            raise self._bridge_error_cls(f"经前置代理建立 {self._label} 隧道失败：{exc}") from exc
         except ssh_mod.Error as exc:
             await self._cleanup_failed_attempt(sock, pump)
-            raise self._bridge_error_cls(f"SSH 握手失败：{exc}") from exc
+            prefix = "SSH " if self._label == "SSH" else self._label
+            raise self._bridge_error_cls(f"{prefix}握手失败：{exc}") from exc
         except BaseException:
             await self._cleanup_failed_attempt(sock, pump)
             raise
@@ -392,23 +465,23 @@ class SshTunnelSession:
                 code = getattr(exc, "code", None)
                 if code == admin_prohibited:
                     raise self._bridge_error_cls(
-                        "SSH 服务器禁止 TCP 端口转发（请检查服务端 sshd_config 是否开启 AllowTcpForwarding yes）"
+                        f"{self._label}服务器禁止 TCP 端口转发（请检查服务端 sshd_config 是否开启 AllowTcpForwarding yes）"
                     ) from exc
                 if not self._is_conn_usable(conn) and attempt == 0:
                     last_exc = exc
                     await self._invalidate_connection(conn)
                     continue
-                raise self._bridge_error_cls(f"SSH 转发到目标主机失败：{exc}") from exc
+                raise self._bridge_error_cls(f"{self._label}转发到目标主机失败：{exc}") from exc
             except (ssh_mod.ConnectionLost, ssh_mod.DisconnectError, OSError) as exc:
                 last_exc = exc
                 await self._invalidate_connection(conn)
                 if attempt == 0 and not self._closed:
                     continue
-                raise self._bridge_error_cls(f"SSH 隧道连接已断开：{exc}") from exc
+                raise self._bridge_error_cls(f"{self._label}连接已断开：{exc}") from exc
             except asyncio.TimeoutError as exc:
-                raise self._bridge_error_cls(f"SSH 打开目标转发通道超时：{clean_host}:{port_int}") from exc
+                raise self._bridge_error_cls(f"{self._label}打开目标转发通道超时：{clean_host}:{port_int}") from exc
             except ssh_mod.Error as exc:
-                raise self._bridge_error_cls(f"SSH 隧道转发错误：{exc}") from exc
+                raise self._bridge_error_cls(f"{self._label}转发错误：{exc}") from exc
 
         raise self._bridge_error_cls(f"SSH 隧道重连失败：{last_exc}")
 

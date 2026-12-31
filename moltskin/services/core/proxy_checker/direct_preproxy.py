@@ -328,37 +328,52 @@ def probe_preproxy(
         }
     chan = (channel or "ipinfo").strip().lower() or "ipinfo"
     probe_urls = _facade("_probe_urls_for_channel", _probe_urls_for_channel)(chan)
-    parsed, latency_ms, last_error = _facade("_race_direct_probe_urls", _race_direct_probe_urls)(
-        probe_urls,
-        candidate_proxy=target_url,
-        timeout=timeout,
-    )
-    if parsed is None or latency_ms is None:
-        return {
-            "configured": True,
-            "status": "failed",
-            "relay_source": source,
-            "relay_url": redacted,
-            "system_proxy": redacted,
-            "exit_ip": None,
-            "country": None,
-            "region": None,
-            "city": None,
-            "timezone": None,
-            "locale": None,
-            "latency_ms": None,
-            "error": last_error or f"无法通过前置代理（{redacted}）访问外网",
-        }
-    if chan == "google":
-        google_fn = _facade("probe_google_geo", probe_google_geo)
-        parsed = {**parsed, "google_geo": google_fn(target_url, timeout=max(4.0, float(timeout)))}
-    result = _facade("_enrich_with_local_geo", _enrich_with_local_geo)(
-        parsed,
-        latency_ms,
-        allow_external_intel=(chan != "ipify"),
-        proxy_url=target_url,
-        require_proxy=True,
-    )
+    parsed_relay = proxy_settings.parse_relay_url(target_url)
+    bridge = None
+    eff_candidate = target_url
+    try:
+        if parsed_relay and parsed_relay["protocol"] in ("socks5-tls", "ssh"):
+            from ..proxy_bridge import ProxyBridge
+
+            bridge_cls = _facade("ProxyBridge", ProxyBridge)
+            bridge = bridge_cls(parsed_relay, relay_mode="off").start()
+            eff_candidate = bridge.url
+        parsed, latency_ms, last_error = _facade("_race_direct_probe_urls", _race_direct_probe_urls)(
+            probe_urls,
+            candidate_proxy=eff_candidate,
+            timeout=timeout,
+        )
+        if parsed is None and bridge is not None and bridge.last_error:
+            last_error = bridge.last_error
+        if parsed is None or latency_ms is None:
+            return {
+                "configured": True,
+                "status": "failed",
+                "relay_source": source,
+                "relay_url": redacted,
+                "system_proxy": redacted,
+                "exit_ip": None,
+                "country": None,
+                "region": None,
+                "city": None,
+                "timezone": None,
+                "locale": None,
+                "latency_ms": None,
+                "error": last_error or f"无法通过前置代理（{redacted}）访问外网",
+            }
+        if chan == "google":
+            google_fn = _facade("probe_google_geo", probe_google_geo)
+            parsed = {**parsed, "google_geo": google_fn(eff_candidate, timeout=max(4.0, float(timeout)))}
+        result = _facade("_enrich_with_local_geo", _enrich_with_local_geo)(
+            parsed,
+            latency_ms,
+            allow_external_intel=(chan != "ipify"),
+            proxy_url=eff_candidate,
+            require_proxy=True,
+        )
+    finally:
+        if bridge is not None:
+            bridge.close()
     result["configured"] = True
     result["relay_source"] = source
     result["relay_url"] = redacted

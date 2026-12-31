@@ -248,13 +248,20 @@ def _resume_session(row) -> None:
                 raise LaunchError("PROXY_CHANGED", message)
             upstream = dict(proxy)
             upstream["password"] = decrypt(proxy["password"])
-            resume_relay_mode, resume_relay_url, resume_relay_src = proxy_settings.resolve_proxy_relay(upstream)
+            if "ssh_private_key" in upstream and upstream["ssh_private_key"]:
+                upstream["ssh_private_key"] = decrypt(upstream["ssh_private_key"]) or ""
+            if "ssh_passphrase" in upstream and upstream["ssh_passphrase"]:
+                upstream["ssh_passphrase"] = decrypt(upstream["ssh_passphrase"]) or ""
+            resume_relay_mode, resume_relay_cfg, resume_relay_src = proxy_settings.resolve_proxy_relay_config(upstream)
+            resume_relay_url = proxy_settings.relay_config_to_url(resume_relay_cfg)
             resume_per_mode = proxy_settings.normalize_per_proxy_relay_mode(upstream.get("relay_mode"), default="inherit")
             if resume_per_mode == "inherit" and proxy_settings.is_local_or_non_global_host(str(upstream.get("host") or "")):
-                resume_relay_mode, resume_relay_url, resume_relay_src = "off", None, "none"
+                resume_relay_mode, resume_relay_cfg, resume_relay_url, resume_relay_src = "off", None, None, "none"
             bridge_kwargs: dict = {"bind_port": port, "relay_mode": resume_relay_mode}
             if resume_relay_src in ("proxy_custom", "proxy_node") and resume_relay_url:
                 bridge_kwargs["relay_url"] = resume_relay_url
+                if resume_relay_cfg and resume_relay_cfg.get("protocol") == "ssh":
+                    bridge_kwargs["relay_config"] = resume_relay_cfg
             elif resume_relay_src in ("proxy_node_missing", "proxy_custom_invalid"):
                 bridge_kwargs["relay_url"] = ""
             bridge = proxy_bridge_cls(upstream, **bridge_kwargs)

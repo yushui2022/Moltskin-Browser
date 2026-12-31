@@ -59,35 +59,76 @@ class _RelayTransportMixin:
         except Exception:
             pass
 
-    def _resume_screencast_locked(self) -> None:
+    def _ensure_screencast_locked(
+        self,
+        *,
+        restart: bool = False,
+        capture_frame: bool = True,
+    ) -> None:
         sid = getattr(self, "_cdp_session_id", "")
-        if not sid or self._closed or getattr(self, "_screencast_running", False):
+        if not sid or self._closed:
             return
         try:
             self._call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session_id=sid, timeout=1.5)
         except Exception:
             pass
-        try:
-            self._call("Page.startScreencast", self._screencast_params(), session_id=sid, timeout=2.0)
-            self._screencast_running = True
-            shot = self._call(
-                "Page.captureScreenshot",
-                {"format": "jpeg", "quality": self.quality},
-                session_id=sid,
-                timeout=2.0,
-            )
-            b64 = shot.get("data") or ""
-            if b64:
-                self._store_and_emit_frame(b64, self._viewport_w, self._viewport_h)
-        except Exception:
-            pass
+        if restart and getattr(self, "_screencast_running", False):
+            self._screencast_running = False
+            try:
+                self._call("Page.stopScreencast", session_id=sid, timeout=1.0)
+            except Exception:
+                pass
+        if not getattr(self, "_screencast_running", False):
+            try:
+                self._call("Page.startScreencast", self._screencast_params(), session_id=sid, timeout=2.0)
+                self._screencast_running = True
+            except Exception as exc:
+                # Chromium 159 returns ServerError("Screencast is already active") if a
+                # previous stop raced; recover cleanly instead of skipping captureScreenshot.
+                if "already active" in str(exc).lower():
+                    self._screencast_running = True
+                    if restart:
+                        try:
+                            self._call("Page.stopScreencast", session_id=sid, timeout=1.0)
+                            self._call("Page.startScreencast", self._screencast_params(), session_id=sid, timeout=2.0)
+                        except Exception:
+                            pass
+        if capture_frame:
+            try:
+                shot = self._call(
+                    "Page.captureScreenshot",
+                    {"format": "jpeg", "quality": self.quality},
+                    session_id=sid,
+                    timeout=2.5,
+                )
+                b64 = shot.get("data") or ""
+                if b64:
+                    self._store_and_emit_frame(b64, self._viewport_w, self._viewport_h)
+            except Exception:
+                pass
+
+    def _resume_screencast_locked(self) -> None:
+        self._ensure_screencast_locked(restart=False, capture_frame=True)
+
+    def prepare_for_client(self, grace_sec: float = 8.0) -> None:
+        """Guard relay from idle pause/reap while a newly issued WS session connects."""
+        now = time.monotonic()
+        self._no_client_since = None
+        self._ws_attach_grace_until = max(getattr(self, "_ws_attach_grace_until", 0.0), now + max(1.0, float(grace_sec)))
+        self.touch()
+        if hasattr(self, "_op_lock") and getattr(self, "_cdp_session_id", "") and not getattr(self, "_screencast_running", True):
+            self._needs_screencast_refresh_at = now
+            self._signal_housekeep()
 
     def add_ws_client(self, client: _ServerWebSocketConn) -> None:
         with self._clients_lock:
             self._ws_clients.add(client)
         self._no_client_since = None
+        self._ws_attach_grace_until = 0.0
         self.touch()
-        if hasattr(self, "_op_lock") and getattr(self, "_cdp_session_id", "") and not getattr(self, "_screencast_running", True):
+        if hasattr(self, "_op_lock") and getattr(self, "_cdp_session_id", ""):
+            # Always schedule a fresh snapshot/resume on client attach so switching back
+            # to a static page never stays stuck on a stale cached bitmap.
             self._needs_screencast_refresh_at = time.monotonic()
             self._signal_housekeep()
         try:
@@ -418,38 +459,21 @@ class _RelayTransportMixin:
             with self._clients_lock:
                 has_clients = bool(self._ws_clients)
 
+            in_attach_grace = now < getattr(self, "_ws_attach_grace_until", 0.0)
             if self._needs_screencast_refresh_at and now >= self._needs_screencast_refresh_at:
                 self._needs_screencast_refresh_at = 0.0
-                if has_clients:
+                if has_clients or in_attach_grace:
                     try:
                         with self._op_lock:
-                            sid = self._cdp_session_id
-                            if sid and not self._closed:
-                                try:
-                                    self._call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session_id=sid, timeout=1.5)
-                                except Exception:
-                                    pass
-                                self._call(
-                                    "Page.startScreencast",
-                                    self._screencast_params(),
-                                    session_id=sid,
-                                    timeout=2.0,
-                                )
-                                self._screencast_running = True
-                                shot = self._call(
-                                    "Page.captureScreenshot",
-                                    {"format": "jpeg", "quality": self.quality},
-                                    session_id=sid,
-                                    timeout=2.0,
-                                )
-                                b64 = shot.get("data") or ""
-                                if b64:
-                                    self._store_and_emit_frame(b64, self._viewport_w, self._viewport_h)
-                        self._broadcast_meta()
+                            self._ensure_screencast_locked(restart=False, capture_frame=True)
+                        if has_clients:
+                            self._broadcast_meta()
                     except Exception:
                         pass
 
             if not has_clients:
+                if in_attach_grace:
+                    continue
                 no_client_since = self._no_client_since
                 if no_client_since is None:
                     self._no_client_since = now

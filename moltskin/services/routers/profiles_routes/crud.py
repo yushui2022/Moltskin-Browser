@@ -106,9 +106,10 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
             where.append(f"COALESCE(g.name,'') {expr}")
             params.append(operand)
         else:
+            joiner = " AND " if op == "not_contains" else " OR "
             where.append(
-                f"(p.name {expr} OR p.remark {expr} OR COALESCE(px.exit_ip,'') {expr} "
-                f"OR COALESCE(g.name,'') {expr})"
+                f"(p.name {expr}{joiner}p.remark {expr}{joiner}COALESCE(px.exit_ip,'') {expr}"
+                f"{joiner}COALESCE(g.name,'') {expr})"
             )
             params += [operand] * 4
 

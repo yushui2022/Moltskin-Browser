@@ -6096,6 +6096,8 @@
     "SSH 批量导入需包含用户名与密码（私钥认证请单条添加）": "A importação em lote SSH exige usuário e senha (adicione chaves individualmente)",
     "跨系统环境提示": "Aviso de perfil entre sistemas (Cross-OS)",
     "当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。": "O sistema operacional de destino difere do sistema desta máquina. Como o host não possui as fontes proprietárias nativas nem a pilha gráfica do sistema de destino, detectores rigorosos como Pixelscan e iphey podem sinalizar inconsistências. Para contas sensíveis, prefira um perfil nativo do mesmo sistema.",
+    "专属前置地址（如 http://127.0.0.1:7898 或 ssh://user:pass@host:22）": "URL de pré-proxy dedicado (ex.: http://127.0.0.1:7898 ou ssh://user:pass@host:22)",
+    "专属前置地址（如 http://127.0.0.1:7898 或 ssh://user:pass@host:22，留空沿用全局）": "URL de pré-proxy (ex.: http://127.0.0.1:7898 ou ssh://user:pass@host:22; vazio usa global)",
     "主机 *": "Host *",
     "仅修改备注名称或所属分组不会重置已检测的连通状态；修改主机/端口/账号将需要重新检测。": "Alterar apenas o nome ou grupo mantém o status verificado; editar host, porta ou credenciais exige nova verificação.",
     "代理分组（可选）": "Grupo de proxy (opcional)",

@@ -1,5 +1,6 @@
 """Profile recycle bin through the local API, with an isolated database and files."""
 
+import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -382,3 +383,97 @@ def test_archive_restore_owned_records_links_external_id_conflict_and_purge_guar
     assert batch_ok["count"] == 1
     assert batch_ok["record_only"] == [p2["id"]]
     assert p2_marker.read_text() == "intact"
+
+
+def test_trash_restore_preserves_profile_compat_meta(api):
+    created = api.post(
+        "/api/v1/compat/adspower/api/v1/user/create",
+        json={
+            "name": "compat-demo",
+            "fingerprint_config": {
+                "device_name": "OFFLINE-DEMO",
+                "mac_address_config": {"model": "2", "address": "aa-bb-cc-dd-ee-ff"},
+                "flash": "block",
+            },
+        },
+    ).raise_for_status().json()
+    assert created["code"] == 0, created
+    pid = created["data"]["id"]
+
+    other = create(api, "other-window")
+    ts = db.now()
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO ecommerce_stores(id, profile_id, store_name, created_at, updated_at) "
+            "VALUES ('st_compat_conflict', ?, 'Compat Store', ?, ?)",
+            (pid, ts, ts),
+        )
+        before_meta_row = dict(
+            conn.execute(
+                "SELECT profile_id, adspower_json, updated_at FROM profile_compat_meta WHERE profile_id=?",
+                (pid,),
+            ).fetchone()
+        )
+    before_meta_json = json.loads(before_meta_row["adspower_json"])
+    assert before_meta_json["device_name"] == "OFFLINE-DEMO"
+
+    listed_before = api.get(f"/api/v1/compat/adspower/api/v1/user/list?user_id={pid}").raise_for_status().json()
+    fp_before = listed_before["data"]["list"][0]["fingerprint_config"]
+    assert fp_before["device_name"] == "OFFLINE-DEMO"
+    assert fp_before["mac_address_config"] == {"model": "2", "address": "AA:BB:CC:DD:EE:FF"}
+    assert fp_before["flash"] == "block"
+
+    api.post(f"{PROFILES}/{pid}/trash").raise_for_status()
+    with db.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM profile_compat_meta WHERE profile_id=?", (pid,)).fetchone()[0] == 0
+        # Occupy the archived store primary key on another profile to trigger RESTORE_CONFLICT mid-restore.
+        conn.execute(
+            "INSERT INTO ecommerce_stores(id, profile_id, store_name, created_at, updated_at) "
+            "VALUES ('st_compat_conflict', ?, 'Blocking Store', ?, ?)",
+            (other["id"], ts, ts),
+        )
+
+    conflict = api.post(f"{TRASH}/{pid}/restore")
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "RESTORE_CONFLICT"
+    with db.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM profile_compat_meta WHERE profile_id=?", (pid,)).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM trashed_profiles WHERE id=?", (pid,)).fetchone()[0] == 1
+        conn.execute("DELETE FROM ecommerce_stores WHERE id='st_compat_conflict'")
+
+    api.post(f"{TRASH}/{pid}/restore").raise_for_status()
+    with db.session() as conn:
+        restored_row = conn.execute(
+            "SELECT profile_id, adspower_json, updated_at FROM profile_compat_meta WHERE profile_id=?",
+            (pid,),
+        ).fetchone()
+    assert restored_row is not None
+    after_meta_row = dict(restored_row)
+    assert after_meta_row["profile_id"] == pid
+    assert json.loads(after_meta_row["adspower_json"]) == before_meta_json
+    assert after_meta_row["updated_at"] == before_meta_row["updated_at"]
+
+    listed_after = api.get(f"/api/v1/compat/adspower/api/v1/user/list?user_id={pid}").raise_for_status().json()
+    fp_after = listed_after["data"]["list"][0]["fingerprint_config"]
+    assert fp_after["device_name"] == "OFFLINE-DEMO"
+    assert fp_after["mac_address_config"] == {"model": "2", "address": "AA:BB:CC:DD:EE:FF"}
+    assert fp_after["flash"] == "block"
+
+    # Profile without compat metadata and legacy archive missing `profile_compat_meta` in `_related.rows`.
+    plain = create(api, "plain-no-compat")
+    plain_id = plain["id"]
+    api.post(f"{PROFILES}/{plain_id}/trash").raise_for_status()
+    with db.session() as conn:
+        raw = json.loads(
+            conn.execute("SELECT profile_json FROM trashed_profiles WHERE id=?", (plain_id,)).fetchone()[0]
+        )
+        raw.get("_related", {}).get("rows", {}).pop("profile_compat_meta", None)
+        conn.execute(
+            "UPDATE trashed_profiles SET profile_json=? WHERE id=?",
+            (json.dumps(raw, ensure_ascii=False), plain_id),
+        )
+    api.post(f"{TRASH}/{plain_id}/restore").raise_for_status()
+    with db.session() as conn:
+        assert (
+            conn.execute("SELECT COUNT(*) FROM profile_compat_meta WHERE profile_id=?", (plain_id,)).fetchone()[0] == 0
+        )

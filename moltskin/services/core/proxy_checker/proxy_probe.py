@@ -79,7 +79,9 @@ def _friendly_proxy_error(
     msg = (raw_error or "代理探测失败").strip()
     low = msg.lower()
     if _is_proxy_auth_error(msg):
-        suffix = "（已通过系统代理中转连上目标节点）" if tried_relay else ""
+        if msg.startswith("前置 SSH 隧道"):
+            return msg
+        suffix = "（已通过前置代理中转连上目标节点）" if tried_relay else ""
         if "认证失败" in msg:
             return f"{msg}{suffix}"
         return f"代理账号或密码验证失败{suffix}：{msg}"
@@ -215,22 +217,25 @@ def _probe_via_relay_bridge(
     probe_urls: list[str],
     *,
     relay_url: str,
+    relay_config: dict[str, Any] | None = None,
     allow_local_relay: bool = False,
     include_google: bool = False,
 ) -> tuple[dict[str, Any] | None, int | None, str | None, bool]:
-    """Probe target proxy chained through ``relay_url`` via an ephemeral ProxyBridge.
+    """Probe target proxy chained through ``relay_url`` / ``relay_config`` via an ephemeral ProxyBridge.
 
     Returns ``(parsed, latency_ms, last_error, relay_hop_failed)``.
     """
     httpx_mod = _facade("httpx", httpx)
     bridge_cls = _facade("ProxyBridge", ProxyBridge)
     parse_fn = _facade("_parse_probe_response", _parse_probe_response)
-    bridge = bridge_cls(
-        proxy_cfg,
-        relay_mode="always",
-        relay_url=relay_url,
-        allow_local_relay=allow_local_relay,
-    )
+    bridge_kw: dict[str, Any] = {
+        "relay_mode": "always",
+        "relay_url": relay_url,
+        "allow_local_relay": allow_local_relay,
+    }
+    if relay_config is not None:
+        bridge_kw["relay_config"] = relay_config
+    bridge = bridge_cls(proxy_cfg, **bridge_kw)
     parsed: dict[str, Any] | None = None
     last_error: str | None = None
     latency_ms: int | None = None
@@ -256,11 +261,19 @@ def _probe_via_relay_bridge(
                 except Exception as exc:  # noqa: BLE001
                     bridge_err = bridge.last_error
                     last_error = bridge_err or str(exc)
-                    if bridge_err and bridge_err.startswith("连接系统代理"):
+                    if bridge_err and (
+                        bridge_err.startswith("连接系统代理")
+                        or bridge_err.startswith("连接前置 SSH 隧道")
+                    ):
                         relay_hop_failed = True
                         break
                     if _is_proxy_auth_error(last_error) or (
-                        bridge_err and ("系统代理拒绝" in bridge_err or "连接上游代理失败" in bridge_err)
+                        bridge_err
+                        and (
+                            "系统代理拒绝" in bridge_err
+                            or "连接上游代理失败" in bridge_err
+                            or "前置 SSH 隧道" in bridge_err
+                        )
                     ):
                         break
         if parsed is not None and include_google:
@@ -268,7 +281,7 @@ def _probe_via_relay_bridge(
             parsed = {**parsed, "google_geo": google_fn(bridge.url, timeout=6.0)}
     except Exception as exc:  # noqa: BLE001
         last_error = bridge.last_error or str(exc)
-        if last_error.startswith("连接系统代理"):
+        if last_error.startswith("连接系统代理") or last_error.startswith("连接前置 SSH 隧道"):
             relay_hop_failed = True
     finally:
         bridge.close()
@@ -333,21 +346,23 @@ def check_proxy(
         return failed
 
     relay_source = "none"
+    sys_proxy_cfg: dict[str, Any] | None = None
     if preproxy_port is not None:
         eff_relay_mode = "always"
         sys_proxy = f"http://127.0.0.1:{preproxy_port}"
         can_relay = True
         allow_local_relay = True
     else:
-        eff_relay_mode, sys_proxy, relay_source = proxy_settings.resolve_proxy_relay(
+        eff_relay_mode, sys_proxy_cfg, relay_source = proxy_settings.resolve_proxy_relay_config(
             {"id": proxy_id} if proxy_id else None,
             relay_mode_override=relay_mode,
             relay_url_override=relay_url,
             relay_proxy_id_override=relay_proxy_id,
             system_proxy_override=sys_proxy_fn(),
         )
+        sys_proxy = proxy_settings.relay_config_to_url(sys_proxy_cfg)
         can_relay = proxy_settings.can_relay_target(
-            clean_host, int(port), sys_proxy, allow_local=allow_local_relay
+            clean_host, int(port), sys_proxy_cfg or sys_proxy, allow_local=allow_local_relay
         )
     proxy_cfg = {
         "protocol": scheme,
@@ -377,6 +392,8 @@ def check_proxy(
 
     def _call_relay(p_cfg: dict[str, Any], urls: list[str], *, r_url: str, allow_loc: bool):
         kw: dict[str, Any] = {"relay_url": r_url, "allow_local_relay": allow_loc}
+        if sys_proxy_cfg is not None and sys_proxy_cfg.get("protocol") == "ssh":
+            kw["relay_config"] = sys_proxy_cfg
         if include_google:
             kw["include_google"] = True
         return relay_fn(p_cfg, urls, **kw)

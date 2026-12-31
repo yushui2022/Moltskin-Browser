@@ -9,7 +9,12 @@ import threading
 import pytest
 from playwright.sync_api import sync_playwright
 
-from chromium.native import HARDWARE_PROFILE_CAPABILITY, default_binary, probe_capabilities
+from chromium.native import (
+    HARDWARE_PROFILE_CAPABILITY,
+    MEDIA_DEVICES_CAPABILITY,
+    default_binary,
+    probe_capabilities,
+)
 from moltskin.services.core import chromium
 
 
@@ -257,20 +262,50 @@ def test_native_hardware_overrides_and_anticorrelation_surfaces():
 
     # Privileged pages see clean per-profile virtual devices and labels.
     assert first["devices"] == first_again["devices"]
-    assert [d["kind"] for d in first["devices"]] == [
-        "audioinput",
-        "videoinput",
-        "audiooutput",
-    ]
-    assert [d["label"] for d in first["devices"]] == [
-        "Default - Microphone (Realtek(R) Audio)",
-        "HD WebCam",
-        "Default - Speakers (Realtek(R) Audio)",
-    ]
-    assert all(len(d["deviceId"]) == 64 and len(d["groupId"]) == 64 for d in first["devices"])
-    assert first["devices"][0]["groupId"] == first["devices"][2]["groupId"]
-    assert [d["deviceId"] for d in first["devices"]] != [d["deviceId"] for d in second["devices"]]
-    assert [d["groupId"] for d in first["devices"]] != [d["groupId"] for d in second["devices"]]
+    if MEDIA_DEVICES_CAPABILITY in capabilities:
+        # v122+ Issue #233: Chrome-standard default + communications + concrete entries for Windows.
+        assert [d["kind"] for d in first["devices"]] == [
+            "audioinput",
+            "audioinput",
+            "audioinput",
+            "videoinput",
+            "audiooutput",
+            "audiooutput",
+            "audiooutput",
+        ]
+        assert [d["label"] for d in first["devices"]] == [
+            "Default - Microphone (Realtek(R) Audio)",
+            "Communications - Microphone (Realtek(R) Audio)",
+            "Microphone (Realtek(R) Audio)",
+            "HD WebCam",
+            "Default - Speakers (Realtek(R) Audio)",
+            "Communications - Speakers (Realtek(R) Audio)",
+            "Speakers (Realtek(R) Audio)",
+        ]
+        first_concrete = [d for d in first["devices"] if d["deviceId"] not in ("default", "communications")]
+        second_concrete = [d for d in second["devices"] if d["deviceId"] not in ("default", "communications")]
+        assert len(first_concrete) == 3
+        assert all(len(d["deviceId"]) == 64 and len(d["groupId"]) == 64 for d in first_concrete)
+        assert first["devices"][0]["deviceId"] == "default"
+        assert first["devices"][1]["deviceId"] == "communications"
+        assert first["devices"][0]["groupId"] == first["devices"][2]["groupId"] == first["devices"][4]["groupId"]
+        assert [d["deviceId"] for d in first_concrete] != [d["deviceId"] for d in second_concrete]
+        assert [d["groupId"] for d in first_concrete] != [d["groupId"] for d in second_concrete]
+    else:
+        assert [d["kind"] for d in first["devices"]] == [
+            "audioinput",
+            "videoinput",
+            "audiooutput",
+        ]
+        assert [d["label"] for d in first["devices"]] == [
+            "Default - Microphone (Realtek(R) Audio)",
+            "HD WebCam",
+            "Default - Speakers (Realtek(R) Audio)",
+        ]
+        assert all(len(d["deviceId"]) == 64 and len(d["groupId"]) == 64 for d in first["devices"])
+        assert first["devices"][0]["groupId"] == first["devices"][2]["groupId"]
+        assert [d["deviceId"] for d in first["devices"]] != [d["deviceId"] for d in second["devices"]]
+        assert [d["groupId"] for d in first["devices"]] != [d["groupId"] for d in second["devices"]]
 
 
 _CI_KERNEL_REV = int(os.getenv("MOLTSKIN_CI_KERNEL_REV") or "0")
@@ -311,9 +346,13 @@ def test_issue_178_virtual_media_device_ids_work_with_exact_getusermedia_and_set
                       initStream.getTracks().forEach(t => t.stop());
 
                       const devices = await navigator.mediaDevices.enumerateDevices();
-                      const mic = devices.find(d => d.kind === 'audioinput');
+                      const mic = devices.find(
+                        d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications'
+                      );
                       const cam = devices.find(d => d.kind === 'videoinput');
-                      const spk = devices.find(d => d.kind === 'audiooutput');
+                      const spk = devices.find(
+                        d => d.kind === 'audiooutput' && d.deviceId !== 'default' && d.deviceId !== 'communications'
+                      );
 
                       // 2. Discord-style exact deviceId + groupId getUserMedia must succeed!
                       const exactStream = await navigator.mediaDevices.getUserMedia({

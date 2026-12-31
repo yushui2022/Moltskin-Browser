@@ -44,7 +44,7 @@
         <div class="hint rx-hint" id="preproxySystemHint"></div>
         <div class="rx-pane" id="preproxyCustomBox" hidden>
           <div class="rx-inline">
-            <input class="input mono" id="preproxyUrlInput" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7897 或 socks5://127.0.0.1:7890" aria-label="前置代理地址">
+            <input class="input mono" id="preproxyUrlInput" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7897 / socks5://127.0.0.1:7890 / ssh://user:pass@host:22" aria-label="前置代理地址">
             <button type="button" class="btn" id="preproxyScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
           </div>
           <div class="preproxy-chips" id="preproxyDetectedList" hidden></div>
@@ -118,7 +118,7 @@
         </div>
         <div class="rx-pane" id="piRelayUrlWrap">
           <div class="rx-inline">
-            <input class="input mono" id="piRelayUrl" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7898 或 socks5://user:pass@host:1080" aria-label="专属前置地址">
+            <input class="input mono" id="piRelayUrl" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7898 / socks5://user:pass@host:1080 / ssh://user:pass@host:22" aria-label="专属前置地址">
             <button type="button" class="btn" id="piRelayScanBtn"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>扫描本机端口</button>
           </div>
           <div class="preproxy-chips" id="piRelayDetectedList" hidden></div>

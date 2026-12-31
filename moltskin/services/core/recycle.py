@@ -220,7 +220,7 @@ def list_profiles() -> list[dict]:
 
 # Only these tables belong to the window. Other records survive with a null link.
 _OWNED = (
-    "profile_modules", "ai_web_guards", "agent_window_memories", "ops_calendar_tasks",
+    "profile_modules", "profile_compat_meta", "ai_web_guards", "agent_window_memories", "ops_calendar_tasks",
     "social_account_snapshots", "social_warmup_plans", "ecommerce_stores", "pending_cookie_imports",
 )
 _LINKS = {

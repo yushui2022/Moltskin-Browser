@@ -455,7 +455,9 @@ def open_manager(port: int, data: Path) -> None:
                 saved_version.write_text(current_ver, encoding="utf-8")
             panel_url = f"http://127.0.0.1:{port}/#/windows"
             args = [str(panel_binary), f"--user-data-dir={profile}", f"--moltskin-panel-port={port}",
-                    "--no-first-run", "--no-default-browser-check", "--window-size=1680,980", f"--app={panel_url}"]
+                    "--no-first-run", "--no-default-browser-check",
+                    "--disable-backgrounding-occluded-windows",
+                    "--window-size=1680,980", f"--app={panel_url}"]
             if sys.platform == "darwin" and not _read_background_resident_flag(data):
                 try:
                     _, _, panel_caps = native.probe_capabilities(Path(panel_binary))

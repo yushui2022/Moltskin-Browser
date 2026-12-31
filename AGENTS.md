@@ -34,7 +34,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         ├── services/routers/        27 个模块化业务域 FastAPI APIRouter
         ├── db.py                    SQLite schema、迁移、事务（纯 Moltskin Chromium 单内核）
         ├── launcher.py              启动、停止、状态回收、会话
-        ├── chromium.py              Chromium 启动参数与 42 项能力校验
+        ├── chromium.py              Chromium 启动参数与 43 项能力校验
         ├── chromium_presets.py      一键生成自洽真实 Chromium 指纹画像
         ├── cdp_ops/                 Sans-I/O 共享 CDP 操作引擎（同步 cdp.py / 异步 cdp_async.py）
         ├── mcp_server.py            74 个结构化 MCP 工具服务端
@@ -53,7 +53,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         ├── moltskin/_platforms/     跨平台适配层（macOS / Linux / Windows，PyPI 命名空间）
         ├── moltskin/_chromium/      打包进 PyPI wheel 的内核目录与版本清单
         └── chromium/                自研 Chromium 159.0.8154.113 补丁序列（0001..0010）、构建与能力探测
-              ├── patches/0001..0010 （10 个正交 C++ 子系统补丁，123 个 Chromium 文件，+9,710/-125 行 diff / 12,808 行补丁 + patches/v8/）
+              ├── patches/0001..0010 （10 个正交 C++ 子系统补丁，129 个 Chromium 文件，+10,279/-187 行 diff / 13,677 行补丁 + patches/v8/）
               ├── native.py
               ├── rebase_upstream.py
               ├── build_linux.py
@@ -83,7 +83,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
 
 ### 2.2 指纹能力
 
-当前已实现的 **42 项**原生内核能力（`chromium/patches/0001-moltskin-switches-and-flags.patch` 导出，可用 `--version --moltskin-capabilities` 验证）：
+当前已实现的 **43 项**原生内核能力（`chromium/patches/0001-moltskin-switches-and-flags.patch` 导出，可用 `--version --moltskin-capabilities` 验证）：
 
 ```text
 moltskin-audio-noise
@@ -102,6 +102,7 @@ moltskin-font-filter
 moltskin-font-filter-profiles
 moltskin-geolocation
 moltskin-hardware-profile
+moltskin-media-devices
 moltskin-hide-webdriver
 moltskin-limit-hardware-reporting
 moltskin-locale
@@ -130,17 +131,17 @@ moltskin-webrtc-public-ip
 moltskin-workbench-button
 ```
 
-10 组正交 C++ 子系统补丁（`0001..0010`，共改动 **123** 个唯一 Chromium 文件、**`+9,710 / -125`** 行 diff / `12,808` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，由原 42 个增量补丁整合而来，每个上游文件最多被 1 个补丁修改）：
+10 组正交 C++ 子系统补丁（`0001..0010`，共改动 **129** 个唯一 Chromium 文件、**`+10,279 / -187`** 行 diff / `13,677` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，由原 42 个增量补丁整合而来，每个上游文件最多被 1 个补丁修改）：
 
 | 补丁 | 改动规模 | 能力 |
 |---|---|---|
-| `0001-moltskin-switches-and-flags.patch` | 16 文件, `+838/-9` | 全部 `--moltskin-*` 命令行开关、外部 Widevine CDM 注册、渲染/子进程转发与 42 项 `--moltskin-capabilities` 探针 |
-| `0002-moltskin-ui-panel-and-branding.patch` | 17 文件, `+687/-18` | 原生 Views 面板/工具栏按钮、Windows 面板无标题栏 WCO（`--moltskin-panel-wco`）、Dock/任务栏零 DOM 注入环境胶囊徽章、macOS 最后窗口关闭原生退出与品牌信息 |
+| `0001-moltskin-switches-and-flags.patch` | 17 文件, `+1,050/-9` | 全部 `--moltskin-*` 命令行开关、`moltskin_media_devices.h` 单一真相源、外部 Widevine CDM 注册、渲染/子进程转发与 43 项 `--moltskin-capabilities` 探针 |
+| `0002-moltskin-ui-panel-and-branding.patch` | 17 文件, `+740/-18` | 原生 Views 面板/工具栏按钮、Windows 面板无标题栏 WCO（`--moltskin-panel-wco`）、Dock/任务栏零 DOM 注入环境胶囊徽章、macOS 最后窗口红叉直走 `CloseAllBrowsersAndQuit` 原生退出与品牌信息 |
 | `0003-canvas-and-clientrects-fingerprint.patch` | 17 文件, `+757/-14` | Canvas 2D / WebGL / OffscreenCanvas 边缘感知 `±1` 确定性噪声、读取限制与 `float32` 亚像素 `ClientRects`/`measureText` 微扰 |
 | `0004-audio-fingerprint.patch` | 9 文件, `+296/-8` | `OfflineAudioContext` / `decodeAudioData` / `AnalyserNode` 静音保真 `±1e-5` 音频噪声 |
 | `0005-webgl-and-webgpu-fingerprint.patch` | 10 文件, `+2,373/-16` | WebGL 厂商/型号、5 套 GPU/OS 硬件家族参数表（`windows-intel/nvidia/amd`、`macos-apple`、`linux-mesa`）、Windows-only D3D11 HLSL `WEBGL_debug_shaders` 与 WebGPU 适配器/上限同步 |
 | `0006-fonts-filter.patch` | 11 文件, `+2,348/-15` | 目标系统完整出厂字体白名单（CSS、`document.fonts.check`、Worker、`FontFace(local)`）、单窗口可选字体差异池、跨系统 SIL OFL 1.1 替换字体包与 Blink 私有别名层、本地字体枚举限制 |
-| `0007-webrtc-geolocation-and-network.patch` | 14 文件, `+853/-16` | WebRTC 代理公网 `srflx` 候选与 `getStats()` 原生 `"I"+8位` Base62 ID/桌面 `network-cost 10/50`/RFC 5245 优先级去特征、IPv6 relay、Geolocation 代理拟真与本地端口扫描防护 |
+| `0007-webrtc-geolocation-and-network.patch` | 19 文件, `+1,157/-78` | WebRTC 代理公网 `srflx` 候选与 `getStats()` 原生 `"I"+8位` Base62 ID/桌面 `network-cost 10/50`/RFC 5245 优先级去特征、IPv6 relay、Geolocation 代理拟真、原生/机型感知 `mediaDevices`（含 `default`/`communications`、按 kind 严格校验约束与 `MediaStreamTrack` 一致性）与本地端口扫描防护 |
 | `0008-navigator-screen-platform-and-mobile.patch` | 18 文件, `+659/-19` | `navigator.platform`、UA/Client Hints、跨系统 CSS `ActiveText`/系统色板对齐、屏幕分辨率/工作区/DPR、硬件并发/内存、Battery/MediaDevices 防关联与移动端预设 |
 | `0009-locale-speech-and-timezone.patch` | 4 文件, `+532/-3` | 网站语言同步 ICU/Intl 默认区域、跨系统 Windows `speechSynthesis` 语音列表与 Windows/POSIX 每环境独立时区 |
 | `0010-cdp-and-automation-stealth.patch` | 7 文件 + V8 补丁 | 关闭 `AutomationControlled` 与自动化提示栏，Blink/V8 Inspector 零副作用 `Error` 镜像序列化与 `suppressConsolePreview()` 抑制 `console.table`/预览泄漏（原版 Playwright 可过 rebrowser / Pixelscan / FingerprintJS） |
@@ -348,7 +349,7 @@ PY
 ### 8.1 当前内核与补丁基线
 
 - 当前锁定上游：**Chromium Stable**（见 `chromium/upstream.json`，当前 `159.0.8154.113`，由 `chromium/verify_upstream.py` 校验 Gitiles 官方 tag 与 40 位 commit）。
-- 补丁结构：**10 个正交 C++ 子系统补丁**（`chromium/patches/0001-*.patch` .. `0010-*.patch`，原 42 个增量补丁合并，共改动 **123** 个唯一 Chromium 文件、**`+9,710 / -125`** 行 diff / `12,808` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，提供 **42** 项原生能力探针）。
+- 补丁结构：**10 个正交 C++ 子系统补丁**（`chromium/patches/0001-*.patch` .. `0010-*.patch`，原 42 个增量补丁合并，共改动 **129** 个唯一 Chromium 文件、**`+10,279 / -187`** 行 diff / `13,677` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，提供 **43** 项原生能力探针）。
 - 职责边界（文档与发布说明必须诚实准确，不得夸大）：
   - `0010-cdp-and-automation-stealth.patch`（594 行，7 文件 + V8 补丁）在 C++ 层关闭 `AutomationControlled`（`navigator.webdriver`）与自动化提示栏，并在 Blink/V8 Inspector 层提供零副作用 `Error` 镜像序列化与 `suppressConsolePreview()` 控制台预览抑制以屏蔽 `Runtime.enable` 探针泄漏；
   - 免 `Runtime.enable` 隔离世界 CDP 调度与拟人鼠标/击键/滚动位于 Python 控制层（`moltskin/services/core/cdp_ops/`、`cdp.py`、`cdp_async.py`），不是独立 C++ 输入栈；

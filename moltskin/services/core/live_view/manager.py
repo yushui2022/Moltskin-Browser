@@ -127,6 +127,8 @@ class LiveViewportManager:
             quality=eff_quality,
             passive=passive,
         )
+        if hasattr(relay, "prepare_for_client"):
+            relay.prepare_for_client()
         if existed and not passive and stage_width >= 400 and stage_height >= 300:
             relay._host_minimized = True
             prev_req_w, prev_req_h = getattr(relay, "_last_fit_request", (0, 0))

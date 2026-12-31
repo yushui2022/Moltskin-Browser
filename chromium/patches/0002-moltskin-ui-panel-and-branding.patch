@@ -1,8 +1,16 @@
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 0513dec6f9..bc87e60f17 100644
+index 0513dec6f9..77cb01daab 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
-@@ -78,6 +78,7 @@
+@@ -34,6 +34,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/task/thread_pool.h"
+ #include "base/threading/scoped_blocking_call.h"
+ #include "base/threading/thread_restrictions.h"
+@@ -78,6 +79,7 @@
  #include "chrome/browser/ui/browser_commands.h"
  #include "chrome/browser/ui/browser_live_tab_context.h"
  #include "chrome/browser/ui/browser_mac.h"
@@ -10,7 +18,7 @@ index 0513dec6f9..bc87e60f17 100644
  #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
-@@ -678,6 +679,46 @@ static bool ObserveRegularProfiles() {
+@@ -678,6 +680,57 @@ static bool ObserveRegularProfiles() {
    AppController* const app_controller_;  // Weak; owns us.
  };
  
@@ -43,8 +51,19 @@ index 0513dec6f9..bc87e60f17 100644
 +    if (!collection || !collection->IsEmpty()) {
 +      return;
 +    }
++    const bool was_trying_to_quit = browser_shutdown::IsTryingToQuit();
++    if (!was_trying_to_quit) {
++      chrome::OnClosingAllBrowsers(true);
++      browser_shutdown::SetTryingToQuit(true);
++    }
 +    app_controller_mac::AllowApplicationToTerminate();
-+    browser_shutdown::SetTryingToQuit(true);
++    // Safety net for last-browser closes that bypass OnWindowCloseRequested():
++    // ensure ShutdownIfNoBrowsers() / background-mode teardown runs on a clean
++    // stack once this Browser finishes destruction.
++    if (!was_trying_to_quit) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&chrome::CloseAllBrowsersAndQuit));
++    }
 +  }
 +
 + private:
@@ -57,7 +76,7 @@ index 0513dec6f9..bc87e60f17 100644
  @implementation AppController {
    // Manages the state of the command menu items.
    std::unique_ptr<CommandUpdater> _menuState;
-@@ -735,6 +776,9 @@ @implementation AppController {
+@@ -735,6 +788,9 @@ @implementation AppController {
    // Observes changes to the active web contents.
    std::unique_ptr<HandoffObserver> _handoffObserver;
  
@@ -67,7 +86,7 @@ index 0513dec6f9..bc87e60f17 100644
    // This will be true after receiving a NSWorkspaceWillPowerOffNotification.
    BOOL _isPoweringOff;
  
-@@ -1082,6 +1126,7 @@ - (void)applicationWillTerminate:(NSNotification*)aNotification {
+@@ -1082,6 +1138,7 @@ - (void)applicationWillTerminate:(NSNotification*)aNotification {
    [self setLastProfile:nullptr];
  
    _profileAttributesStorageObserver.reset();
@@ -75,7 +94,7 @@ index 0513dec6f9..bc87e60f17 100644
    [self unregisterEventHandlers];
    _profileBookmarkMenuBridgeMap.clear();
  }
-@@ -1359,6 +1404,10 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+@@ -1359,6 +1416,10 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
    }
  
    _handoffObserver = std::make_unique<HandoffObserver>(self);
@@ -86,7 +105,7 @@ index 0513dec6f9..bc87e60f17 100644
  
    ASWebAuthenticationSessionWebBrowserSessionManager.sharedManager
        .sessionHandler = self;
-@@ -1383,8 +1432,10 @@ - (void)observeValueForKeyPath:(NSString*)keyPath
+@@ -1383,8 +1444,10 @@ - (void)observeValueForKeyPath:(NSString*)keyPath
                               forKeyPath:@"activationPolicy"
                                  context:nullptr];
      _runningApplication = nil;
@@ -540,7 +559,7 @@ index 8bcc77c6b9..2526919cfb 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index bac0151e61..d9da443785 100644
+index bac0151e61..fb39cda85a 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -314,6 +314,7 @@
@@ -559,7 +578,16 @@ index bac0151e61..d9da443785 100644
  #include "ui/gfx/geometry/outsets.h"
  #include "ui/gfx/geometry/point.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -2038,6 +2040,12 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+@@ -398,6 +400,8 @@
+ 
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
++#include "chrome/browser/lifetime/application_lifetime_desktop.h"
++#include "chrome/browser/lifetime/browser_shutdown.h"
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #include "chrome/browser/ui/views/frame/immersive_mode_overlay_views_mac.h"
+ #include "components/remote_cocoa/app_shim/application_bridge.h"
+@@ -2038,6 +2042,12 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
  
    WebContentsObserver::Observe(new_contents);
  
@@ -572,7 +600,7 @@ index bac0151e61..d9da443785 100644
    // If |contents_web_view| already has the correct WebContents, we can save
    // some work.  This also prevents extra events from being reported by the
    // Visibility API under Windows, as ChangeWebContents will briefly hide
-@@ -2182,6 +2190,9 @@ void BrowserView::OnTabDetached(content::WebContents* contents,
+@@ -2182,6 +2192,9 @@ void BrowserView::OnTabDetached(content::WebContents* contents,
  
    // This is to unsubscribe the Window Management permission subscriber.
    window_management_subscription_.reset();
@@ -582,7 +610,7 @@ index bac0151e61..d9da443785 100644
  
    // We need to reset the current tab contents to null before it gets
    // freed. This is because the focus manager performs some operations
-@@ -2625,7 +2636,33 @@ void BrowserView::LinkOpeningFromGesture(
+@@ -2625,7 +2638,33 @@ void BrowserView::LinkOpeningFromGesture(
    link_opened_from_gesture_callbacks_.Notify(disposition);
  }
  
@@ -616,7 +644,7 @@ index bac0151e61..d9da443785 100644
    auto* const app_controller = web_app::AppBrowserController::From(browser());
    return app_controller && app_controller->AppUsesWindowControlsOverlay();
  }
-@@ -2649,8 +2686,10 @@ void BrowserView::UpdateWindowControlsOverlayEnabled() {
+@@ -2649,8 +2688,10 @@ void BrowserView::UpdateWindowControlsOverlayEnabled() {
    // action is required. See `UpdateWindowControlsOverlayAvailable()` for the
    // conditions under which WCO is available.
    auto* const app_controller = web_app::AppBrowserController::From(browser());
@@ -629,7 +657,7 @@ index bac0151e61..d9da443785 100644
  
    if (enabled == window_controls_overlay_enabled_) {
      return;
-@@ -2658,6 +2697,12 @@ void BrowserView::UpdateWindowControlsOverlayEnabled() {
+@@ -2658,6 +2699,12 @@ void BrowserView::UpdateWindowControlsOverlayEnabled() {
  
    window_controls_overlay_enabled_ = enabled;
  
@@ -642,7 +670,7 @@ index bac0151e61..d9da443785 100644
    // Clear the title-bar-area rect when window controls overlay is disabled.
    if (!window_controls_overlay_enabled_) {
      // The web contents can be null while the window is closing, but possibly
-@@ -3077,6 +3122,20 @@ void BrowserView::DidFinishNavigation(
+@@ -3077,6 +3124,20 @@ void BrowserView::DidFinishNavigation(
    }
  }
  
@@ -663,7 +691,7 @@ index bac0151e61..d9da443785 100644
  void BrowserView::TouchModeChanged() {
  #if BUILDFLAG(IS_CHROMEOS)
    if (ui::TouchUiController::Get()->touch_ui()) {
-@@ -4021,11 +4080,17 @@ views::View* BrowserView::GetInitiallyFocusedView() {
+@@ -4021,11 +4082,17 @@ views::View* BrowserView::GetInitiallyFocusedView() {
  }
  
  bool BrowserView::ShouldShowWindowTitle() const {
@@ -681,7 +709,7 @@ index bac0151e61..d9da443785 100644
  #if !BUILDFLAG(IS_CHROMEOS)
    if (GetIsWebAppType() && !GetSupportsTabStrip()) {
      return true;
-@@ -4608,8 +4673,11 @@ bool BrowserView::ShouldDescendIntoChildForEventHandling(
+@@ -4608,8 +4675,11 @@ bool BrowserView::ShouldDescendIntoChildForEventHandling(
    // mouse events that fall within the draggable region.
    web_app::AppBrowserController* controller =
        web_app::AppBrowserController::From(browser());
@@ -695,7 +723,7 @@ index bac0151e61..d9da443785 100644
      gfx::Point point_in_browser_view_coords(location);
      views::View::ConvertPointToTarget(GetWidget()->GetRootView(), this,
                                        &point_in_browser_view_coords);
-@@ -4622,7 +4690,7 @@ bool BrowserView::ShouldDescendIntoChildForEventHandling(
+@@ -4622,7 +4692,7 @@ bool BrowserView::ShouldDescendIntoChildForEventHandling(
  
      // Draggable regions should be ignored for clicks into any browser view's
      // owned widgets, for example alerts, permission prompts or find bar.
@@ -704,7 +732,53 @@ index bac0151e61..d9da443785 100644
                 point_in_contents_web_view_coords.x(),
                 point_in_contents_web_view_coords.y()) ||
             WidgetOwnedByAnchorContainsPoint(point_in_browser_view_coords);
-@@ -4866,15 +4934,18 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4676,6 +4746,45 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+     return views::CloseRequestResult::kCannotClose;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Under --moltskin-quit-on-last-window-close, closing the last non-DevTools
++  // Browser window via Red X or Cmd+W must enter Chromium's orderly quit path
++  // BEFORE tabs/window close. Setting IsTryingToQuit() only in OnBrowserClosed
++  // fires after SessionDataService::OnBrowserClosed (which spawns
++  // SessionDataDeleter with KeepAliveOrigin::SESSION_DATA_DELETER) and bypasses
++  // OnClosingAllBrowsers(true), ShutdownSessionServices(), and background-mode
++  // teardown. Posting CloseAllBrowsersAndQuit() avoids re-entrant
++  // Widget::Close() while preserving beforeunload dialogs and cancel semantics.
++  if (const auto* cmd = base::CommandLine::ForCurrentProcess();
++      cmd && cmd->HasSwitch("moltskin-quit-on-last-window-close") &&
++      !browser_shutdown::IsTryingToQuit() &&
++      browser_->GetType() != BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
++    bool has_other_open_browser = false;
++    if (auto* collection = GlobalBrowserCollection::GetInstance()) {
++      collection->ForEach(
++          [this, &has_other_open_browser](BrowserWindowInterface* other) {
++            if (other != browser_.get() && !other->IsDeleteScheduled() &&
++                other->GetType() !=
++                    BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
++              has_other_open_browser = true;
++            }
++            return !has_other_open_browser;
++          });
++    }
++    if (!has_other_open_browser) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce([]() {
++            if (browser_shutdown::IsTryingToQuit()) {
++              return;
++            }
++            chrome::OnClosingAllBrowsers(true);
++            chrome::CloseAllBrowsersAndQuit();
++          }));
++      return views::CloseRequestResult::kCannotClose;
++    }
++  }
++#endif
++
+   // Give beforeunload handlers, the user, or policy the chance to cancel the
+   // close before we hide the window below.
+   if (!UnloadController::From(browser_)->HandleBeforeClose()) {
+@@ -4866,15 +4975,18 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    // we're in an app defined draggable region so we can return `HTCAPTION`.
    web_app::AppBrowserController* controller =
        web_app::AppBrowserController::From(browser());

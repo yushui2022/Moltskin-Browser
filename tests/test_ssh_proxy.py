@@ -799,8 +799,8 @@ def test_ssh_api_crud_encryption_redaction_and_relay_guards(api_client, monkeypa
         assert "ssh_private_key" not in listed
         assert "ssh_passphrase" not in listed
 
-        # Reject using an SSH proxy as another proxy's relay_proxy_id
-        r_bad_relay = api_client.post(
+        # Allow using an SSH proxy as another proxy's relay_proxy_id (Issue #357)
+        r_ssh_relay = api_client.post(
             "/api/v1/proxies",
             json={
                 "name": "Landing",
@@ -811,10 +811,11 @@ def test_ssh_api_crud_encryption_redaction_and_relay_guards(api_client, monkeypa
                 "relay_proxy_id": proxy_id,
             },
         )
-        assert r_bad_relay.status_code == 422
-        err_body = r_bad_relay.json()
-        err_code = (err_body.get("error") or err_body.get("detail") or {}).get("code")
-        assert err_code == "INVALID_PROXY_RELAY_NODE"
+        assert r_ssh_relay.status_code == 201
+        landing_data = r_ssh_relay.json()["data"]
+        assert landing_data["relay_proxy_id"] == proxy_id
+        # Clean up landing so later key-edit assertions operate independently
+        assert api_client.delete(f"/api/v1/proxies/{landing_data['id']}").status_code == 200
 
         # Check saved key-auth SSH proxy end-to-end
         r_chk = api_client.post(f"/api/v1/proxies/{proxy_id}/check")
@@ -923,3 +924,450 @@ process.stdout.write(JSON.stringify(rows));
     assert (rows[1]["item"]["protocol"], rows[1]["item"]["port"]) == ("ssh", 2222)
     assert rows[2]["status"] == "invalid"
     assert "密码" in rows[2]["reason"]
+
+
+def test_proxy_over_ssh_tunnel_http_socks5_ssh_and_api_end_to_end(api_client, monkeypatch):
+    """Issue #357: real Local -> SSH Tunnel -> HTTP / SOCKS5 / SSH proxy chaining + fail-closed checks."""
+    import base64
+    import select
+    import struct
+    from moltskin.services.core import proxy_settings
+
+    def _pipe_sockets(s1: socket.socket, s2: socket.socket) -> None:
+        try:
+            while True:
+                rlist, _, _ = select.select([s1, s2], [], [], 5.0)
+                if not rlist:
+                    break
+                for src in rlist:
+                    dst = s2 if src is s1 else s1
+                    data = src.recv(65536)
+                    if not data:
+                        return
+                    dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (s1, s2):
+                try:
+                    s.close()
+                except OSError:
+                    pass
+
+    # 1. URL parsing & remote-SSH-to-loopback can_relay_target policy
+    parsed_ssh = proxy_settings.parse_relay_url("ssh://ops:pass123@203.0.113.10")
+    assert parsed_ssh is not None
+    assert (parsed_ssh["protocol"], parsed_ssh["host"], parsed_ssh["port"]) == ("ssh", "203.0.113.10", 22)
+    assert proxy_settings.validate_custom_relay_url("ssh://ops:pass123@203.0.113.10") == "ssh://ops:pass123@203.0.113.10:22"
+    with pytest.raises(ValueError, match="密码"):
+        proxy_settings.validate_custom_relay_url("ssh://ops@203.0.113.10:22")
+    # Remote SSH jump host may safely forward to a proxy listening on its own loopback / VPC
+    assert proxy_settings.can_relay_target("127.0.0.1", 3128, "ssh://ops:pw@203.0.113.10:22") is True
+    assert proxy_settings.can_relay_target("10.0.0.5", 1080, "ssh://ops:pw@203.0.113.10:22") is True
+    # Local HTTP proxy still blocks loopback target when allow_local=False; self-loop always blocked
+    assert proxy_settings.can_relay_target("127.0.0.1", 3128, "http://127.0.0.1:7897") is False
+    assert proxy_settings.can_relay_target("203.0.113.10", 22, "ssh://ops:pw@203.0.113.10:22") is False
+
+    # 2. Target HTTP probe server
+    probe_hits: list[str] = []
+
+    class _ProbeHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            probe_hits.append(self.path)
+            body = json.dumps({
+                "ip": "198.51.100.77",
+                "country": "JP",
+                "timezone": "Asia/Tokyo",
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    probe_srv = HTTPServer(("127.0.0.1", 0), _ProbeHandler)
+    probe_port = probe_srv.server_address[1]
+    threading.Thread(target=probe_srv.serve_forever, daemon=True).start()
+
+    # 3. Authenticated HTTP landing proxy (supports absolute-URI GET + CONNECT)
+    http_proxy_hits = 0
+
+    class _AuthHttpProxy(BaseHTTPRequestHandler):
+        def _check_auth(self) -> bool:
+            expected = "Basic " + base64.b64encode(b"huser:hpass").decode("ascii")
+            return self.headers.get("Proxy-Authorization") == expected
+
+        def do_GET(self):
+            nonlocal http_proxy_hits
+            if not self._check_auth():
+                self.send_response(407)
+                self.send_header("Proxy-Authenticate", 'Basic realm="test"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            http_proxy_hits += 1
+            resp = httpx.get(self.path, timeout=5.0, trust_env=False)
+            self.send_response(resp.status_code)
+            self.send_header("Content-Type", resp.headers.get("content-type", "application/json"))
+            self.send_header("Content-Length", str(len(resp.content)))
+            self.end_headers()
+            self.wfile.write(resp.content)
+
+        def do_CONNECT(self):
+            nonlocal http_proxy_hits
+            if not self._check_auth():
+                self.send_response(407)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            http_proxy_hits += 1
+            host, _, port_s = self.path.rpartition(":")
+            upstream = socket.create_connection((host, int(port_s)), timeout=5.0)
+            self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            self.wfile.flush()
+            _pipe_sockets(self.connection, upstream)
+
+        def log_message(self, *args):
+            pass
+
+    http_proxy_srv = HTTPServer(("127.0.0.1", 0), _AuthHttpProxy)
+    http_proxy_port = http_proxy_srv.server_address[1]
+    threading.Thread(target=http_proxy_srv.serve_forever, daemon=True).start()
+
+    # 4. Authenticated SOCKS5 landing proxy
+    socks5_hits = 0
+    socks5_stop = threading.Event()
+    socks5_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    socks5_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    socks5_sock.bind(("127.0.0.1", 0))
+    socks5_port = socks5_sock.getsockname()[1]
+    socks5_sock.listen(16)
+    socks5_sock.settimeout(0.2)
+
+    def _serve_socks5():
+        nonlocal socks5_hits
+
+        def _handle(conn: socket.socket):
+            nonlocal socks5_hits
+            try:
+                conn.settimeout(5.0)
+                hdr = conn.recv(2)
+                if len(hdr) < 2 or hdr[0] != 5:
+                    return
+                methods = conn.recv(hdr[1])
+                if 2 not in methods:
+                    conn.sendall(b"\x05\xff")
+                    return
+                conn.sendall(b"\x05\x02")
+                ver = conn.recv(1)
+                if ver != b"\x01":
+                    return
+                ulen = conn.recv(1)[0]
+                u = conn.recv(ulen).decode("utf-8")
+                plen = conn.recv(1)[0]
+                p = conn.recv(plen).decode("utf-8")
+                if (u, p) != ("suser", "spass"):
+                    conn.sendall(b"\x01\x01")
+                    return
+                conn.sendall(b"\x01\x00")
+                req = conn.recv(4)
+                atyp = req[3]
+                if atyp == 1:
+                    dst_host = socket.inet_ntoa(conn.recv(4))
+                elif atyp == 3:
+                    dlen = conn.recv(1)[0]
+                    dst_host = conn.recv(dlen).decode("utf-8")
+                else:
+                    conn.sendall(b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00")
+                    return
+                dst_port = struct.unpack("!H", conn.recv(2))[0]
+                upstream = socket.create_connection((dst_host, dst_port), timeout=5.0)
+                socks5_hits += 1
+                conn.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                _pipe_sockets(conn, upstream)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        while not socks5_stop.is_set():
+            try:
+                c, _ = socks5_sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=_handle, args=(c,), daemon=True).start()
+
+    threading.Thread(target=_serve_socks5, daemon=True).start()
+
+    # 5. In-process SSH jump server (supports BOTH password and encrypted Ed25519 key)
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    pub_openssh = client_key.export_public_key("openssh").decode("utf-8")
+    enc_pem = client_key.export_private_key("openssh", passphrase="jump-pp").decode("utf-8")
+
+    ssh_jump = _LoopbackSshServer(
+        expected_user="jumpuser",
+        expected_password="jumppass",
+        authorized_pubkeys=[pub_openssh],
+    ).start()
+
+    # Second SSH server for 2-hop SSH -> SSH test
+    ssh_exit = _LoopbackSshServer(
+        expected_user="exituser",
+        expected_password="exitpass",
+    ).start()
+
+    # Disabled-forwarding SSH server for fail-closed verification
+    ssh_nofwd = _LoopbackSshServer(
+        expected_user="nofwd",
+        expected_password="pw",
+        allow_forwarding=False,
+    ).start()
+
+    try:
+        # Case A: ProxyBridge Local -> SSH Tunnel (password relay_url) -> Auth HTTP Proxy -> Target
+        bridge_http = proxy_bridge.ProxyBridge(
+            {
+                "protocol": "http",
+                "host": "127.0.0.1",
+                "port": http_proxy_port,
+                "username": "huser",
+                "password": "hpass",
+            },
+            relay_mode="always",
+            relay_url=f"ssh://jumpuser:jumppass@127.0.0.1:{ssh_jump.port}",
+            allow_local_relay=True,
+        ).start()
+        try:
+            with httpx.Client(proxy=bridge_http.url, timeout=8.0, trust_env=False) as client:
+                r1 = client.get(f"http://127.0.0.1:{probe_port}/over-ssh-http-1")
+                r2 = client.get(f"http://127.0.0.1:{probe_port}/over-ssh-http-2")
+                assert r1.status_code == 200 and r1.json()["ip"] == "198.51.100.77"
+                assert r2.status_code == 200 and r2.json()["ip"] == "198.51.100.77"
+            assert bridge_http.used_relay is True
+            assert http_proxy_hits >= 2
+            assert ("127.0.0.1", http_proxy_port) in ssh_jump.forwarded_targets
+            # Multiplexed: 2 requests reused 1 SSH jump connection
+            assert ssh_jump.connection_count == 1
+        finally:
+            bridge_http.close()
+
+        # Case B: ProxyBridge Local -> SSH Tunnel (Ed25519 key+passphrase relay_config) -> Auth SOCKS5 -> Target
+        bridge_socks = proxy_bridge.ProxyBridge(
+            {
+                "protocol": "socks5",
+                "host": "127.0.0.1",
+                "port": socks5_port,
+                "username": "suser",
+                "password": "spass",
+            },
+            relay_mode="always",
+            relay_config={
+                "protocol": "ssh",
+                "host": "127.0.0.1",
+                "port": ssh_jump.port,
+                "username": "jumpuser",
+                "password": None,
+                "ssh_private_key": enc_pem,
+                "ssh_passphrase": "jump-pp",
+                "url": f"ssh://127.0.0.1:{ssh_jump.port}",
+            },
+            allow_local_relay=True,
+        ).start()
+        try:
+            with httpx.Client(proxy=bridge_socks.url, timeout=8.0, trust_env=False) as client:
+                r = client.get(f"http://127.0.0.1:{probe_port}/over-ssh-socks5")
+                assert r.status_code == 200 and r.json()["ip"] == "198.51.100.77"
+            assert bridge_socks.used_relay is True
+            assert socks5_hits >= 1
+            assert ("127.0.0.1", socks5_port) in ssh_jump.forwarded_targets
+            assert "publickey" in ssh_jump.auth_methods
+        finally:
+            bridge_socks.close()
+
+        # Case C: 2-hop SSH Jump -> Target SSH Exit -> Target HTTP
+        bridge_ssh2 = proxy_bridge.ProxyBridge(
+            {
+                "protocol": "ssh",
+                "host": "127.0.0.1",
+                "port": ssh_exit.port,
+                "username": "exituser",
+                "password": "exitpass",
+            },
+            relay_mode="always",
+            relay_url=f"ssh://jumpuser:jumppass@127.0.0.1:{ssh_jump.port}",
+            allow_local_relay=True,
+        ).start()
+        try:
+            with httpx.Client(proxy=bridge_ssh2.url, timeout=8.0, trust_env=False) as client:
+                r = client.get(f"http://127.0.0.1:{probe_port}/over-ssh-ssh")
+                assert r.status_code == 200 and r.json()["ip"] == "198.51.100.77"
+            assert bridge_ssh2.used_relay is True
+            assert ("127.0.0.1", ssh_exit.port) in ssh_jump.forwarded_targets
+            assert ("127.0.0.1", probe_port) in ssh_exit.forwarded_targets
+        finally:
+            bridge_ssh2.close()
+
+        # Case D: Fail-closed when SSH relay auth fails or AllowTcpForwarding is disabled (must NOT hit SOCKS5 directly)
+        prev_socks_hits = socks5_hits
+        bridge_fail_auth = proxy_bridge.ProxyBridge(
+            {
+                "protocol": "socks5",
+                "host": "127.0.0.1",
+                "port": socks5_port,
+                "username": "suser",
+                "password": "spass",
+            },
+            relay_mode="always",
+            relay_url=f"ssh://jumpuser:WRONGPASS@127.0.0.1:{ssh_jump.port}",
+            allow_local_relay=True,
+        ).start()
+        try:
+            with httpx.Client(proxy=bridge_fail_auth.url, timeout=6.0, trust_env=False) as client:
+                resp = client.get(f"http://127.0.0.1:{probe_port}/must-fail-auth")
+                assert resp.status_code == 502
+            assert bridge_fail_auth.last_error and "前置 SSH 隧道认证失败" in bridge_fail_auth.last_error
+            assert socks5_hits == prev_socks_hits
+        finally:
+            bridge_fail_auth.close()
+
+        bridge_nofwd = proxy_bridge.ProxyBridge(
+            {
+                "protocol": "socks5",
+                "host": "127.0.0.1",
+                "port": socks5_port,
+                "username": "suser",
+                "password": "spass",
+            },
+            relay_mode="always",
+            relay_url=f"ssh://nofwd:pw@127.0.0.1:{ssh_nofwd.port}",
+            allow_local_relay=True,
+        ).start()
+        try:
+            with httpx.Client(proxy=bridge_nofwd.url, timeout=6.0, trust_env=False) as client:
+                resp = client.get(f"http://127.0.0.1:{probe_port}/must-fail-nofwd")
+                assert resp.status_code == 502
+            assert bridge_nofwd.last_error and "AllowTcpForwarding" in bridge_nofwd.last_error
+            assert socks5_hits == prev_socks_hits
+        finally:
+            bridge_nofwd.close()
+
+        # Case E: Full API CRUD + /api/v1/proxies/{id}/check + /api/v1/proxies/preproxy/probe with key-auth SSH relay_proxy_id
+        monkeypatch.setattr(proxy_checker, "_probe_urls_for_channel", lambda ch=None: [f"http://127.0.0.1:{probe_port}/api-check"])
+        monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: None)
+        orig_check = proxy_checker.check_proxy
+
+        def _check_allow_local(*args, **kwargs):
+            kwargs.setdefault("allow_local_relay", True)
+            return orig_check(*args, **kwargs)
+
+        monkeypatch.setattr(proxy_checker, "check_proxy", _check_allow_local)
+
+        ssh_node = api_client.post(
+            "/api/v1/proxies",
+            json={
+                "name": "JP Jump SSH Key",
+                "protocol": "ssh",
+                "host": "127.0.0.1",
+                "port": ssh_jump.port,
+                "username": "jumpuser",
+                "ssh_private_key": enc_pem,
+                "ssh_passphrase": "jump-pp",
+                "relay_mode": "off",
+            },
+        ).raise_for_status().json()["data"]
+
+        socks_landing = api_client.post(
+            "/api/v1/proxies",
+            json={
+                "name": "SOCKS5 over SSH",
+                "protocol": "socks5",
+                "host": "127.0.0.1",
+                "port": socks5_port,
+                "username": "suser",
+                "password": "spass",
+                "relay_mode": "always",
+                "relay_proxy_id": ssh_node["id"],
+            },
+        ).raise_for_status().json()["data"]
+        assert socks_landing["relay_proxy_id"] == ssh_node["id"]
+
+        r_check = api_client.post(f"/api/v1/proxies/{socks_landing['id']}/check").raise_for_status().json()["data"]
+        assert r_check["status"] in ("ok", "slow")
+        assert r_check["exit_ip"] == "198.51.100.77"
+        assert r_check["via_system_proxy"] is True
+        assert r_check["system_proxy"] == f"ssh://127.0.0.1:{ssh_jump.port}"
+
+        # Probe standalone ssh:// preproxy URL via /api/v1/proxies/preproxy/probe
+        r_preprobe = api_client.post(
+            "/api/v1/proxies/preproxy/probe",
+            json={"relay_url": f"ssh://jumpuser:jumppass@127.0.0.1:{ssh_jump.port}"},
+        ).raise_for_status().json()["data"]
+        assert r_preprobe["status"] in ("ok", "slow")
+        assert r_preprobe["exit_ip"] == "198.51.100.77"
+        assert r_preprobe["relay_url"] == f"ssh://127.0.0.1:{ssh_jump.port}"
+    finally:
+        socks5_stop.set()
+        try:
+            socks5_sock.close()
+        except OSError:
+            pass
+        http_proxy_srv.shutdown()
+        http_proxy_srv.server_close()
+        probe_srv.shutdown()
+        probe_srv.server_close()
+        ssh_jump.close()
+        ssh_exit.close()
+        ssh_nofwd.close()
+
+
+def test_socks5_tls_over_ssh_tunnel_real_tls_handshake(tmp_path: Path, monkeypatch):
+    """Issue #357: real Local -> SSH Tunnel -> SOCKS5-TLS proxy (verifies wrap_stream_with_tls)."""
+    import ssl
+    from tests.test_socks5_tls_proxy import _LoopbackTlsSocks5Server, _generate_localhost_cert
+
+    cert_path, key_path = _generate_localhost_cert(tmp_path)
+    client_ctx = ssl.create_default_context(cafile=str(cert_path))
+    monkeypatch.setattr(proxy_bridge.ssl, "create_default_context", lambda *a, **kw: client_ctx)
+
+    probe_srv, probe_url = _start_probe_http_server({"ip": "198.51.100.88", "country": "DE"})
+    tls_socks = _LoopbackTlsSocks5Server(
+        cert_path, key_path, expected_user="tlsuser", expected_pass="tlspass"
+    ).start()
+    ssh_jump = _LoopbackSshServer(expected_user="jump", expected_password="pw").start()
+    try:
+        bridge = proxy_bridge.ProxyBridge(
+            {
+                "protocol": "socks5-tls",
+                "host": "127.0.0.1",
+                "port": tls_socks.port,
+                "username": "tlsuser",
+                "password": "tlspass",
+            },
+            relay_mode="always",
+            relay_url=f"ssh://jump:pw@127.0.0.1:{ssh_jump.port}",
+            allow_local_relay=True,
+        ).start()
+        try:
+            with httpx.Client(proxy=bridge.url, timeout=8.0, trust_env=False) as client:
+                r = client.get(probe_url)
+                assert r.status_code == 200
+                assert r.json()["ip"] == "198.51.100.88"
+            assert bridge.used_relay is True
+            assert ("127.0.0.1", tls_socks.port) in ssh_jump.forwarded_targets
+            assert tls_socks.tls_handshakes >= 1
+            assert tls_socks.authed_requests >= 1
+        finally:
+            bridge.close()
+    finally:
+        tls_socks.close()
+        ssh_jump.close()
+        probe_srv.shutdown()
+        probe_srv.server_close()

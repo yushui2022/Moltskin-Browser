@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import lru_cache
 import hashlib
 import json
 import math
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,7 +24,7 @@ from moltskin._chromium.native import (
     FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_FACTORY_ONLY_CAPABILITY, SPEECH_VOICES_CAPABILITY,
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
     WEBDRIVER_CAPABILITY, WEBGL_DEBUG_INFO_CAPABILITY, WEBGL_GPU_FAMILIES_CAPABILITY, WEBGL_INFO_CAPABILITY, WEBGL_PARAMS_CAPABILITY,
-    BRAND_CAPABILITY, HARDWARE_PROFILE_CAPABILITY, WEBGPU_CAPABILITY, WEBRTC_IP_CAPABILITY, WEBRTC_IPV6_RELAY_CAPABILITY,
+    BRAND_CAPABILITY, HARDWARE_PROFILE_CAPABILITY, MEDIA_DEVICES_CAPABILITY, WEBGPU_CAPABILITY, WEBRTC_IP_CAPABILITY, WEBRTC_IPV6_RELAY_CAPABILITY,
     check_access_policies, chromium_owns_directory, cleanup_stale_chromium_lock, resolve_build, resolve_cross_os_fonts_dir,
 )
 from moltskin._chromium import macos_bundle
@@ -56,6 +58,103 @@ def _platform_family(chromium_platform: str) -> str:
     if chromium_platform:
         return chromium_platform.split(":", 1)[0]
     return _host_platform_family()
+
+
+_MACOS_DESKTOP_SCREEN_DIMS = frozenset({
+    "1920x1080",
+    "2304x1296",
+    "2560x1440",
+    "3008x1692",
+    "3840x2160",
+})
+_MACOS_LAPTOP_SCREEN_DIMS = frozenset({
+    "1280x800",
+    "1280x832",
+    "1352x878",
+    "1440x900",
+    "1470x956",
+    "1496x967",
+    "1512x982",
+    "1680x1050",
+    "1710x1112",
+    "1728x1117",
+    "1800x1169",
+    "2048x1280",
+})
+_DESKTOP_ONLY_SCREEN_DIMS = frozenset({
+    "2560x1440",
+    "3008x1692",
+    "3840x2160",
+})
+
+
+@lru_cache(maxsize=1)
+def _host_macos_is_desktop() -> bool:
+    """Return True on desktop Macs (Mac mini / Mac Studio / iMac / Mac Pro) without InternalBattery."""
+    if _host_platform_family() != "macos":
+        return False
+    try:
+        res = subprocess.run(
+            ["pmset", "-g", "batt"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return "InternalBattery" not in res.stdout
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+def _screen_dimensions_token(chromium_screen: str) -> str:
+    if not chromium_screen:
+        return ""
+    base = chromium_screen.split("|", 1)[0].split("@", 1)[0]
+    parts = base.split("x")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{parts[0]}x{parts[1]}"
+    return ""
+
+
+def _infer_media_devices_chassis(
+    target_family: str,
+    chromium_screen: str,
+    *,
+    cross_os: bool,
+) -> str:
+    if target_family in ("android", "ios"):
+        return "mobile"
+    dims = _screen_dimensions_token(chromium_screen)
+    if target_family == "macos":
+        if dims in _MACOS_LAPTOP_SCREEN_DIMS:
+            return "laptop"
+        if dims in _MACOS_DESKTOP_SCREEN_DIMS:
+            return "desktop"
+        if not cross_os and _host_platform_family() == "macos":
+            return "desktop" if _host_macos_is_desktop() else "laptop"
+        return "laptop"
+    if dims in _DESKTOP_ONLY_SCREEN_DIMS:
+        return "desktop"
+    return "laptop"
+
+
+def resolve_media_devices_arg(
+    *,
+    target_family: str,
+    cross_os: bool,
+    chromium_screen: str = "",
+    canvas_noise_seed: int = 0,
+    audio_noise_seed: int = 0,
+    client_rects_noise_seed: int = 0,
+) -> str:
+    """Return ``native`` for same-OS zero-noise stealth profiles, else ``virtual:<chassis>``."""
+    has_noise = bool(canvas_noise_seed or audio_noise_seed or client_rects_noise_seed)
+    if not cross_os and not has_noise:
+        return "native"
+    chassis = _infer_media_devices_chassis(target_family, chromium_screen, cross_os=cross_os)
+    return f"virtual:{chassis}"
 
 
 # These options must be handled consistently by the editor, pinned-build
@@ -492,6 +591,16 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         effective_hardware_seed = _noise_seed("hardware", profile_dir.name)
     if effective_hardware_seed and HARDWARE_PROFILE_CAPABILITY in capabilities:
         args.append(f"--moltskin-hardware-seed={effective_hardware_seed}")
+    if effective_hardware_seed and MEDIA_DEVICES_CAPABILITY in capabilities:
+        media_devices_mode = resolve_media_devices_arg(
+            target_family=target_family,
+            cross_os=cross_os,
+            chromium_screen=chromium_screen,
+            canvas_noise_seed=canvas_noise_seed,
+            audio_noise_seed=audio_noise_seed,
+            client_rects_noise_seed=client_rects_noise_seed,
+        )
+        args.append(f"--{MEDIA_DEVICES_CAPABILITY}={media_devices_mode}")
     if canvas_readback == "blocked":
         args.append("--" + CANVAS_READBACK_SWITCH)
     if webgl_debug_info == "blocked":

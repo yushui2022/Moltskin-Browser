@@ -171,3 +171,88 @@ def test_profile_migration_adds_current_columns_and_upgrades_checks(api):
         "startup_page": "restore",
     })
     assert created.status_code == 201, created.text
+
+
+def test_profile_list_not_contains_excludes_matches_across_all_search_columns(api):
+    grp_hit = api.post("/api/v1/groups", json={"name": "grp-203.0.113"}).raise_for_status().json()["data"]["id"]
+    grp_safe = api.post("/api/v1/groups", json={"name": "grp-safe"}).raise_for_status().json()["data"]["id"]
+    px_hit = api.post(
+        "/api/v1/proxies", json={"name": "px-hit", "host": "proxy1.invalid", "port": 8080}
+    ).raise_for_status().json()["data"]["id"]
+    px_safe = api.post(
+        "/api/v1/proxies", json={"name": "px-safe", "host": "proxy2.invalid", "port": 8080}
+    ).raise_for_status().json()["data"]["id"]
+    with db.session() as conn:
+        conn.execute("UPDATE proxies SET exit_ip='203.0.113.42' WHERE id=?", (px_hit,))
+        conn.execute("UPDATE proxies SET exit_ip='198.51.100.10' WHERE id=?", (px_safe,))
+
+    by_name = api.post("/api/v1/profiles", json={"name": "env-name-203.0.113"}).raise_for_status().json()["data"]
+    by_remark = api.post(
+        "/api/v1/profiles", json={"name": "env-remark-only", "remark": "note 203.0.113"}
+    ).raise_for_status().json()["data"]
+    by_proxy = api.post(
+        "/api/v1/profiles", json={"name": "env-proxy-only", "proxy_id": px_hit}
+    ).raise_for_status().json()["data"]
+    by_group = api.post(
+        "/api/v1/profiles", json={"name": "env-group-only", "group_id": grp_hit}
+    ).raise_for_status().json()["data"]
+    clean_plain = api.post("/api/v1/profiles", json={"name": "env-clean-alpha"}).raise_for_status().json()["data"]
+    clean_linked = api.post(
+        "/api/v1/profiles",
+        json={"name": "env-clean-beta", "group_id": grp_safe, "proxy_id": px_safe, "remark": "clean"},
+    ).raise_for_status().json()["data"]
+
+    expected_clean_ids = [clean_plain["id"], clean_linked["id"]]
+    expected_hit_ids = {by_name["id"], by_remark["id"], by_proxy["id"], by_group["id"]}
+    all_six_ids = expected_hit_ids | set(expected_clean_ids)
+
+    # Positive all-field search hits the 4 matching profiles.
+    pos = api.get(
+        "/api/v1/profiles", params={"q": "203.0.113", "field": "all", "op": "contains"}
+    ).raise_for_status().json()["data"]
+    assert pos["total"] == 4
+    assert {item["id"] for item in pos["items"]} == expected_hit_ids
+
+    # All-field `not_contains` (explicit `field=all` and default `field`) excludes matches in any column
+    # across full, `identity_only`, and `status_only` modes.
+    for base_params in (
+        {"q": "203.0.113", "field": "all", "op": "not_contains", "sort": "name", "order": "asc"},
+        {"q": "203.0.113", "op": "not_contains", "sort": "name", "order": "asc"},
+    ):
+        for mode_params in ({}, {"identity_only": True}, {"status_only": True}):
+            res = api.get("/api/v1/profiles", params={**base_params, **mode_params}).raise_for_status().json()["data"]
+            assert res["total"] == 2, (base_params, mode_params, res)
+            assert [item["id"] for item in res["items"]] == expected_clean_ids
+
+    # Pagination with `page_size=1` keeps `total` and per-page `items` consistent.
+    p1 = api.get(
+        "/api/v1/profiles",
+        params={"q": "203.0.113", "field": "all", "op": "not_contains", "sort": "name", "order": "asc", "page": 1, "page_size": 1},
+    ).raise_for_status().json()["data"]
+    p2 = api.get(
+        "/api/v1/profiles",
+        params={"q": "203.0.113", "field": "all", "op": "not_contains", "sort": "name", "order": "asc", "page": 2, "page_size": 1},
+    ).raise_for_status().json()["data"]
+    assert (p1["total"], [i["id"] for i in p1["items"]]) == (2, [clean_plain["id"]])
+    assert (p2["total"], [i["id"] for i in p2["items"]]) == (2, [clean_linked["id"]])
+
+    # None match keyword -> all 6 profiles survive.
+    none_hit = api.get(
+        "/api/v1/profiles", params={"q": "no-such-needle", "field": "all", "op": "not_contains"}
+    ).raise_for_status().json()["data"]
+    assert none_hit["total"] == 6
+    assert {item["id"] for item in none_hit["items"]} == all_six_ids
+
+    # Every profile matches `env-` -> 0 profiles survive across all modes.
+    for mode_params in ({}, {"identity_only": True}, {"status_only": True}):
+        all_hit = api.get(
+            "/api/v1/profiles", params={"q": "env-", "field": "all", "op": "not_contains", **mode_params}
+        ).raise_for_status().json()["data"]
+        assert all_hit["total"] == 0 and all_hit["items"] == []
+
+    # Single-column `not_contains` still scopes strictly to that column.
+    name_only = api.get(
+        "/api/v1/profiles", params={"q": "203.0.113", "field": "name", "op": "not_contains"}
+    ).raise_for_status().json()["data"]
+    assert name_only["total"] == 5
+    assert {item["id"] for item in name_only["items"]} == (all_six_ids - {by_name["id"]})

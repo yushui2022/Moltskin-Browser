@@ -262,29 +262,43 @@ index 4083c0f99f..4265f6d1af 100644
        !current_result_->get_position()->is_precise) {
      current_result_->get_position()->heading = mojom::kBadHeading;
 diff --git a/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc b/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc
-index c0dceff85c..2fe5ea21d8 100644
+index c0dceff85c..5b3c6418ee 100644
 --- a/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc
 +++ b/third_party/blink/renderer/modules/audio_output_devices/html_media_element_audio_output_device.cc
 @@ -8,6 +8,7 @@
  #include <utility>
  
  #include "base/functional/callback_helpers.h"
-+#include "third_party/blink/public/common/moltskin_hardware.h"
++#include "third_party/blink/public/common/moltskin_media_devices.h"
  #include "third_party/blink/public/platform/task_type.h"
  #include "third_party/blink/public/platform/web_set_sink_id_callbacks.h"
  #include "third_party/blink/public/web/modules/media/audio/audio_device_factory.h"
-@@ -114,11 +115,19 @@ void SetSinkIdResolver::Start() {
+@@ -27,6 +28,20 @@ namespace blink {
+ 
+ namespace {
+ 
++String ResolveMoltskinSinkId(const String& sink_id) {
++  const MoltskinMediaDeviceProfile profile = GetMoltskinMediaDeviceProfile();
++  if (!profile.enabled) {
++    return sink_id;
++  }
++  const String virtual_out_id =
++      String::FromUtf8(std::string_view(profile.audio_out_id));
++  if (sink_id == virtual_out_id ||
++      (profile.has_communications && sink_id == "communications")) {
++    return String();
++  }
++  return sink_id;
++}
++
+ DOMException* ToException(WebSetSinkIdError error) {
+   switch (error) {
+     case WebSetSinkIdError::kNotFound:
+@@ -114,11 +129,12 @@ void SetSinkIdResolver::Start() {
  void SetSinkIdResolver::DoSetSinkId() {
    auto set_sink_id_completion_callback =
        BindOnce(&SetSinkIdResolver::OnSetSinkIdComplete, WrapPersistent(this));
-+  String resolved_sink_id = sink_id_;
-+  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
-+      hardware_seed != 0 &&
-+      resolved_sink_id ==
-+          String::FromUtf8(std::string_view(
-+              GetMoltskinHardwareHexId(hardware_seed, 0xC03U)))) {
-+    resolved_sink_id = String();
-+  }
++  String resolved_sink_id = ResolveMoltskinSinkId(sink_id_);
    WebMediaPlayer* web_media_player = element_->GetWebMediaPlayer();
    if (web_media_player) {
      if (web_media_player->SetSinkId(
@@ -295,7 +309,7 @@ index c0dceff85c..2fe5ea21d8 100644
      }
      return;
    }
-@@ -132,12 +141,13 @@ void SetSinkIdResolver::DoSetSinkId() {
+@@ -132,12 +148,13 @@ void SetSinkIdResolver::DoSetSinkId() {
    if (WebLocalFrameImpl* web_frame = WebLocalFrameImpl::FromFrame(
            To<LocalDOMWindow>(context)->GetFrame())) {
      std::optional<media::OutputDeviceStatus> status =
@@ -311,18 +325,11 @@ index c0dceff85c..2fe5ea21d8 100644
                     .device_status();
      }
      std::move(ConvertToOutputDeviceStatusCB(
-@@ -222,9 +232,17 @@ void HTMLMediaElementAudioOutputDevice::SetSinkId(const String& sink_id) {
+@@ -222,9 +239,10 @@ void HTMLMediaElementAudioOutputDevice::SetSinkId(const String& sink_id) {
      return;
  
    sink_id_ = sink_id;
-+  String resolved_sink_id = sink_id_;
-+  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
-+      hardware_seed != 0 &&
-+      resolved_sink_id ==
-+          String::FromUtf8(std::string_view(
-+              GetMoltskinHardwareHexId(hardware_seed, 0xC03U)))) {
-+    resolved_sink_id = String();
-+  }
++  String resolved_sink_id = ResolveMoltskinSinkId(sink_id_);
  
 -  if (web_media_player->SetSinkId(sink_id_, base::DoNothing()))
 -    html_media_element->DidAudioOutputSinkChanged(sink_id_);
@@ -331,100 +338,299 @@ index c0dceff85c..2fe5ea21d8 100644
  }
  
  void HTMLMediaElementAudioOutputDevice::Trace(Visitor* visitor) const {
+diff --git a/third_party/blink/renderer/modules/mediastream/media_constraints.h b/third_party/blink/renderer/modules/mediastream/media_constraints.h
+index 1e64a17dfb..d047e07fcc 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_constraints.h
++++ b/third_party/blink/renderer/modules/mediastream/media_constraints.h
+@@ -337,6 +337,10 @@ struct MediaTrackConstraintSetPlatform {
+   BooleanConstraint restrict_own_audio;
+   StringConstraint group_id;
+   StringConstraint display_surface;
++  // Records the virtual media deviceId selected by a Moltskin constraint remap
++  // so MediaStreamTrackImpl::getSettings()/getCapabilities()/label() stay
++  // aligned with enumerateDevices().
++  String moltskin_virtual_device_id;
+ 
+   // W3C Image Capture
+   DoubleConstraint exposure_compensation;
 diff --git a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
-index d3d11f398e..3f25cc5e1d 100644
+index d3d11f398e..a496550819 100644
 --- a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
 +++ b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
 @@ -32,6 +32,7 @@
  
  #include "base/notreached.h"
  #include "build/build_config.h"
-+#include "third_party/blink/public/common/moltskin_hardware.h"
++#include "third_party/blink/public/common/moltskin_media_devices.h"
  #include "third_party/blink/public/platform/web_string.h"
  #include "third_party/blink/renderer/bindings/core/v8/dictionary.h"
  #include "third_party/blink/renderer/bindings/core/v8/v8_union_boolean_string.h"
-@@ -629,6 +630,27 @@ bool ValidateAndCopyConstraintSet(
-             constraint_buffer.device_id, error_message)) {
-       return false;
-     }
-+    if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
-+        hardware_seed != 0) {
-+      const String audio_in_id = String::FromUtf8(
-+          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xA01U)));
-+      const String video_in_id = String::FromUtf8(
-+          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xB02U)));
-+      auto matches_virtual_id = [&](const Vector<String>& values) {
-+        for (const String& val : values) {
-+          if (val == audio_in_id || val == video_in_id) {
-+            return true;
-+          }
+@@ -218,20 +219,114 @@ static void ParseOldStyleNames(
+   }
+ }
+ 
++static void RemapMoltskinMediaConstraints(
++    MediaTrackConstraintSetPlatform& constraint_buffer,
++    std::optional<mojom::MediaDeviceType> device_type) {
++  if (!device_type.has_value()) {
++    return;
++  }
++  const MoltskinMediaDeviceProfile profile = GetMoltskinMediaDeviceProfile();
++  if (!profile.enabled) {
++    return;
++  }
++
++  auto match_virtual_device_id =
++      [&](const Vector<String>& values) -> std::optional<String> {
++    if (*device_type == mojom::MediaDeviceType::kMediaAudioInput) {
++      const String audio_in_id =
++          String::FromUtf8(std::string_view(profile.audio_in_id));
++      for (const String& val : values) {
++        if (val == audio_in_id) {
++          return audio_in_id;
 +        }
-+        return false;
-+      };
-+      if ((constraint_buffer.device_id.HasExact() &&
-+           matches_virtual_id(constraint_buffer.device_id.Exact())) ||
-+          (constraint_buffer.device_id.HasIdeal() &&
-+           matches_virtual_id(constraint_buffer.device_id.Ideal()))) {
-+        constraint_buffer.device_id.ResetToUnconstrained();
++        if (profile.has_default_audio && val == "default") {
++          return String::FromLiteral<"default">();
++        }
++        if (profile.has_communications && val == "communications") {
++          return String::FromLiteral<"communications">();
++        }
++      }
++      return std::nullopt;
++    }
++    if (*device_type == mojom::MediaDeviceType::kMediaVideoInput) {
++      const String video_in_id =
++          String::FromUtf8(std::string_view(profile.video_in_id));
++      for (const String& val : values) {
++        if (val == video_in_id) {
++          return video_in_id;
++        }
++      }
++      return std::nullopt;
++    }
++    return std::nullopt;
++  };
++
++  auto match_virtual_group_id = [&](const Vector<String>& values) -> bool {
++    String expected_group;
++    if (*device_type == mojom::MediaDeviceType::kMediaAudioInput) {
++      expected_group =
++          String::FromUtf8(std::string_view(profile.audio_group_id));
++    } else if (*device_type == mojom::MediaDeviceType::kMediaVideoInput) {
++      expected_group =
++          String::FromUtf8(std::string_view(profile.video_group_id));
++    } else {
++      return false;
++    }
++    for (const String& val : values) {
++      if (val == expected_group) {
++        return true;
 +      }
 +    }
-   }
- 
-   if (constraints_in->hasGroupId()) {
-@@ -637,6 +659,27 @@ bool ValidateAndCopyConstraintSet(
-             constraint_buffer.group_id, error_message)) {
-       return false;
-     }
-+    if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
-+        hardware_seed != 0) {
-+      const String audio_group_id = String::FromUtf8(
-+          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xD04U)));
-+      const String video_group_id = String::FromUtf8(
-+          std::string_view(GetMoltskinHardwareHexId(hardware_seed, 0xE05U)));
-+      auto matches_virtual_group = [&](const Vector<String>& values) {
-+        for (const String& val : values) {
-+          if (val == audio_group_id || val == video_group_id) {
-+            return true;
-+          }
-+        }
-+        return false;
-+      };
-+      if ((constraint_buffer.group_id.HasExact() &&
-+           matches_virtual_group(constraint_buffer.group_id.Exact())) ||
-+          (constraint_buffer.group_id.HasIdeal() &&
-+           matches_virtual_group(constraint_buffer.group_id.Ideal()))) {
-+        constraint_buffer.group_id.ResetToUnconstrained();
-+      }
++    return false;
++  };
++
++  if (constraint_buffer.device_id.HasExact()) {
++    if (std::optional<String> matched =
++            match_virtual_device_id(constraint_buffer.device_id.Exact())) {
++      constraint_buffer.moltskin_virtual_device_id = *matched;
++      constraint_buffer.device_id.ResetToUnconstrained();
 +    }
++  } else if (constraint_buffer.device_id.HasIdeal()) {
++    if (std::optional<String> matched =
++            match_virtual_device_id(constraint_buffer.device_id.Ideal())) {
++      constraint_buffer.moltskin_virtual_device_id = *matched;
++      constraint_buffer.device_id.ResetToUnconstrained();
++    }
++  }
++
++  if (constraint_buffer.group_id.HasExact()) {
++    if (match_virtual_group_id(constraint_buffer.group_id.Exact())) {
++      constraint_buffer.group_id.ResetToUnconstrained();
++    }
++  } else if (constraint_buffer.group_id.HasIdeal()) {
++    if (match_virtual_group_id(constraint_buffer.group_id.Ideal())) {
++      constraint_buffer.group_id.ResetToUnconstrained();
++    }
++  }
++}
++
+ static MediaConstraints CreateFromNamedConstraints(
+     ExecutionContext* context,
+     Vector<NameValueStringConstraint>& mandatory,
+-    const Vector<NameValueStringConstraint>& optional) {
++    const Vector<NameValueStringConstraint>& optional,
++    std::optional<mojom::MediaDeviceType> device_type) {
+   MediaTrackConstraintSetPlatform basic;
+   MediaTrackConstraintSetPlatform advanced;
+   MediaConstraints constraints;
+   ParseOldStyleNames(context, mandatory, basic);
++  RemapMoltskinMediaConstraints(basic, device_type);
+   // We ignore unknown names and syntax errors in optional constraints.
+   Vector<MediaTrackConstraintSetPlatform> advanced_vector;
+   for (const auto& optional_constraint : optional) {
+     MediaTrackConstraintSetPlatform advanced_element;
+     Vector<NameValueStringConstraint> element_as_list(1, optional_constraint);
+     ParseOldStyleNames(context, element_as_list, advanced_element);
++    RemapMoltskinMediaConstraints(advanced_element, device_type);
++    if (basic.moltskin_virtual_device_id.empty() &&
++        !advanced_element.moltskin_virtual_device_id.empty()) {
++      basic.moltskin_virtual_device_id =
++          advanced_element.moltskin_virtual_device_id;
++    }
+     if (!advanced_element.IsUnconstrained())
+       advanced_vector.push_back(advanced_element);
+   }
+@@ -545,7 +640,8 @@ bool ValidateAndCopyConstraintSet(
+     const MediaTrackConstraintSet* constraints_in,
+     NakedValueDisposition naked_treatment,
+     MediaTrackConstraintSetPlatform& constraint_buffer,
+-    String& error_message) {
++    String& error_message,
++    std::optional<mojom::MediaDeviceType> device_type) {
+   if (constraints_in->hasWidth()) {
+     CopyLongConstraint(constraints_in->width(), naked_treatment,
+                        constraint_buffer.width);
+@@ -639,6 +735,8 @@ bool ValidateAndCopyConstraintSet(
+     }
    }
  
++  RemapMoltskinMediaConstraints(constraint_buffer, device_type);
++
    if (constraints_in->hasExposureCompensation()) {
+     CopyDoubleConstraint(constraints_in->exposureCompensation(),
+                          naked_treatment,
+@@ -1096,22 +1194,28 @@ void ConvertConstraintSet(const MediaTrackConstraintSetPlatform& input,
+ 
+ MediaConstraints ConvertTrackConstraintsToMediaConstraints(
+     const MediaTrackConstraints* constraints_in,
+-    String& error_message) {
++    String& error_message,
++    std::optional<mojom::MediaDeviceType> device_type) {
+   MediaTrackConstraintSetPlatform constraint_buffer;
+   Vector<MediaTrackConstraintSetPlatform> advanced_buffer;
+-  if (!ValidateAndCopyConstraintSet(constraints_in,
+-                                    NakedValueDisposition::kTreatAsIdeal,
+-                                    constraint_buffer, error_message)) {
++  if (!ValidateAndCopyConstraintSet(
++          constraints_in, NakedValueDisposition::kTreatAsIdeal,
++          constraint_buffer, error_message, device_type)) {
+     return MediaConstraints();
+   }
+   if (constraints_in->hasAdvanced()) {
+     for (const auto& element : constraints_in->advanced()) {
+       MediaTrackConstraintSetPlatform advanced_element;
+-      if (!ValidateAndCopyConstraintSet(element,
+-                                        NakedValueDisposition::kTreatAsExact,
+-                                        advanced_element, error_message)) {
++      if (!ValidateAndCopyConstraintSet(
++              element, NakedValueDisposition::kTreatAsExact, advanced_element,
++              error_message, device_type)) {
+         return MediaConstraints();
+       }
++      if (constraint_buffer.moltskin_virtual_device_id.empty() &&
++          !advanced_element.moltskin_virtual_device_id.empty()) {
++        constraint_buffer.moltskin_virtual_device_id =
++            advanced_element.moltskin_virtual_device_id;
++      }
+       advanced_buffer.push_back(advanced_element);
+     }
+   }
+@@ -1122,9 +1226,10 @@ MediaConstraints ConvertTrackConstraintsToMediaConstraints(
+ 
+ MediaConstraints Create(ExecutionContext* context,
+                         const MediaTrackConstraints* constraints_in,
+-                        String& error_message) {
+-  MediaConstraints standard_form =
+-      ConvertTrackConstraintsToMediaConstraints(constraints_in, error_message);
++                        String& error_message,
++                        std::optional<mojom::MediaDeviceType> device_type) {
++  MediaConstraints standard_form = ConvertTrackConstraintsToMediaConstraints(
++      constraints_in, error_message, device_type);
+   if (standard_form.IsNull()) {
+     return standard_form;
+   }
+@@ -1143,7 +1248,8 @@ MediaConstraints Create(ExecutionContext* context,
+       return MediaConstraints();
+     }
+     UseCounter::Count(context, WebFeature::kMediaStreamConstraintsNameValue);
+-    return CreateFromNamedConstraints(context, mandatory, optional);
++    return CreateFromNamedConstraints(context, mandatory, optional,
++                                      device_type);
+   }
+   UseCounter::Count(context, WebFeature::kMediaStreamConstraintsConformant);
+   return standard_form;
+diff --git a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.h b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.h
+index 0721d59d91..0f030ed7f6 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.h
++++ b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.h
+@@ -31,6 +31,9 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASTREAM_MEDIA_CONSTRAINTS_IMPL_H_
+ #define THIRD_PARTY_BLINK_RENDERER_MODULES_MEDIASTREAM_MEDIA_CONSTRAINTS_IMPL_H_
+ 
++#include <optional>
++
++#include "third_party/blink/public/mojom/mediastream/media_devices.mojom-shared.h"
+ #include "third_party/blink/renderer/modules/mediastream/media_constraints.h"
+ #include "third_party/blink/renderer/modules/modules_export.h"
+ 
+@@ -49,18 +52,21 @@ const size_t kMaxConstraintStringLength = 500;
+ const size_t kMaxConstraintStringSeqLength = 100;
+ 
+ MediaConstraints Create();
+-MediaConstraints Create(ExecutionContext*,
+-                        const MediaTrackConstraints*,
+-                        String&);
++MediaConstraints Create(
++    ExecutionContext*,
++    const MediaTrackConstraints*,
++    String&,
++    std::optional<mojom::MediaDeviceType> device_type = std::nullopt);
+ 
+ // Exported with MODULES_EXPORT for testing
+ MODULES_EXPORT MediaTrackConstraints* ConvertConstraints(
+     const MediaConstraints& input);
+ 
+ // Exported for testing only.
+-MODULES_EXPORT MediaConstraints
+-ConvertTrackConstraintsToMediaConstraints(const MediaTrackConstraints*,
+-                                          String&);
++MODULES_EXPORT MediaConstraints ConvertTrackConstraintsToMediaConstraints(
++    const MediaTrackConstraints*,
++    String&,
++    std::optional<mojom::MediaDeviceType> device_type = std::nullopt);
+ }
+ 
+ }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/mediastream/media_devices.cc b/third_party/blink/renderer/modules/mediastream/media_devices.cc
-index 55281de489..92d96c9e56 100644
+index 55281de489..b5ae8cc5dd 100644
 --- a/third_party/blink/renderer/modules/mediastream/media_devices.cc
 +++ b/third_party/blink/renderer/modules/mediastream/media_devices.cc
-@@ -4,6 +4,9 @@
+@@ -4,6 +4,8 @@
  
  #include "third_party/blink/renderer/modules/mediastream/media_devices.h"
  
-+#include "third_party/blink/public/common/moltskin_hardware.h"
-+#include "third_party/blink/public/common/moltskin_platform.h"
++#include "third_party/blink/public/common/moltskin_media_devices.h"
 +
  #include <algorithm>
  #include <utility>
  
-@@ -854,9 +857,18 @@ ScriptPromise<MediaDeviceInfo> MediaDevices::selectAudioOutput(
+@@ -854,9 +856,22 @@ ScriptPromise<MediaDeviceInfo> MediaDevices::selectAudioOutput(
      return resolver->Promise();
    }
  
 +  String selected_device_id =
 +      options->hasDeviceId() ? options->deviceId() : String();
-+  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
-+      hardware_seed != 0 &&
-+      selected_device_id ==
-+          String::FromUtf8(std::string_view(
-+              GetMoltskinHardwareHexId(hardware_seed, 0xC03U)))) {
-+    selected_device_id = String();
++  if (const MoltskinMediaDeviceProfile media_profile =
++          GetMoltskinMediaDeviceProfile();
++      media_profile.enabled) {
++    const String virtual_out_id =
++        String::FromUtf8(std::string_view(media_profile.audio_out_id));
++    if (selected_device_id == virtual_out_id ||
++        (media_profile.has_communications &&
++         selected_device_id == "communications")) {
++      selected_device_id = String();
++    }
 +  }
    GetDispatcherHost(window->GetFrame())
        .SelectAudioOutput(
@@ -433,102 +639,473 @@ index 55281de489..92d96c9e56 100644
            BindOnce(&MediaDevices::OnSelectAudioOutputResult,
                     WrapPersistent(this), WrapPersistent(resolver)));
  
-@@ -1495,6 +1507,95 @@ void MediaDevices::DevicesEnumerated(
-     }
-   }
+@@ -868,11 +883,22 @@ void MediaDevices::OnSelectAudioOutputResult(
+                                      MediaDeviceInfo>* resolver,
+     mojom::blink::SelectAudioOutputResultPtr result) {
+   if (result->status == mojom::blink::AudioOutputStatus::kSuccess) {
+-    MediaDeviceInfo* media_device_info = MakeGarbageCollected<MediaDeviceInfo>(
+-        String::FromUtf8(result->device_info.device_id),
+-        String::FromUtf8(result->device_info.label),
+-        String::FromUtf8(result->device_info.group_id),
+-        mojom::MediaDeviceType::kMediaAudioOutput);
++    const MoltskinMediaDeviceProfile media_profile =
++        GetMoltskinMediaDeviceProfile();
++    MediaDeviceInfo* media_device_info =
++        media_profile.enabled
++            ? MakeGarbageCollected<MediaDeviceInfo>(
++                  String::FromUtf8(
++                      std::string_view(media_profile.audio_out_id)),
++                  String::FromUtf8(std::string_view(media_profile.spk_label)),
++                  String::FromUtf8(
++                      std::string_view(media_profile.audio_group_id)),
++                  mojom::MediaDeviceType::kMediaAudioOutput)
++            : MakeGarbageCollected<MediaDeviceInfo>(
++                  String::FromUtf8(result->device_info.device_id),
++                  String::FromUtf8(result->device_info.label),
++                  String::FromUtf8(result->device_info.group_id),
++                  mojom::MediaDeviceType::kMediaAudioOutput);
+     resolver->Resolve(media_device_info, AudioOutputSelectionResult::kSuccess);
+     return;
+   } else {
+@@ -1002,8 +1028,20 @@ ScriptPromise<IDLUndefined> MediaDevices::setPreferredSinkId(
+   auto* resolver =
+       MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(script_state);
+   auto promise = resolver->Promise();
++  String resolved_sink_id = sink_id;
++  if (const MoltskinMediaDeviceProfile media_profile =
++          GetMoltskinMediaDeviceProfile();
++      media_profile.enabled) {
++    const String virtual_out_id =
++        String::FromUtf8(std::string_view(media_profile.audio_out_id));
++    if (resolved_sink_id == virtual_out_id ||
++        (media_profile.has_communications &&
++         resolved_sink_id == "communications")) {
++      resolved_sink_id = String();
++    }
++  }
+   GetDispatcherHost(frame).SetPreferredSinkId(
+-      sink_id,
++      resolved_sink_id,
+       BindOnce(&MediaDevices::SetPreferredSinkIdResultReceived,
+                WrapWeakPersistent(this), sink_id, WrapPersistent(resolver)));
  
-+  if (const uint32_t hardware_seed = GetMoltskinHardwareSeed();
-+      hardware_seed != 0) {
-+    MediaDeviceInfoVector virtual_devices;
-+    if (!result_contains_nonempty_input_device_ids) {
-+      virtual_devices.push_back(MakeGarbageCollected<InputDeviceInfo>(
+@@ -1458,39 +1496,175 @@ void MediaDevices::DevicesEnumerated(
+ 
+   MediaDeviceInfoVector media_devices;
+   bool result_contains_nonempty_input_device_ids = false;
+-  for (wtf_size_t i = 0;
+-       i < static_cast<wtf_size_t>(
+-               mojom::blink::MediaDeviceType::kNumMediaDeviceTypes);
+-       ++i) {
+-    for (wtf_size_t j = 0; j < enumeration[i].size(); ++j) {
+-      mojom::blink::MediaDeviceType device_type =
+-          static_cast<mojom::blink::MediaDeviceType>(i);
+-      WebMediaDeviceInfo device_info = enumeration[i][j];
+-      String device_label = String::FromUtf8(device_info.label);
+-      if (device_type == mojom::blink::MediaDeviceType::kMediaAudioInput ||
+-          device_type == mojom::blink::MediaDeviceType::kMediaVideoInput) {
+-        if (!device_info.device_id.empty()) {
+-          result_contains_nonempty_input_device_ids = true;
+-        }
+-        InputDeviceInfo* input_device_info =
++  if (const MoltskinMediaDeviceProfile media_profile =
++          GetMoltskinMediaDeviceProfile();
++      media_profile.enabled) {
++    const auto& audio_in_enum = enumeration[static_cast<wtf_size_t>(
++        mojom::blink::MediaDeviceType::kMediaAudioInput)];
++    const auto& video_in_enum = enumeration[static_cast<wtf_size_t>(
++        mojom::blink::MediaDeviceType::kMediaVideoInput)];
++    const auto& audio_out_enum = enumeration[static_cast<wtf_size_t>(
++        mojom::blink::MediaDeviceType::kMediaAudioOutput)];
++    bool has_audio_in_ids = false;
++    for (const auto& info : audio_in_enum) {
++      if (!info.device_id.empty()) {
++        has_audio_in_ids = true;
++        break;
++      }
++    }
++    bool has_video_in_ids = false;
++    for (const auto& info : video_in_enum) {
++      if (!info.device_id.empty()) {
++        has_video_in_ids = true;
++        break;
++      }
++    }
++    bool has_audio_out_ids = false;
++    for (const auto& info : audio_out_enum) {
++      if (!info.device_id.empty()) {
++        has_audio_out_ids = true;
++        break;
++      }
++    }
++    result_contains_nonempty_input_device_ids =
++        has_audio_in_ids || has_video_in_ids;
++
++    const bool has_real_video_input = !video_in_enum.empty();
++    const bool include_video =
++        media_profile.has_builtin_camera || has_real_video_input;
++
++    const String audio_group =
++        String::FromUtf8(std::string_view(media_profile.audio_group_id));
++    const String video_group =
++        String::FromUtf8(std::string_view(media_profile.video_group_id));
++    const String audio_in_id =
++        String::FromUtf8(std::string_view(media_profile.audio_in_id));
++    const String video_in_id =
++        String::FromUtf8(std::string_view(media_profile.video_in_id));
++    const String audio_out_id =
++        String::FromUtf8(std::string_view(media_profile.audio_out_id));
++
++    auto attach_audio_caps = [&](InputDeviceInfo* info, const String& dev_id) {
++      if (!audio_input_capabilities.empty() && audio_input_capabilities[0]) {
++        auto caps = audio_input_capabilities[0]->Clone();
++        caps->device_id = dev_id;
++        caps->group_id = audio_group;
++        info->SetAudioInputCapabilities(std::move(caps));
++      }
++    };
++
++    if (!has_audio_in_ids) {
++      media_devices.push_back(MakeGarbageCollected<InputDeviceInfo>(
 +          String(), String(), String(),
 +          mojom::blink::MediaDeviceType::kMediaAudioInput));
-+      virtual_devices.push_back(MakeGarbageCollected<InputDeviceInfo>(
-+          String(), String(), String(),
-+          mojom::blink::MediaDeviceType::kMediaVideoInput));
-+      virtual_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
++    } else {
++      if (media_profile.has_default_audio) {
++        const String default_id = String::FromLiteral<"default">();
++        InputDeviceInfo* default_audio_in =
+             MakeGarbageCollected<InputDeviceInfo>(
+-                String::FromUtf8(device_info.device_id), device_label,
+-                String::FromUtf8(device_info.group_id), device_type);
+-        if (device_type == mojom::blink::MediaDeviceType::kMediaVideoInput &&
+-            !video_input_capabilities.empty()) {
+-          input_device_info->SetVideoInputCapabilities(
+-              std::move(video_input_capabilities[j]));
+-        }
+-        if (device_type == mojom::blink::MediaDeviceType::kMediaAudioInput &&
+-            !audio_input_capabilities.empty()) {
+-          input_device_info->SetAudioInputCapabilities(
+-              std::move(audio_input_capabilities[j]));
+-        }
+-        media_devices.push_back(input_device_info);
++                default_id,
++                String::FromUtf8(
++                    std::string_view(media_profile.default_mic_label)),
++                audio_group, mojom::blink::MediaDeviceType::kMediaAudioInput);
++        attach_audio_caps(default_audio_in, default_id);
++        media_devices.push_back(default_audio_in);
++      }
++      if (media_profile.has_communications) {
++        const String comm_id = String::FromLiteral<"communications">();
++        InputDeviceInfo* comm_audio_in = MakeGarbageCollected<InputDeviceInfo>(
++            comm_id,
++            String::FromUtf8(
++                std::string_view(media_profile.communications_mic_label)),
++            audio_group, mojom::blink::MediaDeviceType::kMediaAudioInput);
++        attach_audio_caps(comm_audio_in, comm_id);
++        media_devices.push_back(comm_audio_in);
++      }
++      InputDeviceInfo* audio_in = MakeGarbageCollected<InputDeviceInfo>(
++          audio_in_id,
++          String::FromUtf8(std::string_view(media_profile.mic_label)),
++          audio_group, mojom::blink::MediaDeviceType::kMediaAudioInput);
++      attach_audio_caps(audio_in, audio_in_id);
++      media_devices.push_back(audio_in);
++    }
++
++    if (include_video) {
++      if (!has_video_in_ids) {
++        media_devices.push_back(MakeGarbageCollected<InputDeviceInfo>(
++            String(), String(), String(),
++            mojom::blink::MediaDeviceType::kMediaVideoInput));
+       } else {
++        InputDeviceInfo* video_in = MakeGarbageCollected<InputDeviceInfo>(
++            video_in_id,
++            String::FromUtf8(std::string_view(media_profile.camera_label)),
++            video_group, mojom::blink::MediaDeviceType::kMediaVideoInput);
++        if (!video_input_capabilities.empty() && video_input_capabilities[0]) {
++          auto caps = std::move(video_input_capabilities[0]);
++          caps->device_id = video_in_id;
++          caps->group_id = video_group;
++          video_in->SetVideoInputCapabilities(std::move(caps));
++        }
++        media_devices.push_back(video_in);
++      }
++    }
++
++    if (!(has_audio_out_ids || has_audio_in_ids)) {
++      media_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
 +          String(), String(), String(),
 +          mojom::blink::MediaDeviceType::kMediaAudioOutput));
 +    } else {
-+      const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
-+      std::string target_os;
-+      if (platform) {
-+        target_os = platform->platform;
-+      } else {
-+#if BUILDFLAG(IS_WIN)
-+        target_os = "windows";
-+#elif BUILDFLAG(IS_LINUX)
-+        target_os = "linux";
-+#elif BUILDFLAG(IS_ANDROID)
-+        target_os = "android";
-+#else
-+        target_os = "macos";
-+#endif
++      if (media_profile.has_default_audio) {
++        media_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
++            String::FromLiteral<"default">(),
++            String::FromUtf8(std::string_view(media_profile.default_spk_label)),
++            audio_group, mojom::blink::MediaDeviceType::kMediaAudioOutput));
 +      }
-+      const bool is_windows = target_os == "windows";
-+      const bool is_linux = target_os == "linux";
-+      const bool is_android = target_os == "android";
-+      const bool is_ios = target_os == "ios";
-+      const std::string audio_group_hex =
-+          GetMoltskinHardwareHexId(hardware_seed, 0xD04U);
-+      const std::string video_group_hex =
-+          GetMoltskinHardwareHexId(hardware_seed, 0xE05U);
-+      const std::string audio_in_hex =
-+          GetMoltskinHardwareHexId(hardware_seed, 0xA01U);
-+      const std::string video_in_hex =
-+          GetMoltskinHardwareHexId(hardware_seed, 0xB02U);
-+      const std::string audio_out_hex =
-+          GetMoltskinHardwareHexId(hardware_seed, 0xC03U);
-+      const String audio_group =
-+          String::FromUtf8(std::string_view(audio_group_hex));
-+      const String video_group =
-+          String::FromUtf8(std::string_view(video_group_hex));
-+      const char* microphone_label =
-+          is_windows ? "Default - Microphone (Realtek(R) Audio)"
-+                     : is_android ? "Default"
-+                                  : is_ios ? "iPhone Microphone"
-+                                           : "Built-in Microphone";
-+      const char* camera_label =
-+          is_windows ? "HD WebCam"
-+                     : is_linux ? "Integrated Camera"
-+                                : is_android ? "camera2 1, facing front"
-+                                             : is_ios ? "Front Camera"
-+                                                      : "FaceTime HD Camera";
-+      const char* output_label =
-+          is_windows ? "Default - Speakers (Realtek(R) Audio)"
-+                     : is_linux ? "Built-in Audio"
-+                                : is_android ? "Default"
-+                                             : is_ios ? "Speaker"
-+                                                      : "Built-in Output";
-+      InputDeviceInfo* audio_in = MakeGarbageCollected<InputDeviceInfo>(
-+          String::FromUtf8(std::string_view(audio_in_hex)), microphone_label,
-+          audio_group, mojom::blink::MediaDeviceType::kMediaAudioInput);
-+      if (!audio_input_capabilities.empty() && audio_input_capabilities[0]) {
-+        audio_in->SetAudioInputCapabilities(
-+            std::move(audio_input_capabilities[0]));
++      if (media_profile.has_communications) {
+         media_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
+-            String::FromUtf8(device_info.device_id), device_label,
+-            String::FromUtf8(device_info.group_id), device_type));
++            String::FromLiteral<"communications">(),
++            String::FromUtf8(
++                std::string_view(media_profile.communications_spk_label)),
++            audio_group, mojom::blink::MediaDeviceType::kMediaAudioOutput));
 +      }
-+      virtual_devices.push_back(audio_in);
-+
-+      InputDeviceInfo* video_in = MakeGarbageCollected<InputDeviceInfo>(
-+          String::FromUtf8(std::string_view(video_in_hex)), camera_label,
-+          video_group, mojom::blink::MediaDeviceType::kMediaVideoInput);
-+      if (!video_input_capabilities.empty() && video_input_capabilities[0]) {
-+        video_in->SetVideoInputCapabilities(
-+            std::move(video_input_capabilities[0]));
-+      }
-+      virtual_devices.push_back(video_in);
-+
-+      virtual_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
-+          String::FromUtf8(std::string_view(audio_out_hex)), output_label,
++      media_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
++          audio_out_id,
++          String::FromUtf8(std::string_view(media_profile.spk_label)),
 +          audio_group, mojom::blink::MediaDeviceType::kMediaAudioOutput));
 +    }
-+    media_devices = std::move(virtual_devices);
-+  }
++  } else {
++    for (wtf_size_t i = 0;
++         i < static_cast<wtf_size_t>(
++                 mojom::blink::MediaDeviceType::kNumMediaDeviceTypes);
++         ++i) {
++      for (wtf_size_t j = 0; j < enumeration[i].size(); ++j) {
++        mojom::blink::MediaDeviceType device_type =
++            static_cast<mojom::blink::MediaDeviceType>(i);
++        WebMediaDeviceInfo device_info = enumeration[i][j];
++        String device_label = String::FromUtf8(device_info.label);
++        if (device_type == mojom::blink::MediaDeviceType::kMediaAudioInput ||
++            device_type == mojom::blink::MediaDeviceType::kMediaVideoInput) {
++          if (!device_info.device_id.empty()) {
++            result_contains_nonempty_input_device_ids = true;
++          }
++          InputDeviceInfo* input_device_info =
++              MakeGarbageCollected<InputDeviceInfo>(
++                  String::FromUtf8(device_info.device_id), device_label,
++                  String::FromUtf8(device_info.group_id), device_type);
++          if (device_type == mojom::blink::MediaDeviceType::kMediaVideoInput &&
++              !video_input_capabilities.empty()) {
++            input_device_info->SetVideoInputCapabilities(
++                std::move(video_input_capabilities[j]));
++          }
++          if (device_type == mojom::blink::MediaDeviceType::kMediaAudioInput &&
++              !audio_input_capabilities.empty()) {
++            input_device_info->SetAudioInputCapabilities(
++                std::move(audio_input_capabilities[j]));
++          }
++          media_devices.push_back(input_device_info);
++        } else {
++          media_devices.push_back(MakeGarbageCollected<MediaDeviceInfo>(
++              String::FromUtf8(device_info.device_id), device_label,
++              String::FromUtf8(device_info.group_id), device_type));
++        }
+       }
+     }
+   }
+diff --git a/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.cc b/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.cc
+index f7f0ea6c92..b488bcdcfc 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.cc
++++ b/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.cc
+@@ -33,6 +33,7 @@
+ #include "media/base/media_switches.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/mediastream/media_stream_request.h"
++#include "third_party/blink/public/common/moltskin_media_devices.h"
+ #include "third_party/blink/public/platform/modules/mediastream/web_media_stream_track.h"
+ #include "third_party/blink/public/platform/modules/webrtc/webrtc_logging.h"
+ #include "third_party/blink/public/web/modules/mediastream/media_stream_video_source.h"
+@@ -227,6 +228,58 @@ String GetDisplaySurfaceString(media::mojom::DisplayCaptureSurfaceType value) {
+   NOTREACHED();
+ }
+ 
++struct MoltskinTrackDeviceOverride {
++  String device_id;
++  String group_id;
++  String label;
++};
 +
-   ReportCompletedEnumerateDevices(result_contains_nonempty_input_device_ids);
-   result_tracker->Resolve(media_devices);
-   tracer->End();
++std::optional<MoltskinTrackDeviceOverride> GetMoltskinTrackDeviceOverride(
++    const std::optional<const MediaStreamDevice>& source_device,
++    const String& requested_virtual_id) {
++  if (!source_device.has_value()) {
++    return std::nullopt;
++  }
++  const MoltskinMediaDeviceProfile profile = GetMoltskinMediaDeviceProfile();
++  if (!profile.enabled) {
++    return std::nullopt;
++  }
++  if (source_device->type ==
++      mojom::blink::MediaStreamType::DEVICE_AUDIO_CAPTURE) {
++    const String audio_in_id =
++        String::FromUtf8(std::string_view(profile.audio_in_id));
++    const String audio_group =
++        String::FromUtf8(std::string_view(profile.audio_group_id));
++    if (requested_virtual_id == audio_in_id) {
++      return MoltskinTrackDeviceOverride{
++          audio_in_id, audio_group,
++          String::FromUtf8(std::string_view(profile.mic_label))};
++    }
++    if (profile.has_communications &&
++        requested_virtual_id == "communications") {
++      return MoltskinTrackDeviceOverride{
++          String::FromLiteral<"communications">(), audio_group,
++          String::FromUtf8(std::string_view(profile.communications_mic_label))};
++    }
++    if (profile.has_default_audio) {
++      return MoltskinTrackDeviceOverride{
++          String::FromLiteral<"default">(), audio_group,
++          String::FromUtf8(std::string_view(profile.default_mic_label))};
++    }
++    return MoltskinTrackDeviceOverride{
++        audio_in_id, audio_group,
++        String::FromUtf8(std::string_view(profile.mic_label))};
++  }
++  if (source_device->type ==
++      mojom::blink::MediaStreamType::DEVICE_VIDEO_CAPTURE) {
++    return MoltskinTrackDeviceOverride{
++        String::FromUtf8(std::string_view(profile.video_in_id)),
++        String::FromUtf8(std::string_view(profile.video_group_id)),
++        String::FromUtf8(std::string_view(profile.camera_label))};
++  }
++  return std::nullopt;
++}
++
+ }  // namespace
+ 
+ MediaStreamTrack* MediaStreamTrackImpl::Create(ExecutionContext* context,
+@@ -334,6 +387,11 @@ String MediaStreamTrackImpl::id() const {
+ }
+ 
+ String MediaStreamTrackImpl::label() const {
++  if (const auto override_info =
++          GetMoltskinTrackDeviceOverride(device(), moltskin_virtual_device_id_);
++      override_info.has_value()) {
++    return override_info->label;
++  }
+   return component_->GetSourceName();
+ }
+ 
+@@ -482,6 +540,12 @@ MediaTrackCapabilities* MediaStreamTrackImpl::getCapabilities() const {
+   if (!platform_capabilities.group_id.IsNull()) {
+     capabilities->setGroupId(platform_capabilities.group_id);
+   }
++  if (const auto override_info =
++          GetMoltskinTrackDeviceOverride(device(), moltskin_virtual_device_id_);
++      override_info.has_value()) {
++    capabilities->setDeviceId(override_info->device_id);
++    capabilities->setGroupId(override_info->group_id);
++  }
+ 
+   if (component_->GetSourceType() == MediaStreamSource::kTypeAudio) {
+     HeapVector<Member<V8UnionBooleanOrString>> echo_cancellation;
+@@ -631,6 +695,12 @@ MediaTrackSettings* MediaStreamTrackImpl::getSettings() const {
+   if (!platform_settings.group_id.IsNull()) {
+     settings->setGroupId(platform_settings.group_id);
+   }
++  if (const auto override_info =
++          GetMoltskinTrackDeviceOverride(device(), moltskin_virtual_device_id_);
++      override_info.has_value()) {
++    settings->setDeviceId(override_info->device_id);
++    settings->setGroupId(override_info->group_id);
++  }
+   if (platform_settings.HasFacingMode()) {
+     switch (platform_settings.facing_mode) {
+       case MediaStreamTrackPlatform::FacingMode::kUser:
+@@ -834,6 +904,11 @@ void MediaStreamTrackImpl::SetConstraintsInternal(
+     const MediaConstraints& constraints,
+     bool initial_values) {
+   constraints_ = constraints;
++  if (!constraints_.IsNull() &&
++      !constraints_.Basic().moltskin_virtual_device_id.empty()) {
++    moltskin_virtual_device_id_ =
++        constraints_.Basic().moltskin_virtual_device_id;
++  }
+ 
+   if (!initial_values) {
+     return;
+@@ -865,8 +940,19 @@ void MediaStreamTrackImpl::applyConstraints(
+   String error_message;
+   ExecutionContext* execution_context =
+       ExecutionContext::From(resolver->GetScriptState());
++  std::optional<mojom::MediaDeviceType> device_type;
++  if (const std::optional<const MediaStreamDevice> source_device = device();
++      source_device.has_value()) {
++    if (source_device->type ==
++        mojom::blink::MediaStreamType::DEVICE_AUDIO_CAPTURE) {
++      device_type = mojom::MediaDeviceType::kMediaAudioInput;
++    } else if (source_device->type ==
++               mojom::blink::MediaStreamType::DEVICE_VIDEO_CAPTURE) {
++      device_type = mojom::MediaDeviceType::kMediaVideoInput;
++    }
++  }
+   MediaConstraints web_constraints = media_constraints_impl::Create(
+-      execution_context, constraints, error_message);
++      execution_context, constraints, error_message, device_type);
+   if (web_constraints.IsNull()) {
+     resolver->Reject(
+         OverconstrainedError::Create(String(), "Cannot parse constraints"));
+@@ -1193,6 +1279,7 @@ void MediaStreamTrackImpl::CloneInternal(MediaStreamTrackImpl* cloned_track) {
+   DidCloneMediaStreamTrack(cloned_track->Component());
+ 
+   cloned_track->SetInitialConstraints(constraints_);
++  cloned_track->moltskin_virtual_device_id_ = moltskin_virtual_device_id_;
+ 
+   if (image_capture_) {
+     cloned_track->image_capture_ = image_capture_->Clone();
+diff --git a/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.h b/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.h
+index 7e86fb0d01..b2dc054af9 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.h
++++ b/third_party/blink/renderer/modules/mediastream/media_stream_track_impl.h
+@@ -233,6 +233,7 @@ class MODULES_EXPORT MediaStreamTrackImpl : public MediaStreamTrack,
+   bool muted_ = false;
+   std::optional<int> zoom_level_;
+   MediaConstraints constraints_;
++  String moltskin_virtual_device_id_;
+   std::optional<bool> suppress_local_audio_playback_setting_;
+   std::optional<bool> restrict_own_audio_setting_;
+   Member<V8UnionMediaStreamTrackAudioStatsOrMediaStreamTrackVideoStats> stats_;
+diff --git a/third_party/blink/renderer/modules/mediastream/user_media_request.cc b/third_party/blink/renderer/modules/mediastream/user_media_request.cc
+index c55d2c443c..9e4082edf6 100644
+--- a/third_party/blink/renderer/modules/mediastream/user_media_request.cc
++++ b/third_party/blink/renderer/modules/mediastream/user_media_request.cc
+@@ -361,7 +361,8 @@ void RecordBooleanConstraintUma(std::optional<bool> boolean,
+ MediaConstraints ParseOptions(
+     ExecutionContext* execution_context,
+     const V8UnionBooleanOrMediaTrackConstraints* options,
+-    ExceptionState& exception_state) {
++    ExceptionState& exception_state,
++    std::optional<mojom::MediaDeviceType> device_type) {
+   if (!options)
+     return MediaConstraints();
+   switch (options->GetContentType()) {
+@@ -375,7 +376,7 @@ MediaConstraints ParseOptions(
+       String error_message;
+       auto constraints = media_constraints_impl::Create(
+           execution_context, options->GetAsMediaTrackConstraints(),
+-          error_message);
++          error_message, device_type);
+       if (constraints.IsNull()) {
+         exception_state.ThrowTypeError(error_message);
+       }
+@@ -393,14 +394,21 @@ UserMediaRequest* UserMediaRequest::Create(
+     const MediaStreamConstraints* options,
+     Callbacks* callbacks,
+     ExceptionState& exception_state) {
+-  MediaConstraints audio =
+-      ParseOptions(context, options->audio(), exception_state);
++  const bool is_user_media = media_type == UserMediaRequestType::kUserMedia;
++  MediaConstraints audio = ParseOptions(
++      context, options->audio(), exception_state,
++      is_user_media
++          ? std::make_optional(mojom::MediaDeviceType::kMediaAudioInput)
++          : std::nullopt);
+   if (exception_state.HadException()) {
+     return nullptr;
+   }
+ 
+-  MediaConstraints video =
+-      ParseOptions(context, options->video(), exception_state);
++  MediaConstraints video = ParseOptions(
++      context, options->video(), exception_state,
++      is_user_media
++          ? std::make_optional(mojom::MediaDeviceType::kMediaVideoInput)
++          : std::nullopt);
+   if (exception_state.HadException()) {
+     return nullptr;
+   }
 diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
 index 5003edf3f9..19b2d8bc72 100644
 --- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc

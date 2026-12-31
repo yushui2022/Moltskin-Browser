@@ -178,6 +178,77 @@ def test_live_viewport_passive_throttling_and_idle_pause_resume():
     assert relay._no_client_since is not None
 
 
+def test_live_viewport_ensure_screencast_avoids_already_active_and_captures_static_frame():
+    """Issue #335: Chromium 159 rejects duplicate Page.startScreencast with 'Screencast is already active'.
+    Refresh must capture a fresh frame without re-calling startScreencast; resize must stop before restart."""
+    import base64
+
+    calls: list[tuple[str, dict | None]] = []
+    fake_jpg = base64.b64encode(b"\xff\xd8\xff\xe0testjpeg").decode("ascii")
+
+    relay = live_view.LiveViewportRelay.__new__(live_view.LiveViewportRelay)
+    relay.profile_id = "pf_335"
+    relay.profile_dir = Path("/tmp/pf_335")
+    relay.max_width = 960
+    relay.max_height = 640
+    relay.quality = 75
+    relay._every_nth_frame = 2
+    relay._closed = False
+    relay._cdp_session_id = "sid_335"
+    relay._target_id = "tab_335"
+    relay._current_url = "https://example.com"
+    relay._current_title = "Static"
+    relay._viewport_w = 960
+    relay._viewport_h = 640
+    relay._screencast_running = True
+    relay._no_client_since = None
+    relay._ws_attach_grace_until = 0.0
+    relay._last_activity = time.monotonic()
+    relay._needs_screencast_refresh_at = 0.0
+    relay._op_lock = threading.RLock()
+    relay._clients_lock = threading.Lock()
+    relay._ws_clients = set()
+    relay._frame_cond = threading.Condition()
+    relay._wake_event = threading.Event()
+    relay._frame_seq = 0
+    relay._latest_frame = None
+    relay._latest_jpeg = b""
+
+    def _fake_call(method, params=None, **kw):
+        calls.append((method, params))
+        if method == "Page.captureScreenshot":
+            return {"data": fake_jpg}
+        return {}
+
+    relay._call = _fake_call
+
+    # 1. Refresh while screencast is ALREADY running: must NOT call Page.startScreencast, MUST capture frame.
+    relay._ensure_screencast_locked(restart=False, capture_frame=True)
+    methods = [m for m, _ in calls]
+    assert "Page.startScreencast" not in methods
+    assert "Page.captureScreenshot" in methods
+    assert relay._frame_seq == 1
+
+    # 2. Resize/fit restart while running: MUST call Page.stopScreencast BEFORE Page.startScreencast, then capture.
+    calls.clear()
+    relay._ensure_screencast_locked(restart=True, capture_frame=True)
+    methods = [m for m, _ in calls]
+    assert methods.index("Page.stopScreencast") < methods.index("Page.startScreencast")
+    assert "Page.captureScreenshot" in methods
+    assert relay._frame_seq == 2
+
+    # 3. prepare_for_client clears idle timer, sets handshake grace window, and schedules resume when paused.
+    relay._screencast_running = False
+    relay._no_client_since = time.monotonic() - 30.0
+    relay._needs_screencast_refresh_at = 0.0
+    relay._wake_event.clear()
+    relay.prepare_for_client(grace_sec=8.0)
+    assert relay._no_client_since is None
+    assert relay._ws_attach_grace_until > time.monotonic() + 5.0
+    assert relay._needs_screencast_refresh_at > 0.0
+    assert relay._wake_event.is_set()
+
+
 def test_macos_window_watch_interval_adapts_to_session_state(data_dir: Path, monkeypatch):
     db.init_db()
     monkeypatch.setattr(launcher.sys, "platform", "darwin")

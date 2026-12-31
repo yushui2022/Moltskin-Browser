@@ -20,8 +20,8 @@ _ALLOWED_KEY_TYPES = {"keyDown", "keyUp", "rawKeyDown", "char"}
 class LiveViewportRelay(_RelayTransportMixin):
     """Persistent loopback CDP screencast & input session for a single profile."""
 
-    _IDLE_PAUSE_SEC = 6.0
-    _IDLE_CLOSE_SEC = 45.0
+    _IDLE_PAUSE_SEC = 15.0
+    _IDLE_CLOSE_SEC = 60.0
     _META_SYNC_SEC = 3.0
 
     def __init__(
@@ -93,6 +93,7 @@ class LiveViewportRelay(_RelayTransportMixin):
         self._host_minimized = not passive
         self._screencast_running = False
         self._no_client_since: float | None = time.monotonic()
+        self._ws_attach_grace_until = time.monotonic() + 8.0
 
         self._clients_lock = threading.Lock()
         self._ws_clients: set[_ServerWebSocketConn] = set()
@@ -179,6 +180,7 @@ class LiveViewportRelay(_RelayTransportMixin):
     def _attach_and_start(self, target_id: str = "") -> None:
         with self._op_lock:
             if self._cdp_session_id:
+                self._screencast_running = False
                 try:
                     self._call("Emulation.setFocusEmulationEnabled", {"enabled": False}, session_id=self._cdp_session_id, timeout=1.0)
                 except Exception:
@@ -243,26 +245,7 @@ class LiveViewportRelay(_RelayTransportMixin):
             except Exception:
                 pass
 
-            self._call(
-                "Page.startScreencast",
-                self._screencast_params(),
-                session_id=sid,
-            )
-            self._screencast_running = True
-
-            # Push immediate first frame so static pages render in <50ms with exact viewport metadata
-            try:
-                shot = self._call(
-                    "Page.captureScreenshot",
-                    {"format": "jpeg", "quality": self.quality},
-                    session_id=sid,
-                    timeout=2.5,
-                )
-                b64 = shot.get("data") or ""
-                if b64:
-                    self._store_and_emit_frame(b64, self._viewport_w, self._viewport_h)
-            except Exception:
-                pass
+            self._ensure_screencast_locked(restart=False, capture_frame=True)
 
     def wait_frame(self, last_seq: int, timeout: float = 0.8) -> dict[str, Any] | None:
         with self._frame_cond:
@@ -313,19 +296,7 @@ class LiveViewportRelay(_RelayTransportMixin):
                 self._viewport_h = int(vp2["clientHeight"])
         except Exception:
             self._viewport_w, self._viewport_h = vp_w, vp_h
-        try:
-            self._call(
-                "Page.startScreencast",
-                self._screencast_params(),
-                session_id=sid,
-                timeout=1.5,
-            )
-            self._screencast_running = True
-            shot = self._call("Page.captureScreenshot", {"format": "jpeg", "quality": self.quality}, session_id=sid, timeout=2.0)
-            if shot.get("data"):
-                self._store_and_emit_frame(shot["data"], self._viewport_w, self._viewport_h)
-        except Exception:
-            pass
+        self._ensure_screencast_locked(restart=True, capture_frame=True)
         if keep_minimized and self._host_minimized:
             if sys.platform == "darwin":
                 launcher.hide_profile_window_fast(self.profile_dir)

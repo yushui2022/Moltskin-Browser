@@ -162,15 +162,20 @@
             bmp.close();
             continue;
           }
-          const needResize = canvas.width === 0 || canvas.height === 0
-            || Math.abs((bmp.width / bmp.height) - (canvas.width / canvas.height)) > 0.015
-            || bmp.width > canvas.width;
-          if (needResize) {
-            canvas.width = bmp.width;
-            canvas.height = bmp.height;
+          try {
+            const needResize = canvas.width === 0 || canvas.height === 0
+              || Math.abs((bmp.width / bmp.height) - (canvas.width / canvas.height)) > 0.015
+              || bmp.width > canvas.width;
+            if (needResize) {
+              canvas.width = bmp.width;
+              canvas.height = bmp.height;
+            }
+            ctx2d.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+            storeCachedFrame(accountAtDecode, bmp);
+          } catch (drawErr) {
+            try { bmp.close(); } catch (_) {}
+            throw drawErr;
           }
-          ctx2d.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-          storeCachedFrame(accountAtDecode, bmp);
         }
         const overlay = $("aiaEmbedOverlay");
         if (overlay) {
@@ -244,9 +249,10 @@
     return created.target_id;
   }
 
-  async function connectEmbedStream(acc, cold = false) {
+  async function connectEmbedStream(acc, cold = false, { isReconnect = false } = {}) {
     const profileId = acc.profile_id;
     teardownEmbedStream();
+    if (!isReconnect) embed.reconnectAttempts = 0;
     const cseq = ++embed.connectSeq;
     embed.profileId = profileId;
     embed.lastStreamProfileId = profileId;
@@ -255,7 +261,7 @@
     ensureEmbedResizeObserver();
 
     const hadCached = paintCachedFrame(acc.id);
-    if (!hadCached) {
+    if (!hadCached && !isReconnect) {
       $("aiaEmbedCanvas").width = 0;
       $("aiaEmbedUrlInput").value = "";
       const tabsEl = $("aiaEmbedTabs");
@@ -267,10 +273,12 @@
     const overlay = $("aiaEmbedOverlay");
     if (overlay) {
       overlay.hidden = false;
-      overlay.classList.toggle("subtle", hadCached);
-      $("aiaEmbedOverlayText").textContent = hadCached ? "秒切同步实时画面…" : "正在连接隔离浏览器实时视口…";
+      overlay.classList.toggle("subtle", hadCached || isReconnect);
+      $("aiaEmbedOverlayText").textContent = isReconnect
+        ? `画面重连中 (${embed.reconnectAttempts}/4)…`
+        : hadCached ? "秒切同步实时画面…" : "正在连接隔离浏览器实时视口…";
     }
-    setEmbedStatus(hadCached ? "秒切中…" : "连接中…", false);
+    setEmbedStatus(isReconnect ? "重连中…" : hadCached ? "秒切中…" : "连接中…", false);
     try {
       const wrap = $("aiaEmbedCanvasWrap");
       const sw = Math.max(640, Math.round(wrap?.clientWidth || 1080));
@@ -304,7 +312,10 @@
       embed.ws = ws;
       embed.connectedAt = performance.now();
       ws.onopen = () => {
-        if (embed.ws === ws) setEmbedStatus("已连接", true);
+        if (embed.ws === ws) {
+          embed.reconnectAttempts = 0;
+          setEmbedStatus("已连接", true);
+        }
       };
       ws.onmessage = (ev) => {
         if (embed.ws !== ws) return;
@@ -321,8 +332,23 @@
       ws.onclose = () => {
         if (embed.ws === ws) {
           embed.ws = null;
-          embed.profileId = "";
-          setEmbedStatus("连接已断开", false);
+          const canRetry = aia.pageOpen
+            && aia.stageView === "web"
+            && aia.activeAccountId === acc.id
+            && (embed.reconnectAttempts || 0) < 4;
+          if (canRetry) {
+            embed.reconnectAttempts = (embed.reconnectAttempts || 0) + 1;
+            const delay = Math.min(1800, 350 * embed.reconnectAttempts);
+            setEmbedStatus(`重连中 (${embed.reconnectAttempts}/4)…`, false);
+            embed.reconnectTimer = setTimeout(() => {
+              if (aia.pageOpen && aia.stageView === "web" && aia.activeAccountId === acc.id) {
+                connectEmbedStream(acc, false, { isReconnect: true });
+              }
+            }, delay);
+          } else {
+            embed.profileId = "";
+            setEmbedStatus("连接已断开", false);
+          }
         }
       };
     } catch (err) {

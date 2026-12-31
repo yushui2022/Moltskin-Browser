@@ -524,6 +524,16 @@ def build_kernel_args(
         args.append(f"--moltskin-device-memory={mem}")
     if hw_seed and _has_cap(chromium_native.HARDWARE_PROFILE_CAPABILITY):
         args.append(f"--moltskin-hardware-seed={hw_seed}")
+    if hw_seed and _has_cap(chromium_native.MEDIA_DEVICES_CAPABILITY):
+        media_devices_mode = chromium.resolve_media_devices_arg(
+            target_family=target_family,
+            cross_os=cross_os,
+            chromium_screen=screen_spec,
+            canvas_noise_seed=canvas_seed,
+            audio_noise_seed=audio_seed,
+            client_rects_noise_seed=rects_seed,
+        )
+        args.append(f"--{chromium_native.MEDIA_DEVICES_CAPABILITY}={media_devices_mode}")
 
     if canvas_seed and _has_cap(chromium_native.CANVAS_NOISE_CAPABILITY):
         args.append(f"--{chromium_native.CANVAS_NOISE_CAPABILITY}={canvas_seed}")

@@ -21,12 +21,11 @@ function syncQuickProxyRelayFields() {
 function populateQuickProxyRelayNodes(excludeId = "", selectedId = "") {
   const sel = $("qpRelayNodeSelect");
   if (!sel) return;
-  const others = (state.proxies || []).filter((x) => (
-    (!excludeId || x.id !== excludeId) && String(x.protocol || "").toLowerCase() !== "ssh"
-  ));
-  sel.innerHTML = `<option value="">— 或选代理池其他节点作为前置 —</option>` + others.map((px) => (
-    `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
-  )).join("");
+  const others = (state.proxies || []).filter((x) => !excludeId || x.id !== excludeId);
+  sel.innerHTML = `<option value="">— 或选代理池其他节点作为前置（含 SSH 隧道）—</option>` + others.map((px) => {
+    const tag = px.has_ssh_key ? " · SSH 私钥" : "";
+    return `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)}${tag})</option>`;
+  }).join("");
   sel.value = selectedId || "";
 }
 

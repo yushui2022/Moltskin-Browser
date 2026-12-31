@@ -173,6 +173,16 @@ def test_open_panel_detects_closed_macos_panel_window(tmp_path: Path, monkeypatc
     assert open_panel._is_manager_panel_open(tmp_path) is True
 
 
+def test_patch_0002_routes_macos_last_window_close_through_cmd_q_shutdown():
+    """Issue #225: macOS red X on the last window must enter OnClosingAllBrowsers + CloseAllBrowsersAndQuit
+    before SessionDataService runs SessionDataDeleter, matching Cmd+Q exit speed and session_data_status=5."""
+    patch = (Path(__file__).resolve().parents[1] / "chromium" / "patches" / "0002-moltskin-ui-panel-and-branding.patch").read_text(encoding="utf-8")
+    assert "moltskin-quit-on-last-window-close" in patch
+    assert "chrome::OnClosingAllBrowsers(true);" in patch
+    assert "chrome::CloseAllBrowsersAndQuit();" in patch
+    assert "browser_shutdown::IsTryingToQuit()" in patch
+
+
 @pytest.mark.skipif(
     sys.platform != "darwin" or os.environ.get("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
     reason="Native macOS Chromium window-close verification",

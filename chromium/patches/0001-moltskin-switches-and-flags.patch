@@ -1,5 +1,5 @@
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
-index 2a95c14be1..9292d086a8 100644
+index 2a95c14be1..154862315a 100644
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
 @@ -52,6 +52,7 @@
@@ -10,7 +10,7 @@ index 2a95c14be1..9292d086a8 100644
  #include "chrome/common/profiler/chrome_thread_group_profiler_client.h"
  #include "chrome/common/profiler/chrome_thread_profiler_client.h"
  #include "chrome/common/profiler/core_unwinders.h"
-@@ -439,6 +440,62 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
+@@ -439,6 +440,63 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
    } else {
      printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
             chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
@@ -30,6 +30,7 @@ index 2a95c14be1..9292d086a8 100644
 +      puts("moltskin-cross-os-fonts");
 +      puts("moltskin-limit-hardware-reporting");
 +      puts("moltskin-hardware-profile");
++      puts("moltskin-media-devices");
 +      puts("moltskin-locale");
 +      puts("moltskin-hide-webdriver");
 +      puts("moltskin-cdp-stealth");
@@ -220,7 +221,7 @@ index 4b2211e518..fd616c4158 100644
        // Need to tell the zygote that it is headless so that we don't try to use
        // the wrong type of main delegate.
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
-index a9e7322280..2833b128f6 100644
+index a9e7322280..9697711b09 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
 @@ -206,6 +206,7 @@
@@ -231,7 +232,7 @@ index a9e7322280..2833b128f6 100644
  #include "third_party/blink/public/common/page/launching_process_state.h"
  #include "third_party/blink/public/common/storage_key/storage_key.h"
  #include "third_party/blink/public/common/switches.h"
-@@ -4068,6 +4069,34 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+@@ -4068,6 +4069,35 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
        blink::switches::kMinHeightForGpuRasterTile,
        blink::switches::kMaxUntiledLayerWidth,
        blink::switches::kMaxUntiledLayerHeight,
@@ -251,6 +252,7 @@ index a9e7322280..2833b128f6 100644
 +      blink::switches::kMoltskinHardwareSeed,
 +      blink::switches::kMoltskinLimitHardwareReporting,
 +      blink::switches::kMoltskinLocale,
++      blink::switches::kMoltskinMediaDevices,
 +      blink::switches::kMoltskinPlatform,
 +      blink::switches::kMoltskinPortScanProtection,
 +      blink::switches::kMoltskinScreenMetrics,
@@ -341,16 +343,17 @@ index 3066ee6c66..2fd8973e7b 100644
    base::apple::ScopedNSAutoreleasePool* pool = parameters.autorelease_pool;
  #endif  // BUILDFLAG(IS_MAC)
 diff --git a/third_party/blink/public/common/BUILD.gn b/third_party/blink/public/common/BUILD.gn
-index 5fa29cbf5c..2fb6a4cbd3 100644
+index 5fa29cbf5c..40aea6143f 100644
 --- a/third_party/blink/public/common/BUILD.gn
 +++ b/third_party/blink/public/common/BUILD.gn
-@@ -230,6 +230,13 @@ source_set("headers") {
+@@ -230,6 +230,14 @@ source_set("headers") {
      "metrics/accept_language_and_content_language_usage.h",
      "metrics/document_update_reason.h",
      "mime_util/mime_util.h",
 +    "moltskin_brand.h",
 +    "moltskin_client_rects.h",
 +    "moltskin_hardware.h",
++    "moltskin_media_devices.h",
 +    "moltskin_platform.h",
 +    "moltskin_port_scan.h",
 +    "moltskin_switches.h",
@@ -703,6 +706,215 @@ index 0000000000..4009505633
 +}  // namespace blink
 +
 +#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_HARDWARE_H_
+diff --git a/third_party/blink/public/common/moltskin_media_devices.h b/third_party/blink/public/common/moltskin_media_devices.h
+new file mode 100644
+index 0000000000..7ab405ead6
+--- /dev/null
++++ b/third_party/blink/public/common/moltskin_media_devices.h
+@@ -0,0 +1,203 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_MEDIA_DEVICES_H_
++#define THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_MEDIA_DEVICES_H_
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++#include "base/command_line.h"
++#include "base/strings/string_util.h"
++#include "build/build_config.h"
++#include "third_party/blink/public/common/moltskin_hardware.h"
++#include "third_party/blink/public/common/moltskin_platform.h"
++#include "third_party/blink/public/common/moltskin_switches.h"
++
++namespace blink {
++
++enum class MoltskinMediaChassis {
++  kLaptop,
++  kDesktop,
++  kMobile,
++};
++
++struct MoltskinMediaDeviceProfile {
++  bool enabled = false;
++  std::string target_os;  // windows, macos, linux, android, ios
++  MoltskinMediaChassis chassis = MoltskinMediaChassis::kLaptop;
++  bool has_default_audio = true;
++  bool has_communications = false;
++  bool has_builtin_camera = true;
++
++  std::string audio_in_id;
++  std::string video_in_id;
++  std::string audio_out_id;
++  std::string audio_group_id;
++  std::string video_group_id;
++
++  std::string mic_label;
++  std::string default_mic_label;
++  std::string communications_mic_label;
++  std::string camera_label;
++  std::string spk_label;
++  std::string default_spk_label;
++  std::string communications_spk_label;
++};
++
++inline bool MoltskinIsDesktopMacScreenMetric(std::string_view screen_metric) {
++  if (screen_metric.empty()) {
++    return false;
++  }
++  const size_t x1 = screen_metric.find('x');
++  if (x1 == std::string_view::npos) {
++    return false;
++  }
++  const size_t x2 = screen_metric.find('x', x1 + 1);
++  if (x2 == std::string_view::npos) {
++    return false;
++  }
++  const std::string_view dim = screen_metric.substr(0, x2);
++  // External 16:9 desktop displays on macOS (Mac mini / Mac Studio / iMac
++  // external monitor presets) vs MacBook 16:10 / notched Retina panels.
++  return dim == "1920x1080" || dim == "2304x1296" || dim == "2560x1440" ||
++         dim == "3008x1692" || dim == "3840x2160";
++}
++
++inline MoltskinMediaDeviceProfile GetMoltskinMediaDeviceProfile() {
++  MoltskinMediaDeviceProfile profile;
++  const uint32_t hardware_seed = GetMoltskinHardwareSeed();
++  if (hardware_seed == 0) {
++    return profile;
++  }
++
++  const base::CommandLine* command_line =
++      base::CommandLine::ForCurrentProcess();
++  std::optional<MoltskinMediaChassis> explicit_chassis;
++  if (command_line->HasSwitch(switches::kMoltskinMediaDevices)) {
++    const std::string mode = base::ToLowerASCII(
++        command_line->GetSwitchValueASCII(switches::kMoltskinMediaDevices));
++    if (mode == "native" || mode == "off" || mode == "none" ||
++        mode == "false" || mode == "0") {
++      return profile;
++    }
++    if (mode == "virtual:desktop" || mode == "desktop") {
++      explicit_chassis = MoltskinMediaChassis::kDesktop;
++    } else if (mode == "virtual:laptop" || mode == "laptop") {
++      explicit_chassis = MoltskinMediaChassis::kLaptop;
++    } else if (mode == "virtual:mobile" || mode == "mobile") {
++      explicit_chassis = MoltskinMediaChassis::kMobile;
++    } else if (mode != "virtual" && mode != "on" && mode != "1" &&
++               !mode.empty()) {
++      return profile;
++    }
++  }
++
++  const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
++  if (platform) {
++    profile.target_os = platform->platform;
++  } else {
++#if BUILDFLAG(IS_WIN)
++    profile.target_os = "windows";
++#elif BUILDFLAG(IS_LINUX)
++    profile.target_os = "linux";
++#elif BUILDFLAG(IS_ANDROID)
++    profile.target_os = "android";
++#else
++    profile.target_os = "macos";
++#endif
++  }
++
++  if (profile.target_os == "android" || profile.target_os == "ios") {
++    profile.chassis = MoltskinMediaChassis::kMobile;
++  } else if (explicit_chassis.has_value()) {
++    profile.chassis = *explicit_chassis;
++  } else if (profile.target_os == "macos" &&
++             command_line->HasSwitch(switches::kMoltskinScreenMetrics) &&
++             MoltskinIsDesktopMacScreenMetric(command_line->GetSwitchValueASCII(
++                 switches::kMoltskinScreenMetrics))) {
++    profile.chassis = MoltskinMediaChassis::kDesktop;
++  } else {
++    profile.chassis = MoltskinMediaChassis::kLaptop;
++  }
++
++  profile.enabled = true;
++  profile.audio_in_id = GetMoltskinHardwareHexId(hardware_seed, 0xA01U);
++  profile.video_in_id = GetMoltskinHardwareHexId(hardware_seed, 0xB02U);
++  profile.audio_out_id = GetMoltskinHardwareHexId(hardware_seed, 0xC03U);
++  profile.audio_group_id = GetMoltskinHardwareHexId(hardware_seed, 0xD04U);
++  profile.video_group_id = GetMoltskinHardwareHexId(hardware_seed, 0xE05U);
++
++  if (profile.target_os == "windows") {
++    profile.has_default_audio = true;
++    profile.has_communications = true;
++    profile.has_builtin_camera =
++        profile.chassis != MoltskinMediaChassis::kDesktop;
++    profile.mic_label = "Microphone (Realtek(R) Audio)";
++    profile.default_mic_label = "Default - Microphone (Realtek(R) Audio)";
++    profile.communications_mic_label =
++        "Communications - Microphone (Realtek(R) Audio)";
++    profile.camera_label = "HD WebCam";
++    profile.spk_label = "Speakers (Realtek(R) Audio)";
++    profile.default_spk_label = "Default - Speakers (Realtek(R) Audio)";
++    profile.communications_spk_label =
++        "Communications - Speakers (Realtek(R) Audio)";
++  } else if (profile.target_os == "linux") {
++    profile.has_default_audio = true;
++    profile.has_communications = false;
++    profile.has_builtin_camera =
++        profile.chassis != MoltskinMediaChassis::kDesktop;
++    profile.mic_label = "Built-in Audio Analog Stereo";
++    profile.default_mic_label = "Default - Built-in Audio Analog Stereo";
++    profile.camera_label = profile.chassis == MoltskinMediaChassis::kDesktop
++                               ? "USB Camera"
++                               : "Integrated Camera";
++    profile.spk_label = "Built-in Audio Analog Stereo";
++    profile.default_spk_label = "Default - Built-in Audio Analog Stereo";
++  } else if (profile.target_os == "android") {
++    profile.has_default_audio = true;
++    profile.has_communications = false;
++    profile.has_builtin_camera = true;
++    profile.mic_label = "Android Audio Input";
++    profile.default_mic_label = "Default";
++    profile.camera_label = "camera2 1, facing front";
++    profile.spk_label = "Speakerphone";
++    profile.default_spk_label = "Default";
++  } else if (profile.target_os == "ios") {
++    profile.has_default_audio = true;
++    profile.has_communications = false;
++    profile.has_builtin_camera = true;
++    profile.mic_label = "iPhone Microphone";
++    profile.default_mic_label = "Default - iPhone Microphone";
++    profile.camera_label = "Front Camera";
++    profile.spk_label = "Speaker";
++    profile.default_spk_label = "Default - Speaker";
++  } else {
++    // macOS
++    profile.has_default_audio = true;
++    profile.has_communications = false;
++    if (profile.chassis == MoltskinMediaChassis::kDesktop) {
++      profile.has_builtin_camera = false;
++      profile.mic_label = "External Microphone";
++      profile.default_mic_label = "Default - External Microphone";
++      profile.camera_label = "USB HD Camera";
++      profile.spk_label = "Mac mini Speakers (Built-in)";
++      profile.default_spk_label = "Default - Mac mini Speakers (Built-in)";
++    } else {
++      profile.has_builtin_camera = true;
++      profile.mic_label = "MacBook Pro Microphone (Built-in)";
++      profile.default_mic_label = "Default - MacBook Pro Microphone (Built-in)";
++      profile.camera_label = "FaceTime HD Camera";
++      profile.spk_label = "MacBook Pro Speakers (Built-in)";
++      profile.default_spk_label = "Default - MacBook Pro Speakers (Built-in)";
++    }
++  }
++
++  return profile;
++}
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_MEDIA_DEVICES_H_
 diff --git a/third_party/blink/public/common/moltskin_platform.h b/third_party/blink/public/common/moltskin_platform.h
 new file mode 100644
 index 0000000000..5b7392fc86
@@ -893,10 +1105,10 @@ index 0000000000..6bd060a011
 +#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_PORT_SCAN_H_
 diff --git a/third_party/blink/public/common/moltskin_switches.h b/third_party/blink/public/common/moltskin_switches.h
 new file mode 100644
-index 0000000000..1111111111
+index 0000000000..76bf3168ef
 --- /dev/null
 +++ b/third_party/blink/public/common/moltskin_switches.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,112 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -928,6 +1140,12 @@ index 0000000000..1111111111
 +// Per-profile seed for storage quota, audio metadata, battery and media
 +// device anti-correlation.
 +inline constexpr char kMoltskinHardwareSeed[] = "moltskin-hardware-seed";
++
++// Controls virtual media device synthesis: "native" keeps host devices while
++// preserving hardware-seed quota/battery/audio anti-correlation; "virtual",
++// "virtual:laptop", "virtual:desktop", or "virtual:mobile" synthesizes
++// chassis-consistent per-profile virtual media devices.
++inline constexpr char kMoltskinMediaDevices[] = "moltskin-media-devices";
 +
 +// Keeps navigator.webdriver false even when the browser was started by an
 +// automation client that enables the automation-controlled runtime feature.
