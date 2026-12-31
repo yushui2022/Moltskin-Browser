@@ -226,3 +226,142 @@ def test_issue374_ws_server_origin_idle_ping_and_connection_cap(tmp_path: Path, 
     finally:
         ws2.close()
         mgr.stop("pf_sec_1")
+
+
+def _encode_masked_ws_frame(opcode: int, payload: bytes, *, fin: bool = True) -> bytes:
+    b0 = (0x80 if fin else 0x00) | (opcode & 0x0F)
+    mask = b"\x12\x34\x56\x78"
+    n = len(payload)
+    if n < 126:
+        header = bytes([b0, 0x80 | n])
+    elif n < 65536:
+        header = bytes([b0, 0x80 | 126]) + n.to_bytes(2, "big")
+    else:
+        header = bytes([b0, 0x80 | 127]) + n.to_bytes(8, "big")
+    masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+    return header + mask + masked
+
+
+def _decode_server_ws_frames(raw: bytes) -> list[tuple[int, bytes]]:
+    frames: list[tuple[int, bytes]] = []
+    pos = 0
+    while pos + 2 <= len(raw):
+        opcode = raw[pos] & 0x0F
+        length = raw[pos + 1] & 0x7F
+        pos += 2
+        if length == 126:
+            if pos + 2 > len(raw):
+                break
+            length = int.from_bytes(raw[pos : pos + 2], "big")
+            pos += 2
+        elif length == 127:
+            if pos + 8 > len(raw):
+                break
+            length = int.from_bytes(raw[pos : pos + 8], "big")
+            pos += 8
+        if pos + length > len(raw):
+            break
+        frames.append((opcode, raw[pos : pos + length]))
+        pos += length
+    return frames
+
+
+def _tcp_socketpair() -> tuple[socket.socket, socket.socket]:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    try:
+        cli = socket.create_connection(listener.getsockname(), timeout=2.0)
+        srv, _ = listener.accept()
+        return srv, cli
+    finally:
+        listener.close()
+
+
+def test_ws_server_concurrent_streaming_does_not_race_recv_timeout_or_spam_pings(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Broadcaster _send_raw() must not mutate socket timeout, spam pings, or drop split frames."""
+    import time
+
+    monkeypatch.setattr(ws_server, "WS_PING_INTERVAL_SEC", 0.35)
+    monkeypatch.setattr(ws_server, "WS_IDLE_TIMEOUT_SEC", 1.5)
+    monkeypatch.setattr(ws_server, "WS_SEND_TIMEOUT_SEC", 0.05)
+
+    srv_sock, cli_sock = _tcp_socketpair()
+    ws_conn = ws_server._ServerWebSocketConn(srv_sock)
+    received_texts: list[str | None] = []
+    stop_stream = threading.Event()
+    stream_errors: list[Exception] = []
+
+    def _reader() -> None:
+        try:
+            received_texts.append(ws_conn.recv_text())
+        except Exception as exc:  # noqa: BLE001
+            stream_errors.append(exc)
+
+    def _broadcaster() -> None:
+        seq = 0
+        while not stop_stream.is_set():
+            seq += 1
+            try:
+                ws_conn.send_binary_frame({"seq": seq, "w": 800, "h": 600}, b"\xff\xd8" + b"x" * 256)
+            except Exception as exc:  # noqa: BLE001
+                stream_errors.append(exc)
+                break
+            time.sleep(0.01)
+
+    reader_t = threading.Thread(target=_reader, daemon=True)
+    stream_t = threading.Thread(target=_broadcaster, daemon=True)
+    reader_t.start()
+    stream_t.start()
+
+    client_rx = bytearray()
+    cli_sock.settimeout(0.02)
+    try:
+        # Send first byte of a client text frame while broadcaster is streaming at ~100 fps
+        # with WS_SEND_TIMEOUT_SEC=0.05 (< WS_PING_INTERVAL_SEC=0.35). With the old shared
+        # settimeout() bug, _send_raw() would shorten recv() to 0.05s and immediately drop
+        # the connection on the partial header or spam pings every 0.05s.
+        frame = _encode_masked_ws_frame(0x1, b'{"type":"ping"}')
+        cli_sock.sendall(frame[:1])
+        t_end = time.monotonic() + 0.18
+        while time.monotonic() < t_end:
+            try:
+                chunk = cli_sock.recv(65536)
+                if chunk:
+                    client_rx.extend(chunk)
+            except TimeoutError:
+                pass
+        # Finish sending the rest of the split frame well within WS_PING_INTERVAL_SEC
+        cli_sock.sendall(frame[1:])
+        reader_t.join(timeout=2.0)
+        assert not reader_t.is_alive()
+    finally:
+        stop_stream.set()
+        stream_t.join(timeout=2.0)
+        ws_conn.close()
+        cli_sock.close()
+
+    assert not stream_errors, f"unexpected concurrent errors: {stream_errors}"
+    assert received_texts == ['{"type":"ping"}']
+    frames = _decode_server_ws_frames(bytes(client_rx))
+    binary_frames = [f for f in frames if f[0] == 0x2]
+    ping_frames = [f for f in frames if f[0] == 0x9]
+    assert len(binary_frames) >= 5, "expected continuous screencast binary frames"
+    assert len(ping_frames) == 0, f"expected zero premature ping frames before WS_PING_INTERVAL_SEC, got {len(ping_frames)}"
+
+
+def test_ws_server_stalled_half_frame_still_times_out(monkeypatch: pytest.MonkeyPatch):
+    """A genuinely stalled partial WebSocket frame must still disconnect cleanly."""
+    monkeypatch.setattr(ws_server, "WS_PING_INTERVAL_SEC", 0.06)
+    monkeypatch.setattr(ws_server, "WS_IDLE_TIMEOUT_SEC", 0.5)
+
+    srv_sock, cli_sock = _tcp_socketpair()
+    ws_conn = ws_server._ServerWebSocketConn(srv_sock)
+    try:
+        cli_sock.sendall(b"\x81")  # 1-byte truncated header, never completed
+        assert ws_conn.recv_text() is None
+    finally:
+        ws_conn.close()
+        cli_sock.close()
