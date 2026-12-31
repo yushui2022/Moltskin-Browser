@@ -22,7 +22,7 @@ from moltskin.services.core import cdp, humanize, mcp_server
 def test_mcp_exposes_complete_agent_toolset():
     tools = mcp_server.mcp._tool_manager.list_tools()
     tool_names = {tool.name for tool in tools}
-    assert len(tool_names) == 74
+    assert len(tool_names) == 75
     expected = {
         # Profile lifecycle & state
         "get_default_browser",
@@ -87,6 +87,7 @@ def test_mcp_exposes_complete_agent_toolset():
         "batch_schedule_social_posts",
         "list_social_calendar",
         "run_social_calendar_task",
+        "list_activity_logs",
     }
     assert expected <= tool_names
 

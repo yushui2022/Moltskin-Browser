@@ -116,7 +116,7 @@ Connect **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Harness (`dsh`)*
 To reuse your own `SKILL.md` files in the built-in Side Agent, open **Local skills** beside the message box. Choose a repository or paste its path, scan it, select trusted skills and save. Start a message with `$weekly-report` to use that skill explicitly. [Local skill format, model visibility and limits](docs/API.md#local-side-agent-skills)
 
 <details>
-<summary><strong>Codex / Cursor Config &amp; Built-In MCP Tools (74)</strong></summary>
+<summary><strong>Codex / Cursor Config &amp; Built-In MCP Tools (75)</strong></summary>
 
 ```toml
 # OpenAI Codex (~/.codex/config.toml)
