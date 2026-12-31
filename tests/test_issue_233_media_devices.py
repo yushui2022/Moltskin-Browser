@@ -125,10 +125,23 @@ def test_prepare_launch_omits_media_devices_switch_on_legacy_kernels(tmp_path: P
     assert not any(a.startswith("--moltskin-media-devices") for a in args)
 
 
-def test_standalone_kernel_args_emits_media_devices_mode(monkeypatch):
+def test_standalone_kernel_args_emits_media_devices_mode(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(standalone.host_platform, "family", "macos")
     monkeypatch.setattr(chromium, "_host_platform_family", lambda: "macos")
     monkeypatch.setattr(chromium, "_host_macos_is_desktop", lambda: True)
+    monkeypatch.setattr(
+        chromium_native,
+        "resolve_build",
+        lambda _ver=None: chromium_native.InstalledBuild(
+            tmp_path / "Chromium",
+            "159.0.8154.113",
+            frozenset({
+                chromium_native.HARDWARE_PROFILE_CAPABILITY,
+                chromium_native.MEDIA_DEVICES_CAPABILITY,
+                chromium_native.PLATFORM_CAPABILITY,
+            }),
+        ),
+    )
     res_stealth = standalone.build_kernel_args(
         os_family="macos",
         seed=42,
@@ -146,6 +159,20 @@ def test_standalone_kernel_args_emits_media_devices_mode(monkeypatch):
         audio_noise=False,
     )
     assert any(a.startswith("--moltskin-media-devices=virtual:") for a in res_cross["args"])
+
+    # Older prebuilt kernels without moltskin-media-devices capability must omit the switch cleanly.
+    monkeypatch.setattr(
+        chromium_native,
+        "resolve_build",
+        lambda _ver=None: chromium_native.InstalledBuild(
+            tmp_path / "Chromium",
+            "159.0.8154.113",
+            frozenset({chromium_native.HARDWARE_PROFILE_CAPABILITY}),
+        ),
+    )
+    res_legacy = standalone.build_kernel_args(os_family="macos", seed=42)
+    assert "--moltskin-hardware-seed=" in " ".join(res_legacy["args"])
+    assert not any(a.startswith("--moltskin-media-devices") for a in res_legacy["args"])
 
 
 class _MediaProbeHandler(http.server.BaseHTTPRequestHandler):
