@@ -69,6 +69,7 @@ def fill_op(
     keystrokes = 0
     verified = True
     recovered = False
+    pos_dpr = float(pos.get("dpr") or 1.0)
     if pos.get("tag") == "select":
         yield from move_cursor_op(
             sid,
@@ -80,6 +81,7 @@ def fill_op(
             target_width=min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0)),
             viewport_w=float(pos.get("viewport_w") or 1280.0),
             viewport_h=float(pos.get("viewport_h") or 800.0),
+            dpr=pos_dpr,
         )
         sel_res = yield eval_isolated(sid, _select_option_js(selector, value))
         verified = bool(isinstance(sel_res, dict) and sel_res.get("matched"))
@@ -94,6 +96,7 @@ def fill_op(
             target_width=min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0)),
             viewport_w=float(pos.get("viewport_w") or 1280.0),
             viewport_h=float(pos.get("viewport_h") or 800.0),
+            dpr=pos_dpr,
         )
         if frame_widget:
             try:
@@ -114,6 +117,7 @@ def fill_op(
                     target_width=min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0)),
                     viewport_w=float(pos.get("viewport_w") or 1280.0),
                     viewport_h=float(pos.get("viewport_h") or 800.0),
+                    dpr=float(pos.get("dpr") or pos_dpr),
                 )
                 yield frame_op(frame_controls.check_focus(pos, attempts=8, interval=0.04))
         else:

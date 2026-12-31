@@ -339,6 +339,8 @@ class LiveViewportRelay(_RelayTransportMixin):
                 }
                 if mtype in ("mousePressed", "mouseReleased"):
                     params["clickCount"] = max(1, int(ev.get("clickCount") or 1))
+                if mtype == "mousePressed" or (mtype == "mouseMoved" and buttons_mask != 0):
+                    params["force"] = 0.5
                 self._send_async("Input.dispatchMouseEvent", params, session_id=sid)
                 sent += 1
             elif kind == "wheel":

@@ -5,6 +5,43 @@ Subject: [PATCH] CDP Runtime.enable stealth & automation flag suppression
 
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+index a769abea2a..09eadfbf4a 100644
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -460,7 +460,17 @@ CreateWebMouseEvent(const std::string& event_type,
+   int event_modifiers =
+       GetEventModifiers(modifiers.value_or(blink::WebInputEvent::kNoModifiers),
+                         false, false, 0, buttons.value_or(0));
+-  event_modifiers |= button_modifiers;
++  // On mouseReleased, button_modifiers carries the released button bit (e.g.
++  // kLeftButtonDown) which must not be OR-ed into event_modifiers: W3C
++  // UI/Pointer Events require `buttons` on mouseup/pointerup to reflect only
++  // buttons still held after release. Likewise, when a caller explicitly
++  // supplies `buttons` on mouseMoved, honor that exact bitmask.
++  if (type == blink::WebInputEvent::Type::kMouseUp ||
++      (type == blink::WebInputEvent::Type::kMouseMove && buttons.has_value())) {
++    event_modifiers |= blink::WebInputEvent::kFromDebugger;
++  } else {
++    event_modifiers |= button_modifiers;
++  }
+   base::TimeTicks event_timestamp = GetEventTimeTicks(timestamp);
+ 
+   std::unique_ptr<blink::WebMouseEvent> mouse_event;
+@@ -506,7 +516,12 @@ CreateWebMouseEvent(const std::string& event_type,
+   mouse_event->button = event_button;
+   mouse_event->click_count = click_count.value_or(0);
+   mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
+-  mouse_event->force = force.value_or(0);
++  // Leave force as NaN when omitted so Blink's GetPointerEventPressure()
++  // synthesizes the standard mouse default (0.5 while buttons != 0, 0
++  // otherwise), matching hardware mouse events instead of leaking pressure 0.
++  mouse_event->force = force.has_value()
++                           ? static_cast<float>(force.value())
++                           : std::numeric_limits<float>::quiet_NaN();
+   mouse_event->tangential_pressure = tangential_pressure.value_or(0);
+   mouse_event->tilt_x = tilt_x.value_or(0);
+   mouse_event->tilt_y = tilt_y.value_or(0);
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
 index f801a3361d..ba7a42893b 100644
 --- a/content/child/runtime_features.cc

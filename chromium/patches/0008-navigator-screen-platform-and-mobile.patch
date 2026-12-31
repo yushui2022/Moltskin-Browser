@@ -282,6 +282,93 @@ index 8d4c98859d..33d7d8c2f2 100644
    return override_value.value_or(color_space_utilities::GetColorSpaceGamut(
        frame->GetPage()->GetChromeClient().GetScreenInfo(*frame)));
  }
+diff --git a/third_party/blink/renderer/core/events/mouse_event.cc b/third_party/blink/renderer/core/events/mouse_event.cc
+index 7f9b51bb4d..3e295dd457 100644
+--- a/third_party/blink/renderer/core/events/mouse_event.cc
++++ b/third_party/blink/renderer/core/events/mouse_event.cc
+@@ -22,7 +22,11 @@
+ 
+ #include "third_party/blink/renderer/core/events/mouse_event.h"
+ 
++#include <algorithm>
++#include <cmath>
++
+ #include "third_party/blink/public/common/input/web_pointer_properties.h"
++#include "third_party/blink/public/common/moltskin_platform.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_mouse_event_init.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/dom/element.h"
+@@ -33,12 +37,15 @@
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_view.h"
++#include "third_party/blink/renderer/core/frame/moltskin_screen_metrics.h"
++#include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
+ #include "third_party/blink/renderer/core/html/html_frame_element_base.h"
+ #include "third_party/blink/renderer/core/html/media/html_media_element.h"
+ #include "third_party/blink/renderer/core/input/input_device_capabilities.h"
+ #include "third_party/blink/renderer/core/layout/layout_object.h"
+ #include "third_party/blink/renderer/core/layout/layout_view.h"
++#include "third_party/blink/renderer/core/page/chrome_client.h"
+ #include "third_party/blink/renderer/core/page/page.h"
+ #include "third_party/blink/renderer/core/page/pointer_lock_controller.h"
+ #include "third_party/blink/renderer/core/paint/paint_layer.h"
+@@ -217,6 +224,54 @@ void MouseEvent::SetCoordinatesFromWebPointerProperties(
+         frame->View()->ConvertFromRootFrame(root_frame_point);
+     inverse_zoom_factor = 1.0f / frame->LayoutZoomFactor();
+     client_point = gfx::ScalePoint(frame_point, inverse_zoom_factor);
++
++    // Align MouseEvent/PointerEvent/WheelEvent screenX/screenY with Patch 0008
++    // spoofed screen metrics & LocalDOMWindow::screenX/screenY so windows on
++    // secondary monitors or outside spoofed bounds never emit out-of-range
++    // screen coordinates.
++    if (const std::optional<MoltskinScreenMetrics> metrics =
++            GetMoltskinScreenMetrics()) {
++      if (Page* p = frame->GetPage()) {
++        if (const std::optional<MoltskinPlatform> platform =
++                GetMoltskinPlatform();
++            platform && platform->is_mobile()) {
++          gfx::PointF root_client =
++              gfx::ScalePoint(root_frame_point, inverse_zoom_factor);
++          screen_point.set_x(std::clamp(
++              root_client.x(), 0.0f,
++              static_cast<float>(std::max(0, metrics->width - 1))));
++          screen_point.set_y(std::clamp(
++              root_client.y(), 0.0f,
++              static_cast<float>(std::max(0, metrics->height - 1))));
++        } else if (!p->GetSettings()
++                        .GetReportScreenSizeInPhysicalPixelsQuirk()) {
++          ChromeClient& chrome_client = p->GetChromeClient();
++          const gfx::Rect raw_root = chrome_client.RootWindowRect(*frame);
++          int raw_screen_x = raw_root.x();
++          int raw_screen_y = raw_root.y();
++          if (dom_window->document() &&
++              dom_window->document()->TextScaleMetaTagPresent()) {
++            const float text_scale =
++                chrome_client.GetScreenInfo(*frame).text_scale_multiplier;
++            raw_screen_x =
++                static_cast<int>(lroundf(raw_screen_x * text_scale));
++            raw_screen_y =
++                static_cast<int>(lroundf(raw_screen_y * text_scale));
++          }
++          const int spoofed_screen_x = dom_window->screenX();
++          const int spoofed_screen_y = dom_window->screenY();
++          screen_point.Offset(
++              static_cast<float>(spoofed_screen_x - raw_screen_x),
++              static_cast<float>(spoofed_screen_y - raw_screen_y));
++          screen_point.set_x(std::clamp(
++              screen_point.x(), 0.0f,
++              static_cast<float>(std::max(0, metrics->width - 1))));
++          screen_point.set_y(std::clamp(
++              screen_point.y(), 0.0f,
++              static_cast<float>(std::max(0, metrics->height - 1))));
++        }
++      }
++    }
+   }
+ 
+   initializer->setScreenX(screen_point.x());
 diff --git a/third_party/blink/renderer/core/events/navigator_events.cc b/third_party/blink/renderer/core/events/navigator_events.cc
 index a57561775c..7bd9169a63 100644
 --- a/third_party/blink/renderer/core/events/navigator_events.cc

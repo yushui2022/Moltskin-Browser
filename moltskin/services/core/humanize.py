@@ -48,12 +48,27 @@ _CURSOR_MEMORY: "OrderedDict[tuple[str, str], tuple[float, float, float]]" = Ord
 _MAX_CURSOR_ENTRIES = 256
 
 
+def quantize_coord(val: float, dpr: float = 1.0) -> float:
+    """Snap a CSS pixel coordinate to the target page's physical pixel grid.
+
+    At devicePixelRatio <= 1 (100% display scaling), real mouse events only emit
+    integer CSS pixels; at DPR > 1 (e.g. 1.25 / 1.5 / 2), coordinates fall on
+    1 / DPR steps rather than arbitrary 0.1px fractions.
+    """
+    scale = float(dpr or 1.0)
+    if not math.isfinite(scale) or scale <= 1.0001:
+        return float(round(val))
+    return round(round(val * scale) / scale, 4)
+
+
 def get_or_seed_cursor(
     profile_key: str,
     target_id: str,
     viewport_w: float = 1280.0,
     viewport_h: float = 800.0,
     rng: random.Random | None = None,
+    *,
+    dpr: float = 1.0,
 ) -> tuple[float, float]:
     """Return last known cursor position for this tab, or seed an organic entry point."""
     r = rng or random
@@ -62,13 +77,14 @@ def get_or_seed_cursor(
     with _CURSOR_LOCK:
         if key in _CURSOR_MEMORY:
             x, y, _ = _CURSOR_MEMORY.pop(key)
-            _CURSOR_MEMORY[key] = (x, y, now)
-            return x, y
+            qx, qy = quantize_coord(x, dpr), quantize_coord(y, dpr)
+            _CURSOR_MEMORY[key] = (qx, qy, now)
+            return qx, qy
         vw = max(320.0, float(viewport_w or 1280.0))
         vh = max(240.0, float(viewport_h or 800.0))
         # Seed inside a natural idle reading zone rather than (0, 0)
-        sx = round(vw * r.uniform(0.22, 0.76), 1)
-        sy = round(vh * r.uniform(0.14, 0.54), 1)
+        sx = quantize_coord(vw * r.uniform(0.22, 0.76), dpr)
+        sy = quantize_coord(vh * r.uniform(0.14, 0.54), dpr)
         _CURSOR_MEMORY[key] = (sx, sy, now)
         while len(_CURSOR_MEMORY) > _MAX_CURSOR_ENTRIES:
             _CURSOR_MEMORY.popitem(last=False)
@@ -98,6 +114,7 @@ def sample_hitbox_point(
     *,
     tag: str = "",
     input_type: str = "",
+    dpr: float = 1.0,
     rng: random.Random | None = None,
 ) -> tuple[float, float]:
     """Sample a natural click/hover coordinate inside an element's bounding box.
@@ -110,7 +127,7 @@ def sample_hitbox_point(
     w = max(1.0, float(width))
     h = max(1.0, float(height))
     if w <= 4.0 or h <= 4.0:
-        return round(left + w / 2.0, 1), round(top + h / 2.0, 1)
+        return quantize_coord(left + w / 2.0, dpr), quantize_coord(top + h / 2.0, dpr)
 
     pad_x = max(1.5, min(w * 0.16, w * 0.4))
     pad_y = max(1.5, min(h * 0.18, h * 0.4))
@@ -129,7 +146,7 @@ def sample_hitbox_point(
     py = r.gauss(top + h * mean_ry, sigma_y)
     px = max(left + pad_x, min(left + w - pad_x, px))
     py = max(top + pad_y, min(top + h - pad_y, py))
-    return round(px, 1), round(py, 1)
+    return quantize_coord(px, dpr), quantize_coord(py, dpr)
 
 
 # ---------------------------------------------------------------------------
@@ -168,13 +185,15 @@ def _segment_samples(
     *,
     arc_scale: float,
     tremor_px: float,
+    dpr: float = 1.0,
     rng: random.Random,
 ) -> list[MouseSample]:
     dx = end[0] - start[0]
     dy = end[1] - start[1]
     dist = math.hypot(dx, dy)
+    end_q = (quantize_coord(end[0], dpr), quantize_coord(end[1], dpr))
     if dist < 1.2:
-        return [MouseSample(round(end[0], 1), round(end[1], 1), max(0.008, duration))]
+        return [MouseSample(end_q[0], end_q[1], max(0.008, duration))]
 
     # Target ~95-120 Hz coalesced HID cadence (8.5ms - 13ms per sample)
     avg_dt = rng.uniform(0.009, 0.013)
@@ -206,7 +225,7 @@ def _segment_samples(
 
     samples: list[MouseSample] = []
     elapsed = 0.0
-    last_xy = (round(start[0], 1), round(start[1], 1))
+    last_xy = (quantize_coord(start[0], dpr), quantize_coord(start[1], dpr))
     pending_dt = 0.0
 
     for idx, dt in enumerate(dts, start=1):
@@ -220,9 +239,9 @@ def _segment_samples(
             envelope = math.sin(math.pi * tau) * (1.0 - 0.35 * tau)
             bx += tremor_px * envelope * math.sin(tremor_freq * tau + tremor_phase_x)
             by += tremor_px * envelope * math.cos(tremor_freq * 0.87 * tau + tremor_phase_y)
-            xy = (round(bx, 1), round(by, 1))
+            xy = (quantize_coord(bx, dpr), quantize_coord(by, dpr))
         else:
-            xy = (round(end[0], 1), round(end[1], 1))
+            xy = end_q
 
         if xy == last_xy and idx < steps:
             continue
@@ -230,8 +249,8 @@ def _segment_samples(
         last_xy = xy
         pending_dt = 0.0
 
-    if not samples or (samples[-1].x, samples[-1].y) != (round(end[0], 1), round(end[1], 1)):
-        samples.append(MouseSample(round(end[0], 1), round(end[1], 1), max(0.006, round(pending_dt, 4))))
+    if not samples or (samples[-1].x, samples[-1].y) != end_q:
+        samples.append(MouseSample(end_q[0], end_q[1], max(0.006, round(pending_dt, 4))))
     return samples
 
 
@@ -242,6 +261,7 @@ def generate_mouse_trajectory(
     target_width: float = 36.0,
     speed: float = 1.0,
     allow_overshoot: bool = True,
+    dpr: float = 1.0,
     rng: random.Random | None = None,
 ) -> list[MouseSample]:
     """Generate a humanized cursor trajectory from `start` to `end`.
@@ -260,7 +280,13 @@ def generate_mouse_trajectory(
     dist = math.hypot(dx, dy)
 
     if dist < 2.0:
-        return [MouseSample(round(end[0], 1), round(end[1], 1), r.uniform(0.012, 0.025) / spd)]
+        return [
+            MouseSample(
+                quantize_coord(end[0], dpr),
+                quantize_coord(end[1], dpr),
+                r.uniform(0.012, 0.025) / spd,
+            )
+        ]
 
     eff_w = max(10.0, min(float(target_width or 36.0), 160.0))
     fitts_index = math.log2(1.0 + dist / eff_w)
@@ -275,6 +301,7 @@ def generate_mouse_trajectory(
             total_duration,
             arc_scale=r.uniform(0.035, 0.115),
             tremor_px=min(1.15, max(0.25, dist * 0.0022)),
+            dpr=dpr,
             rng=r,
         )
 
@@ -294,6 +321,7 @@ def generate_mouse_trajectory(
         primary_dur,
         arc_scale=r.uniform(0.04, 0.12),
         tremor_px=min(1.2, max(0.3, dist * 0.0024)),
+        dpr=dpr,
         rng=r,
     )
     part2 = _segment_samples(
@@ -302,6 +330,7 @@ def generate_mouse_trajectory(
         corrective_dur,
         arc_scale=r.uniform(0.02, 0.06),
         tremor_px=0.2,
+        dpr=dpr,
         rng=r,
     )
     # Brief visual recognition pause (~14-28ms) before corrective homing
@@ -313,6 +342,7 @@ def generate_mouse_trajectory(
 def sample_click_timings(
     *,
     speed: float = 1.0,
+    dpr: float = 1.0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Return realistic pre-press settle, press-hold dwell, micro-slip, and inter-click timings."""
@@ -321,7 +351,17 @@ def sample_click_timings(
     pre_press = max(0.012, min(0.065, r.gauss(0.028, 0.009))) / spd
     hold = max(0.038, min(0.135, math.exp(r.gauss(math.log(0.068), 0.18)))) / spd
     inter_click = max(0.075, min(0.165, r.gauss(0.108, 0.018))) / spd
-    slip = (round(r.choice((-1.0, 1.0)) * r.uniform(0.4, 1.1), 1), round(r.uniform(-0.8, 0.8), 1)) if r.random() < 0.28 else (0.0, 0.0)
+    if r.random() < 0.28:
+        scale = float(dpr or 1.0)
+        if not math.isfinite(scale) or scale <= 1.0001:
+            slip = (float(r.choice((-1, 1))), float(r.choice((-1, 0, 1))))
+        else:
+            slip = (
+                quantize_coord(r.choice((-1.0, 1.0)) * r.uniform(0.4, 1.1), scale),
+                quantize_coord(r.uniform(-0.8, 0.8), scale),
+            )
+    else:
+        slip = (0.0, 0.0)
     return {
         "pre_press_sec": pre_press,
         "hold_sec": hold,

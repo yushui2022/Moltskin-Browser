@@ -1059,6 +1059,8 @@ def _locate_selector_js(
     }}
     return true;
   }};
+  const dpr = Number(window.devicePixelRatio || 1);
+  const quant = (v) => (dpr <= 1.0001 ? Math.round(v) : Math.round(v * dpr) / dpr);
   const centerX = r.left + r.width / 2;
   const centerY = r.top + r.height / 2;
   let localCx = centerX;
@@ -1081,18 +1083,24 @@ def _locate_selector_js(
     const sigX = r.width * (isText ? 0.11 : 0.14);
     const sigY = r.height * 0.14;
     for (let attempt = 0; attempt < 4; attempt++) {{
-      const tx = Math.max(r.left + padX, Math.min(r.right - padX, r.left + r.width * meanRx + gauss() * sigX));
-      const ty = Math.max(r.top + padY, Math.min(r.bottom - padY, r.top + r.height * meanRy + gauss() * sigY));
+      const tx = quant(Math.max(r.left + padX, Math.min(r.right - padX, r.left + r.width * meanRx + gauss() * sigX)));
+      const ty = quant(Math.max(r.top + padY, Math.min(r.bottom - padY, r.top + r.height * meanRy + gauss() * sigY)));
       if (isHit(tx, ty)) {{
-        localCx = Math.round(tx * 10) / 10;
-        localCy = Math.round(ty * 10) / 10;
+        localCx = tx;
+        localCy = ty;
         hitVerified = true;
         break;
       }}
     }}
   }}
   if ({occ_flag} && !hitVerified) {{
-    if (isHit(centerX, centerY)) {{
+    const qCenterX = quant(centerX);
+    const qCenterY = quant(centerY);
+    if (isHit(qCenterX, qCenterY)) {{
+      localCx = qCenterX;
+      localCy = qCenterY;
+      hitVerified = true;
+    }} else if (isHit(centerX, centerY)) {{
       localCx = centerX;
       localCy = centerY;
       hitVerified = true;
@@ -1105,9 +1113,11 @@ def _locate_selector_js(
         [r.left + r.width * 0.5, r.top + r.height * 0.25],
       ];
       for (const [px, py] of probes) {{
-        if (isHit(px, py)) {{
-          localCx = Math.round(px * 10) / 10;
-          localCy = Math.round(py * 10) / 10;
+        const qpx = quant(px);
+        const qpy = quant(py);
+        if (isHit(qpx, qpy)) {{
+          localCx = qpx;
+          localCy = qpy;
           hitVerified = true;
           break;
         }}
@@ -1117,8 +1127,8 @@ def _locate_selector_js(
       return {{ occluded: true }};
     }}
   }}
-  const cx = Math.round((localCx + ox) * 10) / 10;
-  const cy = Math.round((localCy + oy) * 10) / 10;
+  const cx = quant(localCx + ox);
+  const cy = quant(localCy + oy);
   let hasValue = false;
   if ('value' in el) hasValue = String(el.value || '').length > 0;
   else if (el.isContentEditable) hasValue = String(el.textContent || '').length > 0;
@@ -1138,6 +1148,7 @@ def _locate_selector_js(
     height: r.height,
     viewport_w: window.innerWidth || 1280,
     viewport_h: window.innerHeight || 800,
+    dpr,
     tag,
     type,
     has_value: hasValue,

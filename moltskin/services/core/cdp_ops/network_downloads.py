@@ -48,7 +48,7 @@ def download_click_op(
         "Browser.setDownloadBehavior",
         {"behavior": "allow", "downloadPath": str(dl_dir), "eventsEnabled": True},
     )
-    tw, vw, vh = 36.0, 1280.0, 800.0
+    tw, vw, vh, dpr = 36.0, 1280.0, 800.0, 1.0
     if selector:
         pos = raise_if_locate_invalid(
             (yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)),
@@ -59,6 +59,7 @@ def download_click_op(
         tw = min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0))
         vw = float(pos.get("viewport_w") or 1280.0)
         vh = float(pos.get("viewport_h") or 800.0)
+        dpr = float(pos.get("dpr") or 1.0)
     elif x is not None and y is not None:
         cx, cy = float(x), float(y)
     else:
@@ -74,6 +75,7 @@ def download_click_op(
         target_width=tw,
         viewport_w=vw,
         viewport_h=vh,
+        dpr=dpr,
     )
 
     suggested = ""

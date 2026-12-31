@@ -79,6 +79,24 @@ def raise_if_locate_invalid(pos: dict[str, Any] | None, selector: str, *, kind: 
     return pos
 
 
+_VIEWPORT_DPR_EXPR = (
+    "({w: Math.max(1, window.innerWidth || 1280), "
+    "h: Math.max(1, window.innerHeight || 800), "
+    "dpr: Number(window.devicePixelRatio || 1)})"
+)
+
+
+def _read_viewport_dpr_op(sid: str):
+    vp = (yield eval_isolated(sid, _VIEWPORT_DPR_EXPR)) or {}
+    if not isinstance(vp, dict):
+        vp = {}
+    return (
+        float(vp.get("w") or 1280.0),
+        float(vp.get("h") or 800.0),
+        float(vp.get("dpr") or 1.0),
+    )
+
+
 def move_cursor_op(
     sid: str,
     target_id: str,
@@ -90,6 +108,7 @@ def move_cursor_op(
     target_width: float = 36.0,
     viewport_w: float = 1280.0,
     viewport_h: float = 800.0,
+    dpr: float = 1.0,
     buttons: int = 0,
     button_name: str = "none",
 ):
@@ -97,34 +116,49 @@ def move_cursor_op(
     pdir = yield profile_dir()
     profile_key = str(pdir)
     if not humanized:
-        yield call(
-            "Input.dispatchMouseEvent",
-            {"type": "mouseMoved", "x": end_x, "y": end_y, "button": button_name, "buttons": buttons},
-            session_id=sid,
-        )
+        params: dict[str, Any] = {
+            "type": "mouseMoved",
+            "x": end_x,
+            "y": end_y,
+            "button": button_name,
+            "buttons": buttons,
+        }
+        if buttons != 0:
+            params["force"] = 0.5
+        yield call("Input.dispatchMouseEvent", params, session_id=sid)
         humanize.update_cursor(profile_key, target_id, end_x, end_y)
         _emit_cursor(profile_key, end_x, end_y, viewport_w, viewport_h, pressed=(buttons != 0))
         return 1
 
-    start_x, start_y = humanize.get_or_seed_cursor(profile_key, target_id, viewport_w, viewport_h)
+    end_x = humanize.quantize_coord(end_x, dpr)
+    end_y = humanize.quantize_coord(end_y, dpr)
+    start_x, start_y = humanize.get_or_seed_cursor(profile_key, target_id, viewport_w, viewport_h, dpr=dpr)
     samples = humanize.generate_mouse_trajectory(
         (start_x, start_y),
         (end_x, end_y),
         target_width=target_width,
         speed=speed,
         allow_overshoot=(buttons == 0),
+        dpr=dpr,
     )
-    yield send_async(
-        "Input.dispatchMouseEvent",
-        {"type": "mouseMoved", "x": start_x, "y": start_y, "button": button_name, "buttons": buttons},
-        session_id=sid,
-    )
+    start_params: dict[str, Any] = {
+        "type": "mouseMoved",
+        "x": start_x,
+        "y": start_y,
+        "button": button_name,
+        "buttons": buttons,
+    }
+    if buttons != 0:
+        start_params["force"] = 0.5
+    yield send_async("Input.dispatchMouseEvent", start_params, session_id=sid)
     _emit_cursor(profile_key, start_x, start_y, viewport_w, viewport_h, pressed=(buttons != 0))
     last_idx = len(samples) - 1
     for idx, sample in enumerate(samples):
         if sample.dt > 0:
             yield sleep(sample.dt)
         params = {"type": "mouseMoved", "x": sample.x, "y": sample.y, "button": button_name, "buttons": buttons}
+        if buttons != 0:
+            params["force"] = 0.5
         if idx < last_idx:
             yield send_async("Input.dispatchMouseEvent", params, session_id=sid)
         else:
@@ -147,8 +181,12 @@ def dispatch_click_op(
     target_width: float = 36.0,
     viewport_w: float = 1280.0,
     viewport_h: float = 800.0,
+    dpr: float = 1.0,
 ):
     btn, mask = _button_mask(button)
+    if humanized:
+        x = humanize.quantize_coord(x, dpr)
+        y = humanize.quantize_coord(y, dpr)
     moves = yield from move_cursor_op(
         sid,
         target_id,
@@ -159,6 +197,7 @@ def dispatch_click_op(
         target_width=target_width,
         viewport_w=viewport_w,
         viewport_h=viewport_h,
+        dpr=dpr,
     )
     clicks = max(1, min(int(click_count), 3))
     if not humanized:
@@ -168,7 +207,15 @@ def dispatch_click_op(
             for idx in range(1, clicks + 1):
                 yield call(
                     "Input.dispatchMouseEvent",
-                    {"type": "mousePressed", "x": x, "y": y, "button": btn, "buttons": mask, "clickCount": idx},
+                    {
+                        "type": "mousePressed",
+                        "x": x,
+                        "y": y,
+                        "button": btn,
+                        "buttons": mask,
+                        "clickCount": idx,
+                        "force": 0.5,
+                    },
                     session_id=sid,
                 )
                 yield call(
@@ -181,7 +228,7 @@ def dispatch_click_op(
         return moves
 
     pdir = yield profile_dir()
-    timings = humanize.sample_click_timings(speed=speed)
+    timings = humanize.sample_click_timings(speed=speed, dpr=dpr)
     yield sleep(timings["pre_press_sec"])
     cur_x, cur_y = x, y
     for idx in range(1, clicks + 1):
@@ -189,16 +236,31 @@ def dispatch_click_op(
         try:
             yield call(
                 "Input.dispatchMouseEvent",
-                {"type": "mousePressed", "x": cur_x, "y": cur_y, "button": btn, "buttons": mask, "clickCount": idx},
+                {
+                    "type": "mousePressed",
+                    "x": cur_x,
+                    "y": cur_y,
+                    "button": btn,
+                    "buttons": mask,
+                    "clickCount": idx,
+                    "force": 0.5,
+                },
                 session_id=sid,
             )
             if idx == 1 and (timings["slip_dx"] or timings["slip_dy"]):
                 yield sleep(timings["hold_sec"] * 0.45)
-                cur_x = round(cur_x + timings["slip_dx"], 1)
-                cur_y = round(cur_y + timings["slip_dy"], 1)
+                cur_x = humanize.quantize_coord(cur_x + timings["slip_dx"], dpr)
+                cur_y = humanize.quantize_coord(cur_y + timings["slip_dy"], dpr)
                 yield call(
                     "Input.dispatchMouseEvent",
-                    {"type": "mouseMoved", "x": cur_x, "y": cur_y, "button": btn, "buttons": mask},
+                    {
+                        "type": "mouseMoved",
+                        "x": cur_x,
+                        "y": cur_y,
+                        "button": btn,
+                        "buttons": mask,
+                        "force": 0.5,
+                    },
                     session_id=sid,
                 )
                 _emit_cursor(pdir, cur_x, cur_y, viewport_w, viewport_h, pressed=True)
@@ -462,7 +524,7 @@ def click_op(
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    tw, vw, vh = 36.0, 1280.0, 800.0
+    tw, vw, vh, dpr = 36.0, 1280.0, 800.0, 1.0
     opens_new_tab = False
     is_combobox = False
     if selector:
@@ -475,12 +537,21 @@ def click_op(
         tw = min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0))
         vw = float(pos.get("viewport_w") or 1280.0)
         vh = float(pos.get("viewport_h") or 800.0)
+        if pos.get("dpr") is not None:
+            dpr = float(pos["dpr"])
+        elif use_human:
+            _, _, dpr = yield from _read_viewport_dpr_op(sid)
         opens_new_tab = bool(pos.get("opens_new_tab"))
         is_combobox = bool(pos.get("is_combobox"))
     elif x is not None and y is not None:
         cx, cy = float(x), float(y)
+        if use_human:
+            vw, vh, dpr = yield from _read_viewport_dpr_op(sid)
     else:
         raise CDPError("MISSING_TARGET", "click 需要提供 selector 或 (x, y) 坐标", 422)
+    if use_human:
+        cx = humanize.quantize_coord(cx, dpr)
+        cy = humanize.quantize_coord(cy, dpr)
     before_pages = yield page_targets()
     before_ids = {p["target_id"] for p in before_pages}
     dialogs = yield watch_input_dialogs(sid, dialog, str(prompt_text or ""))
@@ -496,6 +567,7 @@ def click_op(
         target_width=tw,
         viewport_w=vw,
         viewport_h=vh,
+        dpr=dpr,
     )
     after_pages = yield page_targets()
     popups = [p for p in after_pages if p["target_id"] not in before_ids]
@@ -506,8 +578,8 @@ def click_op(
     result: dict[str, Any] = {
         "target_id": target["target_id"],
         "clicked": True,
-        "x": round(cx, 1),
-        "y": round(cy, 1),
+        "x": cx if use_human else round(cx, 1),
+        "y": cy if use_human else round(cy, 1),
         "humanized": use_human,
         "input_mode": decision.mode,
         "input_mode_reason": decision.reason,
@@ -534,11 +606,10 @@ def move_mouse_op(
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    vp = (
-        yield eval_isolated(
-            sid, "({w: Math.max(1, window.innerWidth || 1280), h: Math.max(1, window.innerHeight || 800)})"
-        )
-    ) or {"w": 1280, "h": 800}
+    vw, vh, dpr = yield from _read_viewport_dpr_op(sid)
+    if use_human:
+        cx = humanize.quantize_coord(cx, dpr)
+        cy = humanize.quantize_coord(cy, dpr)
     steps = yield from move_cursor_op(
         sid,
         target["target_id"],
@@ -546,14 +617,15 @@ def move_mouse_op(
         cy,
         humanized=use_human,
         speed=speed,
-        viewport_w=float(vp["w"]),
-        viewport_h=float(vp["h"]),
+        viewport_w=vw,
+        viewport_h=vh,
+        dpr=dpr,
     )
     return {
         "target_id": target["target_id"],
         "moved": True,
-        "x": round(cx, 1),
-        "y": round(cy, 1),
+        "x": cx if use_human else round(cx, 1),
+        "y": cy if use_human else round(cy, 1),
         "humanized": use_human,
         "input_mode": decision.mode,
         "input_mode_reason": decision.reason,
@@ -573,7 +645,7 @@ def hover_op(
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    tw, vw, vh = 36.0, 1280.0, 800.0
+    tw, vw, vh, dpr = 36.0, 1280.0, 800.0, 1.0
     if selector:
         pos = raise_if_locate_invalid(
             (
@@ -593,10 +665,19 @@ def hover_op(
         tw = min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0))
         vw = float(pos.get("viewport_w") or 1280.0)
         vh = float(pos.get("viewport_h") or 800.0)
+        if pos.get("dpr") is not None:
+            dpr = float(pos["dpr"])
+        elif use_human:
+            _, _, dpr = yield from _read_viewport_dpr_op(sid)
     elif x is not None and y is not None:
         cx, cy = float(x), float(y)
+        if use_human:
+            vw, vh, dpr = yield from _read_viewport_dpr_op(sid)
     else:
         raise CDPError("MISSING_TARGET", "hover 需要提供 selector 或 (x, y) 坐标", 422)
+    if use_human:
+        cx = humanize.quantize_coord(cx, dpr)
+        cy = humanize.quantize_coord(cy, dpr)
     steps = yield from move_cursor_op(
         sid,
         target["target_id"],
@@ -607,12 +688,13 @@ def hover_op(
         target_width=tw,
         viewport_w=vw,
         viewport_h=vh,
+        dpr=dpr,
     )
     return {
         "target_id": target["target_id"],
         "hovered": True,
-        "x": round(cx, 1),
-        "y": round(cy, 1),
+        "x": cx if use_human else round(cx, 1),
+        "y": cy if use_human else round(cy, 1),
         "humanized": use_human,
         "input_mode": decision.mode,
         "input_mode_reason": decision.reason,
@@ -635,7 +717,8 @@ def drag_op(
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    vw, vh = 1280.0, 800.0
+    vw, vh, dpr = 1280.0, 800.0, 1.0
+    got_dpr = False
     if source_selector:
         s_pos = raise_if_locate_invalid(
             (
@@ -652,6 +735,9 @@ def drag_op(
         sx, sy = float(s_pos["x"]), float(s_pos["y"])
         vw = float(s_pos.get("viewport_w") or 1280.0)
         vh = float(s_pos.get("viewport_h") or 800.0)
+        if s_pos.get("dpr") is not None:
+            dpr = float(s_pos["dpr"])
+            got_dpr = True
     elif source_x is not None and source_y is not None:
         sx, sy = float(source_x), float(source_y)
     else:
@@ -672,23 +758,42 @@ def drag_op(
             kind="拖拽目标元素",
         )
         tx, ty = float(t_pos["x"]), float(t_pos["y"])
+        if not got_dpr and t_pos.get("dpr") is not None:
+            dpr = float(t_pos["dpr"])
+            got_dpr = True
     elif target_x is not None and target_y is not None:
         tx, ty = float(target_x), float(target_y)
     else:
         raise CDPError("MISSING_TARGET", "drag 需要提供 target_selector 或 (target_x, target_y)", 422)
 
+    if use_human and not got_dpr:
+        vw, vh, dpr = yield from _read_viewport_dpr_op(sid)
+    if use_human:
+        sx = humanize.quantize_coord(sx, dpr)
+        sy = humanize.quantize_coord(sy, dpr)
+        tx = humanize.quantize_coord(tx, dpr)
+        ty = humanize.quantize_coord(ty, dpr)
+
     spd = max(0.25, min(float(speed or 1.0), 4.0))
     pdir = yield profile_dir()
     yield watch_input_dialogs(sid)
     s1 = yield from move_cursor_op(
-        sid, target["target_id"], sx, sy, humanized=use_human, speed=spd, viewport_w=vw, viewport_h=vh
+        sid, target["target_id"], sx, sy, humanized=use_human, speed=spd, viewport_w=vw, viewport_h=vh, dpr=dpr
     )
     if use_human:
         yield sleep(0.045 / spd)
     _emit_cursor(pdir, sx, sy, vw, vh, pressed=True)
     yield call(
         "Input.dispatchMouseEvent",
-        {"type": "mousePressed", "x": sx, "y": sy, "button": "left", "buttons": 1, "clickCount": 1},
+        {
+            "type": "mousePressed",
+            "x": sx,
+            "y": sy,
+            "button": "left",
+            "buttons": 1,
+            "clickCount": 1,
+            "force": 0.5,
+        },
         session_id=sid,
     )
     s2 = 0
@@ -705,6 +810,7 @@ def drag_op(
             speed=spd * 0.72,
             viewport_w=vw,
             viewport_h=vh,
+            dpr=dpr,
             buttons=1,
             button_name="left",
         )
@@ -730,8 +836,8 @@ def drag_op(
     return {
         "target_id": target["target_id"],
         "dragged": True,
-        "from": {"x": round(sx, 1), "y": round(sy, 1)},
-        "to": {"x": round(tx, 1), "y": round(ty, 1)},
+        "from": {"x": sx if use_human else round(sx, 1), "y": sy if use_human else round(sy, 1)},
+        "to": {"x": tx if use_human else round(tx, 1), "y": ty if use_human else round(ty, 1)},
         "humanized": use_human,
         "input_mode": decision.mode,
         "input_mode_reason": decision.reason,
@@ -754,13 +860,7 @@ def scroll_op(
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    vp = (
-        yield eval_isolated(
-            sid,
-            "({w: Math.max(1, window.innerWidth || 1280), h: Math.max(1, window.innerHeight || 800)})",
-        )
-    ) or {"w": 1280, "h": 800}
-    vw, vh = float(vp["w"]), float(vp["h"])
+    vw, vh, dpr = yield from _read_viewport_dpr_op(sid)
 
     if selector:
         pos = raise_if_locate_invalid(
@@ -778,19 +878,27 @@ def scroll_op(
             kind="滚动容器",
         )
         cx, cy = float(pos["x"]), float(pos["y"])
+        if pos.get("dpr") is not None:
+            dpr = float(pos["dpr"])
+        if use_human:
+            cx = humanize.quantize_coord(cx, dpr)
+            cy = humanize.quantize_coord(cy, dpr)
         yield from move_cursor_op(
-            sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh
+            sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh, dpr=dpr
         )
     elif x is not None and y is not None:
         cx, cy = float(x), float(y)
+        if use_human:
+            cx = humanize.quantize_coord(cx, dpr)
+            cy = humanize.quantize_coord(cy, dpr)
         yield from move_cursor_op(
-            sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh
+            sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh, dpr=dpr
         )
     else:
         pdir = yield profile_dir()
-        cx, cy = humanize.get_or_seed_cursor(str(pdir), target["target_id"], vw, vh)
+        cx, cy = humanize.get_or_seed_cursor(str(pdir), target["target_id"], vw, vh, dpr=dpr)
         if not (8.0 <= cx <= vw - 8.0 and 8.0 <= cy <= vh - 8.0):
-            cx, cy = vw / 2.0, vh / 2.0
+            cx, cy = humanize.quantize_coord(vw / 2.0, dpr), humanize.quantize_coord(vh / 2.0, dpr)
         humanize.update_cursor(str(pdir), target["target_id"], cx, cy)
         _emit_cursor(pdir, cx, cy, vw, vh, pressed=False)
 
