@@ -99,7 +99,7 @@ function populateQuickProxyPoolSelect(selectedId = "") {
 function openQuickProxyModal(profileId, seqLabel = "") {
   const p = state.profiles.find((x) => x.id === profileId);
   if (!p) return;
-  if (p.status === "running") {
+  if (p.status === "running" || p.status === "starting" || p.status === "stopping" || state.busy.has(profileId)) {
     return toast("请先关闭该浏览器窗口再修改代理", true);
   }
   quickProxyProfileId = profileId;
