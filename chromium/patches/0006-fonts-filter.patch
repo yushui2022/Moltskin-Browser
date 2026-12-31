@@ -409,7 +409,7 @@ new file mode 100644
 index 0000000000..bc868c193f
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,1614 @@
+@@ -0,0 +1,1609 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -618,10 +618,10 @@ index 0000000000..bc868c193f
 +inline MoltskinFontPkgKind ClassifyMoltskinFontPackage(uint16_t pkg) {
 +  // macOS optional packages (1..85)
 +  if ((pkg >= 1U && pkg <= 16U) || pkg == 19U || pkg == 20U ||
-+      (pkg >= 53U && pkg <= 55U) || pkg == 79U || pkg == 80U) {
++      pkg == 79U || pkg == 80U) {
 +    return MoltskinFontPkgKind::kScriptZh;
 +  }
-+  if (pkg == 17U || (pkg >= 21U && pkg <= 27U) || pkg == 56U) {
++  if (pkg == 17U || (pkg >= 21U && pkg <= 27U)) {
 +    return MoltskinFontPkgKind::kScriptJa;
 +  }
 +  if (pkg == 28U || pkg == 29U) {
@@ -630,7 +630,7 @@ index 0000000000..bc868c193f
 +  if (pkg >= 41U && pkg <= 52U) {
 +    return MoltskinFontPkgKind::kOffice;
 +  }
-+  if (pkg == 18U || (pkg >= 30U && pkg <= 36U) ||
++  if (pkg == 18U || (pkg >= 30U && pkg <= 35U) ||
 +      (pkg >= 70U && pkg <= 85U)) {
 +    return MoltskinFontPkgKind::kDesignDev;
 +  }
@@ -753,7 +753,7 @@ index 0000000000..bc868c193f
 +// Full authentic stock macOS factory font baseline (/System/Library/Fonts +
 +// /System/Library/Fonts/Supplemental + Reserved + standard macOS system aliases).
 +// Strictly blocks private/uncommon user-installed /Library/Fonts & ~/Library/Fonts.
-+inline constexpr std::array<std::string_view, 300> kMacosCoreAllowed = {{
++inline constexpr std::array<std::string_view, 313> kMacosCoreAllowed = {{
 +    "academy engraved let",
 +    "al bayan",
 +    "al nile",
@@ -1033,6 +1033,19 @@ index 0000000000..bc868c193f
 +    "stheiti",
 +    "stix two math",
 +    "stix two text",
++    "stixgeneral",
++    "stixintegralsd",
++    "stixintegralssm",
++    "stixintegralsup",
++    "stixintegralsupd",
++    "stixintegralsupsm",
++    "stixnonunicode",
++    "stixsizefivesym",
++    "stixsizefoursym",
++    "stixsizeonesym",
++    "stixsizethreesym",
++    "stixsizetwosym",
++    "stixvariants",
 +    "stsong",
 +    "sukhumvit set",
 +    "symbol",
@@ -1060,7 +1073,7 @@ index 0000000000..bc868c193f
 +
 +// macOS official on-demand language assets & mainstream Office/OSS desktop fonts
 +// sampled deterministically per profile seed to prevent identical-farm clustering.
-+inline constexpr std::array<MoltskinOptionalFont, 115> kMacosOptionalPool = {{
++inline constexpr std::array<MoltskinOptionalFont, 102> kMacosOptionalPool = {{
 +    {"athelas", 30U},
 +    {"baoli sc", 1U},
 +    {"baoli tc", 1U},
@@ -1136,19 +1149,6 @@ index 0000000000..bc868c193f
 +    {"source sans pro", 81U},
 +    {"spot mono", 18U},
 +    {"stfangsong", 14U},
-+    {"stixgeneral", 36U},
-+    {"stixintegralsd", 36U},
-+    {"stixintegralssm", 36U},
-+    {"stixintegralsup", 36U},
-+    {"stixintegralsupd", 36U},
-+    {"stixintegralsupsm", 36U},
-+    {"stixnonunicode", 36U},
-+    {"stixsizefivesym", 36U},
-+    {"stixsizefoursym", 36U},
-+    {"stixsizeonesym", 36U},
-+    {"stixsizethreesym", 36U},
-+    {"stixsizetwosym", 36U},
-+    {"stixvariants", 36U},
 +    {"stkaiti", 15U},
 +    {"stxihei", 20U},
 +    {"stzhongsong", 20U},
@@ -1690,11 +1690,6 @@ index 0000000000..bc868c193f
 +             MoltskinOptionalFont{"游教科書体", 26U},
 +             MoltskinOptionalFont{"游教科書体 横用", 26U},
 +             MoltskinOptionalFont{"クレー", 27U},
-+             MoltskinOptionalFont{"メイリオ", 56U},
-+             MoltskinOptionalFont{"ｍｓ ゴシック", 56U},
-+             MoltskinOptionalFont{"ｍｓ ｐゴシック", 56U},
-+             MoltskinOptionalFont{"ｍｓ 明朝", 56U},
-+             MoltskinOptionalFont{"ｍｓ ｐ明朝", 56U},
 +             // Korean optional packs
 +             MoltskinOptionalFont{"궁서체", 28U},
 +             MoltskinOptionalFont{"헤드라인a", 28U},

@@ -6096,7 +6096,9 @@
     "读取私钥文件失败": "Failed to read private key file",
     "支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS 和 SSH 动态转发（含密码或私钥）。凭据由本地代理桥转发，不会写入浏览器命令行。": "Supports HTTP, HTTPS, SOCKS5, SOCKS5-TLS, and SSH dynamic forwarding (password or private key). Credentials are handled by the local proxy bridge and never passed on the browser command line.",
     "仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS、SSH": "Only HTTP, HTTPS, SOCKS5, SOCKS5-TLS, and SSH are supported",
-    "SSH 批量导入需包含用户名与密码（私钥认证请单条添加）": "Bulk SSH import requires username and password (add key-auth SSH proxies individually)"
+    "SSH 批量导入需包含用户名与密码（私钥认证请单条添加）": "Bulk SSH import requires username and password (add key-auth SSH proxies individually)",
+    "跨系统环境提示": "Cross-OS Profile Notice",
+    "当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。": "The target OS differs from this host machine. Because the host lacks the target OS's native proprietary fonts and graphics stack, strict detectors such as Pixelscan and iphey may flag cross-OS inconsistencies. For high-risk accounts, use a native same-OS profile instead."
   },
   "tpl": [
     [

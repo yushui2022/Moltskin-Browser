@@ -323,6 +323,14 @@
                 <span class="hint" id="pdHardwareModeHint">随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。</span>
               </div>
 
+              <div class="cross-os-banner" id="pdCrossOsWarn" role="status" aria-live="polite" hidden>
+                <svg class="cross-os-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="cross-os-body">
+                  <div class="cross-os-head"><span class="cross-os-title">跨系统环境提示</span><span class="cross-os-route" id="pdCrossOsRoute" dir="ltr"></span></div>
+                  <span class="cross-os-text">当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。</span>
+                </div>
+              </div>
+
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px">
                 <div class="field">
                   <label for="pdPlatform">默认系统平台标识</label>

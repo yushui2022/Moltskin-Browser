@@ -449,6 +449,64 @@ function presetCompatibilityMessage(platform, webgl, hardwareConcurrency = 0) {
   return "";
 }
 
+function hostOsFamily() {
+  const info = state.engine?.chromium;
+  const raw = String(info?.host_os_family || info?.host_os || "").trim().toLowerCase();
+  if (raw.startsWith("mac") || raw.includes("darwin")) return "macos";
+  if (raw.startsWith("win")) return "windows";
+  if (raw.startsWith("linux")) return "linux";
+  return "";
+}
+
+function platformOsFamily(spec) {
+  const head = String(spec || "").trim().toLowerCase().split(":")[0];
+  if (head === "mac" || head === "macos" || head === "darwin") return "macos";
+  if (head === "win" || head === "windows") return "windows";
+  if (head === "linux") return "linux";
+  return "";
+}
+
+function osFamilyDisplayName(family) {
+  if (family === "macos") return "macOS";
+  if (family === "windows") return "Windows";
+  if (family === "linux") return "Linux";
+  return "";
+}
+
+function updateCrossOsBanner(bannerId, routeId, targetFamily) {
+  const banner = $(bannerId);
+  if (!banner) return;
+  const host = hostOsFamily();
+  const isCrossOs = Boolean(host && targetFamily && targetFamily !== host);
+  banner.hidden = !isCrossOs;
+  const route = $(routeId);
+  if (route) {
+    route.textContent = isCrossOs
+      ? `${osFamilyDisplayName(host)} → ${osFamilyDisplayName(targetFamily)}`
+      : "";
+  }
+}
+
+function renderCrossOsWarning(prefix) {
+  const engineEl = $(prefix + "Engine");
+  if (engineEl && engineEl.value !== "chromium") {
+    updateCrossOsBanner(prefix + "CrossOsWarn", prefix + "CrossOsRoute", "");
+    return;
+  }
+  const host = hostOsFamily();
+  const platformFamily = platformOsFamily($(prefix + "ChromiumPlatform")?.value || "");
+  let targetFamily = platformFamily;
+  if (prefix === "f") {
+    const presetFamily = platformOsFamily($("fPresetOsFamily")?.value || "");
+    if ((!targetFamily || targetFamily === host) && presetFamily && presetFamily !== host) {
+      targetFamily = presetFamily;
+    }
+  } else if (prefix === "b" && !targetFamily && $("bAutoChromiumPreset")?.checked && typeof batchTemplateHardwareOs === "string") {
+    targetFamily = platformOsFamily(batchTemplateHardwareOs);
+  }
+  updateCrossOsBanner(prefix + "CrossOsWarn", prefix + "CrossOsRoute", targetFamily);
+}
+
 function renderPresetHints(prefix) {
   const platform = $(prefix + "ChromiumPlatform").value;
   const webgl = $(prefix + "ChromiumWebgl").value;
@@ -470,6 +528,7 @@ function renderPresetHints(prefix) {
     `覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位${coreTip}`);
   const platformHint = $(prefix + "ChromiumPlatformHint");
   platformHint.textContent = "同步 navigator.platform、UA-CH 与 platformVersion（Windows 11 为 15.0.0/19.0.0，UA 保持标准 Windows NT 10.0）。";
+  renderCrossOsWarning(prefix);
 }
 
 function renderEditorPreset() {
@@ -880,8 +939,8 @@ for (const prefix of ["f", "b"]) {
     });
   }
 }
-for (const field of ["ChromiumPlatform", "ChromiumWebgl", "WebglDebugInfo"]) {
-  $("b" + field).addEventListener("change", () => renderPresetHints("b"));
+for (const field of ["ChromiumPlatform", "ChromiumWebgl", "WebglDebugInfo", "AutoChromiumPreset"]) {
+  $("b" + field)?.addEventListener("change", () => renderPresetHints("b"));
 }
 $("fStartupPage").onchange = () => renderStartupHint("f");
 $("fProxy").addEventListener("change", () => {

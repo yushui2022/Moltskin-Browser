@@ -375,6 +375,20 @@ function syncProfileDefaultsLangState() {
   if ($("pdBrowserLanguage")) $("pdBrowserLanguage").disabled = mode !== "fixed";
 }
 
+function syncProfileDefaultsCrossOsWarn() {
+  if (typeof updateCrossOsBanner !== "function") return;
+  const mode = $("pdHardwareMode")?.value || "random_auto";
+  let targetFamily = "";
+  if (mode === "random_macos") targetFamily = "macos";
+  else if (mode === "random_windows") targetFamily = "windows";
+  else if (mode === "manual") {
+    targetFamily = typeof platformOsFamily === "function"
+      ? platformOsFamily($("pdPlatform")?.value || "")
+      : "";
+  }
+  updateCrossOsBanner("pdCrossOsWarn", "pdCrossOsRoute", targetFamily);
+}
+
 function syncProfileDefaultsHardwareState() {
   const mode = $("pdHardwareMode")?.value || "random_auto";
   const isRandom = mode !== "manual";
@@ -384,6 +398,7 @@ function syncProfileDefaultsHardwareState() {
     el.disabled = isRandom;
     if (isRandom) el.value = "";
   }
+  syncProfileDefaultsCrossOsWarn();
 }
 
 function collectProfileDefaultsForm() {
@@ -420,6 +435,7 @@ function collectProfileDefaultsForm() {
 
 $("pdLangMode")?.addEventListener("change", syncProfileDefaultsLangState);
 $("pdHardwareMode")?.addEventListener("change", syncProfileDefaultsHardwareState);
+$("pdPlatform")?.addEventListener("change", syncProfileDefaultsCrossOsWarn);
 $("pdStartupUrls")?.addEventListener("input", () => {
   if (($("pdStartupUrls").value || "").trim() && $("pdStartupPage")?.value === "default") {
     $("pdStartupPage").value = "custom";

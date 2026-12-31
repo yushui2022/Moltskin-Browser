@@ -6093,7 +6093,9 @@
     "读取私钥文件失败": "Impossibile leggere il file chiave privata",
     "支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS 和 SSH 动态转发（含密码或私钥）。凭据由本地代理桥转发，不会写入浏览器命令行。": "Supporta HTTP, HTTPS, SOCKS5, SOCKS5-TLS e tunnel SSH dinamico (password o chiave privata). Le credenziali passano dal bridge locale e mai dalla riga di comando del browser.",
     "仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS、SSH": "Sono supportati solo HTTP, HTTPS, SOCKS5, SOCKS5-TLS e SSH",
-    "SSH 批量导入需包含用户名与密码（私钥认证请单条添加）": "L'importazione massiva SSH richiede utente e password (aggiungi le chiavi singolarmente)"
+    "SSH 批量导入需包含用户名与密码（私钥认证请单条添加）": "L'importazione massiva SSH richiede utente e password (aggiungi le chiavi singolarmente)",
+    "跨系统环境提示": "Avviso profilo Cross-OS",
+    "当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。": "Il sistema operativo di destinazione è diverso da quello di questo host. Poiché l'host non dispone dei font proprietari nativi né dello stack grafico del sistema di destinazione, rilevatori rigorosi come Pixelscan e iphey possono segnalare anomalie. Per account sensibili, preferisci un profilo nativo dello stesso OS."
   },
   "tpl": [
     [

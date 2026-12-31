@@ -141,6 +141,13 @@
                 <button type="button" class="btn primary small" id="fGenerateChromiumPreset"><svg class="i" aria-hidden="true"><use href="#i-shuffle"/></svg><span>一键生成 / 换一套</span></button>
               </div>
             </div>
+            <div class="field full cross-os-banner" id="fCrossOsWarn" role="status" aria-live="polite" hidden>
+              <svg class="cross-os-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <div class="cross-os-body">
+                <div class="cross-os-head"><span class="cross-os-title">跨系统环境提示</span><span class="cross-os-route" id="fCrossOsRoute" dir="ltr"></span></div>
+                <span class="cross-os-text">当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。</span>
+              </div>
+            </div>
             <div class="field"><label for="fBrowserLanguage">网站首选语言</label><select class="select" id="fBrowserLanguage" aria-describedby="fLanguageHint"><option value="">浏览器默认</option></select><span class="hint" id="fLanguageHint">同步网页语言、HTTP 请求头、Intl 区域及默认朗读声音（speechSynthesis），避免语言与默认语音冲突。</span></div>
             <div class="field"><label for="fBrowserTimezone">时区</label><select class="select" id="fBrowserTimezone"><option value="">跟随系统</option></select></div>
             <div class="field"><label for="fBrowserWindowSize">启动窗口大小</label><select class="select" id="fBrowserWindowSize" aria-describedby="fWindowSizeHint"><option value="">浏览器默认</option></select><span class="hint" id="fWindowSizeHint">窗口外框尺寸，打开后可拖动调整。</span></div>
@@ -397,6 +404,13 @@
       <div class="field" data-engine="chromium" hidden><label for="bChromiumScreen">屏幕分辨率与像素比</label><select class="select" id="bChromiumScreen"><option value="">跟随系统</option></select></div>
       <div class="field" data-engine="chromium" hidden><label for="bChromiumPlatform">运行平台与架构</label><select class="select" id="bChromiumPlatform" aria-describedby="bChromiumPlatformHint"><option value="">跟随系统</option></select><span class="hint" id="bChromiumPlatformHint"></span></div>
       <div class="field" data-engine="chromium" hidden><label for="bChromiumWebgl">WebGL 显卡型号</label><select class="select" id="bChromiumWebgl" aria-describedby="bChromiumWebglHint"><option value="">跟随系统</option></select><span class="hint" id="bChromiumWebglHint"></span></div>
+      <div class="field full cross-os-banner" id="bCrossOsWarn" role="status" aria-live="polite" hidden>
+        <svg class="cross-os-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <div class="cross-os-body">
+          <div class="cross-os-head"><span class="cross-os-title">跨系统环境提示</span><span class="cross-os-route" id="bCrossOsRoute" dir="ltr"></span></div>
+          <span class="cross-os-text">当前窗口目标系统与本机宿主机不一致，宿主机缺少目标系统的原生专有字体与图形渲染栈，Pixelscan、iphey 等严格风控检测可能识别出跨系统差异；高风控账号建议优先选择与本机一致的原生系统画像。</span>
+        </div>
+      </div>
       <div class="field" data-engine="chromium" hidden><label for="bHardwareConcurrency">逻辑处理器数量</label><select class="select" id="bHardwareConcurrency"><option value="0">由 Chromium 分配</option></select></div>
       <div class="field" data-engine="chromium" hidden><label for="bDeviceMemory">网页近似设备内存</label><select class="select" id="bDeviceMemory"><option value="0">由 Chromium 分配</option></select></div>
       <div class="field full" data-engine="chromium" hidden><label for="bHardwareReporting">网页可读取的硬件信息</label>
