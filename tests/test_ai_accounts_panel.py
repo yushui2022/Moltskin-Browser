@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from chromium.native import default_binary
 from moltskin._platforms import current
+from moltskin.plugins.ai_accounts import moltskin_extension as ai_accounts_ext
 from moltskin.plugins.ai_accounts import store
 from moltskin.services.core import db, extensions_loader
 from moltskin.services.core.main import app
@@ -21,8 +22,9 @@ def account_panel(data_dir, monkeypatch):
     if not binary.is_file():
         pytest.skip("No local Chromium executable")
     monkeypatch.delenv("MOLTSKIN_DISABLE_EXTENSIONS", raising=False)
-    monkeypatch.setattr(extensions_loader, "_bundled_extension_dirs", lambda: [Path(store.__file__).parent])
+    monkeypatch.setattr(extensions_loader, "_bundled_extension_dirs", lambda: [Path(ai_accounts_ext.__file__).parent])
     monkeypatch.setattr(extensions_loader.importlib_metadata, "entry_points", lambda **kw: ())
+    extensions_loader.mount_all_extensions(app, force_reload=True)
     try:
         with TestClient(app) as client, playwright.sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=str(binary))

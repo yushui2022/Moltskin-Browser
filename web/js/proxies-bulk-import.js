@@ -214,19 +214,17 @@ function parseProxyLine(line) {
       } catch { throw new ProxyImportError("用户名或密码的百分号编码无效"); }
     }
   } else {
-    const atCompact = line.match(/^([^@\s]+(?::[^@\s]*)?)@(\[[^\]]+\]|[^:@\s/#\\]+):(\d{1,5})(?:#([^\s]+))?$/);
+    // Bare scheme-less `user:pass@host:port[#label]` requires explicit `user:pass` so malformed
+    // lines like `invalid@host:8080` are rejected rather than imported as passwordless HTTP proxies.
+    const atCompact = line.match(/^([^:@\s]+:[^@\s]+)@(\[[^\]]+\]|[^:@\s/#\\]+):(\d{1,5})(?:#([^\s]+))?$/);
     const compact = atCompact ? null : line.match(/^(\[[^\]]+\]|[^\[\]:\s,;]+):([^:\s,;#]+)(?::([^:]*):(.*)|#([^\s]+))?$/);
     if (atCompact) {
       const [, creds, h, p, frag = ""] = atCompact;
       host = h;
       port = p;
       const idx = creds.indexOf(":");
-      if (idx === -1) {
-        username = creds;
-      } else {
-        username = creds.slice(0, idx);
-        password = creds.slice(idx + 1);
-      }
+      username = creds.slice(0, idx);
+      password = creds.slice(idx + 1);
       if (frag) {
         try { label = decodeURIComponent(frag.trim()); }
         catch { label = frag.trim(); }
