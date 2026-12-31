@@ -443,7 +443,9 @@ function proxyLabel(p) {
     };
   }
   const protoNorm = (p.proxy.protocol || "http").toLowerCase();
-  const protoShort = protoNorm === "socks5" || protoNorm === "socks5-tls" ? "S5" : "代";
+  const protoShort = protoNorm === "ssh"
+    ? "SSH"
+    : (protoNorm === "socks5" || protoNorm === "socks5-tls" ? "S5" : "代");
   if (!p.proxy.exit_ip) {
     return {
       text: p.proxy.name || "未检测",

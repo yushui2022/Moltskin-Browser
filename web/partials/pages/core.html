@@ -202,13 +202,25 @@
           <div class="field"><label for="pName">备注名称</label><input class="input" id="pName" placeholder="例如 美国 · 48.45.79.140" required></div>
           <div class="field"><label for="pProtocol">协议</label>
             <select class="select" id="pProtocol">
-              <option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option><option value="socks5-tls">SOCKS5-TLS</option>
+              <option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option><option value="socks5-tls">SOCKS5-TLS</option><option value="ssh">SSH 动态转发</option>
             </select>
           </div>
           <div class="field"><label for="pHost">主机</label><input class="input" id="pHost" placeholder="IP 或域名" required></div>
           <div class="field"><label for="pPort">端口</label><input class="input" id="pPort" type="number" min="1" max="65535" placeholder="10001" required></div>
           <div class="field"><label for="pUser">用户名</label><input class="input" id="pUser" placeholder="可选"></div>
           <div class="field"><label for="pPass">密码</label><input class="input" id="pPass" type="password" autocomplete="new-password" placeholder="可选"></div>
+          <div class="field" id="pSshKeyBox" style="grid-column:1/-1" hidden>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+              <label for="pSshPrivateKey" style="margin:0">SSH 私钥（可选 · 与密码二选一，加密保存在本地）</label>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button class="btn small" type="button" id="pSshKeyFileBtn">从文件导入私钥</button>
+                <button class="btn small ghost" type="button" id="pSshKeyClearBtn" hidden>清空</button>
+                <input type="file" id="pSshKeyFile" aria-label="选择 SSH 私钥文件" hidden>
+              </div>
+            </div>
+            <textarea class="input mono" id="pSshPrivateKey" rows="3" dir="ltr" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;粘贴 PEM / OpenSSH / PPK 私钥原文（或点击上方导入本地私钥文件）"></textarea>
+            <input class="input" id="pSshPassphrase" type="password" autocomplete="new-password" style="margin-top:6px" placeholder="私钥口令（Passphrase，若私钥未加密可留空）">
+          </div>
           <div class="field" style="grid-column:1/-1">
             <label for="pRelayMode">独立前置代理（可选 · 解决部分端口未开放或不同落地走不同中转）</label>
             <div style="display:grid;grid-template-columns:minmax(180px,240px) 1fr minmax(160px,220px);gap:8px;align-items:center">
@@ -253,6 +265,7 @@
               <option value="https">HTTPS</option>
               <option value="socks5">SOCKS5</option>
               <option value="socks5-tls">SOCKS5-TLS</option>
+              <option value="ssh">SSH</option>
             </select>
             <select class="select" id="proxyStatusFilter" aria-label="筛选检测状态" style="width:auto;min-width:98px">
               <option value="all">全部状态</option><option value="ok">可用</option><option value="slow">较慢</option><option value="failed">不可用</option><option value="unchecked">未检测</option>
@@ -290,8 +303,9 @@
             <h3>尚未添加代理节点</h3>
             <p>绑定独立住宅或机房代理可隔离多窗口出口 IP，并自动对齐目标地区时区与语言</p>
             <div class="proxy-format-strip" aria-label="支持的导入格式">
-              <code>HTTP / HTTPS / SOCKS5</code>
+              <code>HTTP / HTTPS / SOCKS5 / SSH</code>
               <code>host:port:user:pass</code>
+              <code>ssh://user:pass@host:22</code>
               <code>curl -U user:pass -x host:port</code>
             </div>
             <div class="empty-actions">

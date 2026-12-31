@@ -499,6 +499,8 @@ def _first_encrypted_sample_in_db(conn) -> str | None:
     queries = [
         ("proxies", "SELECT password FROM proxies WHERE password LIKE 'enc:v1:%' LIMIT 1"),
         ("proxies", "SELECT refresh_url FROM proxies WHERE refresh_url LIKE 'enc:v1:%' LIMIT 1"),
+        ("proxies", "SELECT ssh_private_key FROM proxies WHERE ssh_private_key LIKE 'enc:v1:%' LIMIT 1"),
+        ("proxies", "SELECT ssh_passphrase FROM proxies WHERE ssh_passphrase LIKE 'enc:v1:%' LIMIT 1"),
         ("profiles", "SELECT account_password FROM profiles WHERE account_password LIKE 'enc:v1:%' LIMIT 1"),
         ("profiles", "SELECT totp_secret FROM profiles WHERE totp_secret LIKE 'enc:v1:%' LIMIT 1"),
         ("profiles", "SELECT email_oauth_enc FROM profiles WHERE email_oauth_enc LIKE 'enc:v1:%' LIMIT 1"),

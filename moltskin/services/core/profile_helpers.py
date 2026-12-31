@@ -47,6 +47,7 @@ def profile_query() -> str:
                ep.social_platform AS email_profile_platform,
                ep.account_username AS email_profile_account,
                px.name AS proxy_name,
+               px.protocol AS proxy_protocol,
                px.exit_ip AS proxy_exit_ip,
                px.country AS proxy_country,
                px.timezone AS proxy_timezone,
@@ -258,6 +259,7 @@ def serialize_profile(
             {
                 "id": row["proxy_id"],
                 "name": row["proxy_name"],
+                "protocol": row["proxy_protocol"] if "proxy_protocol" in row.keys() else None,
                 "exit_ip": row["proxy_exit_ip"],
                 "country": row["proxy_country"],
                 "timezone": row["proxy_timezone"],

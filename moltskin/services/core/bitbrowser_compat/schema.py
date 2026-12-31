@@ -455,10 +455,12 @@ def _resolve_or_create_proxy(conn: sqlite3.Connection, body: dict[str, Any], ts:
         proto = "socks5-tls"
     elif ptype in ("socks5", "socks5h"):
         proto = "socks5"
+    elif ptype in ("ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"):
+        proto = "ssh"
     else:
         proto = ptype or "http"
-    if proto not in ("http", "https", "socks5", "socks5-tls"):
-        return None, False, f"不支持的 proxyType：{proto}（支持 noproxy / http / https / socks5 / socks5-tls）"
+    if proto not in ("http", "https", "socks5", "socks5-tls", "ssh"):
+        return None, False, f"不支持的 proxyType：{proto}（支持 noproxy / http / https / socks5 / socks5-tls / ssh）"
     try:
         host = proxy_settings.normalize_host(host)
     except ValueError as exc:

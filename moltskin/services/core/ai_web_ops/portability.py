@@ -351,7 +351,7 @@ def import_ai_environments(payload: dict[str, Any]) -> dict[str, Any]:
                 px_in = env.get("proxy") if isinstance(env.get("proxy"), dict) else None
                 if px_in and px_in.get("host") and px_in.get("port"):
                     proto = str(px_in.get("protocol") or "http").strip().lower()
-                    if proto not in ("http", "https", "socks5", "socks5-tls"):
+                    if proto not in ("http", "https", "socks5", "socks5-tls", "ssh"):
                         proto = "http"
                     host = str(px_in.get("host")).strip()
                     port = int(px_in.get("port"))

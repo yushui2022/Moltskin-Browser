@@ -118,6 +118,7 @@ function _normalizeBulkProtocol(raw) {
   const p = String(raw || "http").trim().toLowerCase();
   if (["socks5-tls", "socks5+tls", "socks5_tls", "socks5s", "socks5hs"].includes(p)) return "socks5-tls";
   if (["socks5", "socks5h", "socks"].includes(p)) return "socks5";
+  if (["ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"].includes(p)) return "ssh";
   return p;
 }
 
@@ -192,9 +193,14 @@ function splitProxyColumns(line) {
 function parseProxyLine(line) {
   let protocol = "http", host, port, username = "", password = "", label = "";
   if (/^[a-z][a-z\d+._-]*:\/\//i.test(line)) {
-    const url = line.match(/^([a-z][a-z\d+._-]*):\/\/(?:([^@\s/?#\\]*)@)?(\[[^\]]+\]|[^:@\s/?#\\]+):(\d+)\/?(?:#([^\s]+))?$/i);
+    const url = line.match(/^([a-z][a-z\d+._-]*):\/\/(?:([^@\s/?#\\]*)@)?(\[[^\]]+\]|[^:@\s/?#\\]+)(?::(\d+))?\/?(?:#([^\s]+))?$/i);
     if (!url) throw new ProxyImportError("代理网址格式错误，需要主机和端口");
     [, protocol, , host, port] = url;
+    const normScheme = _normalizeBulkProtocol(protocol);
+    if (!port) {
+      if (normScheme === "ssh") port = "22";
+      else throw new ProxyImportError("代理网址格式错误，需要主机和端口");
+    }
     if (url[5]) {
       try { label = decodeURIComponent(url[5].trim()); }
       catch { label = url[5].trim(); }
@@ -237,7 +243,7 @@ function parseProxyLine(line) {
       if (header[0] === "protocol") header.shift();
       if (header[0] === "host" && header[1] === "port" &&
           (header.length === 2 || (header.length === 4 && header[2] === "username" && header[3] === "password"))) return null;
-      if (/^(http|https|socks5(?:-tls|\+tls|_tls|s|hs|h)?)$/i.test(fields[0])) protocol = fields.shift();
+      if (/^(http|https|socks5(?:-tls|\+tls|_tls|s|hs|h)?|ssh(?:[-_](?:tunnel|socks|dynamic))?)$/i.test(fields[0])) protocol = fields.shift();
       if (fields.length !== 2 && fields.length !== 4) {
         throw new ProxyImportError("需要主机、端口；账号和密码请成对提供");
       }
@@ -245,15 +251,18 @@ function parseProxyLine(line) {
     }
   }
   protocol = _normalizeBulkProtocol(protocol);
-  if (!["http", "https", "socks5", "socks5-tls"].includes(protocol)) throw new ProxyImportError("仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS");
+  if (!["http", "https", "socks5", "socks5-tls", "ssh"].includes(protocol)) throw new ProxyImportError("仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS、SSH");
   host = canonicalProxyHost(host);
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new ProxyImportError("端口必须是 1–65535 的整数");
   }
   if (password && !username) throw new ProxyImportError("填写密码时也需要用户名");
-  const isSocks = protocol === "socks5" || protocol === "socks5-tls";
+  if (protocol === "ssh" && (!username || !password)) {
+    throw new ProxyImportError("SSH 批量导入需包含用户名与密码（私钥认证请单条添加）");
+  }
+  const allowColonUser = protocol === "socks5" || protocol === "socks5-tls" || protocol === "ssh";
   if ([username, password].some(part => /[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(part)) ||
-      (!isSocks && username.includes(":"))) {
+      (!allowColonUser && username.includes(":"))) {
     throw new ProxyImportError("用户名或密码含有无效字符");
   }
   const result = { protocol, host, port: Number(port), username: username || null, password };

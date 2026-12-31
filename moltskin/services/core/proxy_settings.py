@@ -81,13 +81,15 @@ def normalize_host(value: str) -> str:
     return host
 
 
-SUPPORTED_PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5-tls")
+SUPPORTED_PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5-tls", "ssh")
+RELAY_PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5-tls")
 SOCKS5_PROTOCOLS = ("socks5", "socks5-tls")
 _SOCKS5_TLS_ALIASES = frozenset({"socks5-tls", "socks5+tls", "socks5_tls", "socks5s", "socks5hs"})
+_SSH_ALIASES = frozenset({"ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"})
 
 
 def normalize_proxy_protocol(raw: str | None, default: str = "http") -> str:
-    """规范化代理协议名（支持 http / https / socks5 / socks5-tls 及常见别名）。"""
+    """规范化代理协议名（支持 http / https / socks5 / socks5-tls / ssh 及常见别名）。"""
     if not raw:
         return default
     p = str(raw).strip().lower()
@@ -95,9 +97,11 @@ def normalize_proxy_protocol(raw: str | None, default: str = "http") -> str:
         return "socks5-tls"
     if p in ("socks5", "socks5h", "socks"):
         return "socks5"
+    if p in _SSH_ALIASES:
+        return "ssh"
     if p in ("http", "https"):
         return p
-    raise ValueError(f"不支持的代理协议：{raw}（仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS）")
+    raise ValueError(f"不支持的代理协议：{raw}（仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS、SSH）")
 
 
 def is_socks5_protocol(protocol: str | None) -> bool:
@@ -105,12 +109,12 @@ def is_socks5_protocol(protocol: str | None) -> bool:
 
 
 def chromium_proxy_server(proxy) -> str:
-    # Credentials and TLS-wrapped SOCKS5 are consumed by the loopback proxy bridge,
-    # never by the Chromium command line. This helper only validates the upstream endpoint.
+    # Credentials, TLS-wrapped SOCKS5, and SSH tunnels are consumed by the loopback
+    # proxy bridge, never by the Chromium command line. This helper only validates the upstream endpoint.
     protocol = proxy["protocol"]
     port = proxy["port"]
     if protocol not in SUPPORTED_PROXY_PROTOCOLS:
-        raise ValueError("Chromium 代理协议须为 HTTP、HTTPS、SOCKS5 或 SOCKS5-TLS")
+        raise ValueError("Chromium 代理协议须为 HTTP、HTTPS、SOCKS5、SOCKS5-TLS 或 SSH")
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("代理端口须在 1 至 65535 之间")
     return f"{protocol}://{normalize_host(proxy['host'])}:{port}"
@@ -170,7 +174,7 @@ def parse_relay_url(raw_url: str | None) -> dict[str, Any] | None:
         scheme = "socks5-tls"
     elif scheme in ("socks", "socks5h"):
         scheme = "socks5"
-    if scheme not in SUPPORTED_PROXY_PROTOCOLS:
+    if scheme not in RELAY_PROXY_PROTOCOLS:
         return None
     host = (parsed.hostname or "").strip()
     try:
@@ -293,6 +297,8 @@ def proxy_row_to_relay_url(row: Any) -> str | None:
         return None
     try:
         proto = normalize_proxy_protocol(row["protocol"], "http")
+        if proto not in RELAY_PROXY_PROTOCOLS:
+            return None
         host = normalize_host(str(row["host"] or ""))
         port = int(row["port"])
     except (KeyError, TypeError, ValueError):

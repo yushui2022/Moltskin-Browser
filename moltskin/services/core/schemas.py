@@ -156,6 +156,8 @@ class ProxyCreate(BaseModel):
     port: int = Field(gt=0, lt=65536)
     username: str | None = None
     password: str | None = None
+    ssh_private_key: str | None = Field(default=None, max_length=32768)
+    ssh_passphrase: str | None = Field(default=None, max_length=1024)
     relay_mode: Literal["inherit", "auto", "always", "off"] = "inherit"
     relay_url: str = Field(default="", max_length=1024)
     relay_proxy_id: str | None = Field(default=None, max_length=80)
@@ -170,6 +172,8 @@ class ProxyUpdate(BaseModel):
     port: int | None = None
     username: str | None = None
     password: str | None = None
+    ssh_private_key: str | None = Field(default=None, max_length=32768)
+    ssh_passphrase: str | None = Field(default=None, max_length=1024)
     relay_mode: Literal["inherit", "auto", "always", "off"] | None = None
     relay_url: str | None = Field(default=None, max_length=1024)
     relay_proxy_id: str | None = Field(default=None, max_length=80)
@@ -217,11 +221,13 @@ class ProfileMoveRequest(BaseModel):
 
 class ImportedProxy(BaseModel):
     name: str | None = None
-    protocol: Literal["http", "https", "socks5", "socks5-tls"] = "http"
+    protocol: Literal["http", "https", "socks5", "socks5-tls", "ssh"] = "http"
     host: str = Field(min_length=1)
     port: int = Field(gt=0, lt=65536)
     username: str | None = None
     password: str | None = Field(default=None, exclude=True, repr=False)
+    ssh_private_key: str | None = Field(default=None, exclude=True, repr=False)
+    ssh_passphrase: str | None = Field(default=None, exclude=True, repr=False)
 
 
 class ImportedProfile(ProfileCreate):

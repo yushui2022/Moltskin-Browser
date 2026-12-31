@@ -55,9 +55,11 @@ def _normalize_protocol(raw: str | None, default: str = "http") -> str:
         return "socks5-tls"
     if p in ("socks5", "socks5h", "socks"):
         return "socks5"
+    if p in ("ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"):
+        return "ssh"
     if p in ("http", "https"):
         return p
-    raise ProxyParseError(f"不支持的代理协议：{raw}（仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS）")
+    raise ProxyParseError(f"不支持的代理协议：{raw}（仅支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS、SSH）")
 
 
 def _detect_channel_from_text(text: str) -> str:
@@ -79,10 +81,18 @@ def _split_port_fragment(host_port: str) -> tuple[str, str]:
     return m.group(1), unquote((m.group(2) or "").strip())
 
 
+def _split_host_only_fragment(host_text: str) -> tuple[str, str]:
+    """拆分无端口的 `host#label` 或 `[ipv6]#label`（用于默认端口 22 的 SSH URI）。"""
+    m = re.match(r"^(\[[^\]]+\]|[^:\s#]+)(?:#([^\s]+))?$", host_text)
+    if not m:
+        return host_text, ""
+    return m.group(1), unquote((m.group(2) or "").strip())
+
+
 def _parse_endpoint_token_with_label(
     token: str, default_protocol: str = "http"
 ) -> tuple[str, str, int, str | None, str | None, str]:
-    """Parse an endpoint token like `host:port`, `http://u:p@host:port#us`, or `socks5-tls://u:p@host:443#us`."""
+    """Parse an endpoint token like `host:port`, `http://u:p@host:port#us`, `socks5-tls://...`, or `ssh://root@host`."""
     raw = token.strip()
     protocol = default_protocol
     username: str | None = None
@@ -104,8 +114,17 @@ def _parse_endpoint_token_with_label(
         if re.match(r"^(?:\[[^\]]+\]|[^:\s]+):\d{1,5}$", right_clean):
             cred_part, host_port = left, right_clean
             fragment_label = right_label
+            host_raw, port_raw = host_port.rsplit(":", 1)
         elif re.match(r"^(?:\[[^\]]+\]|[^:\s]+):\d{1,5}$", left):
             host_port, cred_part = left, right
+            host_raw, port_raw = host_port.rsplit(":", 1)
+        elif protocol == "ssh":
+            host_only, host_label = _split_host_only_fragment(right)
+            if not host_only:
+                raise ProxyParseError("SSH 代理地址格式无效，请检查主机与端口")
+            cred_part = left
+            host_raw, port_raw = host_only, "22"
+            fragment_label = host_label
         else:
             raise ProxyParseError("代理地址格式无效，请检查主机与端口")
         if ":" in cred_part:
@@ -115,7 +134,6 @@ def _parse_endpoint_token_with_label(
         else:
             username = unquote(cred_part)
             password = ""
-        host_raw, port_raw = host_port.rsplit(":", 1)
     else:
         # Could be `[ipv6]:port[#label]`, `[ipv6]:port:user:pass`, `host:port[#label]`, or `host:port:user:pass`
         v6_match = re.match(r"^(\[[^\]]+\]):(\d{1,5})(?:(?::([^:]*):(.*))|(?:#([^\s]+)))?$", rest)
@@ -139,6 +157,12 @@ def _parse_endpoint_token_with_label(
                     port_raw = parts[1]
                     username = parts[2]
                     password = ":".join(parts[3:])
+                elif protocol == "ssh":
+                    host_only, host_label = _split_host_only_fragment(rest)
+                    if not host_only:
+                        raise ProxyParseError("SSH 代理格式无效，请检查主机地址")
+                    host_raw, port_raw = host_only, "22"
+                    fragment_label = host_label
                 else:
                     raise ProxyParseError("代理格式无效，需要包含主机和端口（如 host:port 或 host:port:user:pass）")
 
@@ -224,6 +248,85 @@ def _parse_curl_tokens(tokens: list[str]) -> tuple[str, str, int, str | None, st
     return protocol, host, port, username, password
 
 
+def _parse_ssh_command_tokens(
+    tokens: list[str],
+) -> tuple[str, str, int, str | None, str | None, str] | None:
+    """Parse an OpenSSH CLI invocation like `ssh -D 1080 -p 2222 ubuntu@vps.example.com`."""
+    if not tokens:
+        return None
+    idx = 0
+    if tokens[0].lower() == "sudo":
+        idx = 1
+    if idx >= len(tokens) or tokens[idx].lower() not in ("ssh", "ssh.exe"):
+        return None
+    idx += 1
+
+    port = 22
+    login_user: str | None = None
+    destination: str | None = None
+    # Single-letter ssh options that consume a following argument (never reading -i paths from disk)
+    opts_with_arg = set("BbcDEeFIiJLlmOopQRSWw")
+
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            if idx + 1 < len(tokens) and destination is None:
+                destination = tokens[idx + 1]
+            break
+        if tok.startswith("-") and len(tok) >= 2:
+            # Walk short flags left-to-right so combined forms like -ND 1080 or -fCNp 2222 work cleanly.
+            consumed_next = False
+            pos = 1
+            while pos < len(tok):
+                flag = tok[pos]
+                rest_in_tok = tok[pos + 1 :]
+                if flag == "p":
+                    val = rest_in_tok if rest_in_tok else (tokens[idx + 1] if idx + 1 < len(tokens) else "")
+                    if not rest_in_tok:
+                        consumed_next = True
+                    try:
+                        port = int(val)
+                    except ValueError as exc:
+                        raise ProxyParseError("SSH 端口必须是 1–65535 的整数") from exc
+                    if not 1 <= port <= 65535:
+                        raise ProxyParseError("SSH 端口必须在 1–65535 之间")
+                    break
+                if flag == "l":
+                    val = rest_in_tok if rest_in_tok else (tokens[idx + 1] if idx + 1 < len(tokens) else "")
+                    if not rest_in_tok:
+                        consumed_next = True
+                    login_user = val or login_user
+                    break
+                if flag in opts_with_arg:
+                    if not rest_in_tok:
+                        consumed_next = True
+                    break
+                pos += 1
+            idx += 2 if consumed_next else 1
+            continue
+        if destination is None:
+            destination = tok
+            idx += 1
+            continue
+        idx += 1
+
+    if not destination:
+        return None
+
+    # Handle `ssh://...` or `user@host[:port][#label]` or `host[:port]`
+    if destination.lower().startswith("ssh://") or "@" in destination:
+        proto, host, parsed_port, user, password, frag = _parse_endpoint_token_with_label(destination, "ssh")
+        final_port = port if (port != 22 and parsed_port == 22) else parsed_port
+        return proto, host, final_port, user or login_user, password, frag
+
+    host_clean, frag_label = _split_host_only_fragment(destination)
+    try:
+        host = normalize_host(host_clean)
+    except ValueError as exc:
+        raise ProxyParseError(str(exc)) from exc
+    return "ssh", host, port, login_user, None, frag_label
+
+
 def _parse_kv_lines(lines: list[str]) -> tuple[str, str, int, str | None, str | None, str] | None:
     kv: dict[str, str] = {}
     for line in lines:
@@ -234,11 +337,11 @@ def _parse_kv_lines(lines: list[str]) -> tuple[str, str, int, str | None, str | 
         val = m.group(2).strip().strip("\"'")
         kv[key] = val
     host = kv.get("host") or kv.get("ip") or kv.get("server") or kv.get("主机") or kv.get("服务器") or kv.get("地址")
-    port_str = kv.get("port") or kv.get("端口")
-    if not host or not port_str:
-        return None
     proto_raw = kv.get("protocol") or kv.get("type") or kv.get("scheme") or kv.get("协议") or kv.get("类型") or "http"
     protocol = _normalize_protocol(proto_raw, "http")
+    port_str = kv.get("port") or kv.get("端口") or ("22" if protocol == "ssh" else None)
+    if not host or not port_str:
+        return None
     try:
         port = int(port_str)
     except ValueError as exc:
@@ -295,17 +398,24 @@ def parse_proxy_text(text: str, *, default_protocol: str = "http") -> dict[str, 
 
     channel = _detect_channel_from_text(merged)
 
-    # 1. Check if any line contains a `curl` command (with optional region/label lines before/after)
+    # 1. Check if any line contains a `curl` or `ssh` command (with optional region/label lines before/after)
     label_lines: list[str] = []
     curl_line: str | None = None
+    ssh_cmd_line: str | None = None
     for ln in raw_lines:
         if re.match(r"^(?:sudo\s+)?curl(?:\.exe)?\b", ln, re.IGNORECASE) or (" -x " in f" {ln} " or " --proxy" in f" {ln} "):
             if curl_line is None:
                 curl_line = ln
                 continue
+        if re.match(r"^(?:sudo\s+)?ssh(?:\.exe)?\s+", ln, re.IGNORECASE):
+            # Distinguish `ssh -p 2222 user@host` / `ssh root@host` from space-separated `ssh host port user pass`
+            if re.search(r"(?:^|\s)-[a-zA-Z]|@|ssh://", ln):
+                if ssh_cmd_line is None:
+                    ssh_cmd_line = ln
+                    continue
         if not ln.startswith("#"):
             label_lines.append(ln)
-        elif len(ln.lstrip("#").strip()) <= 32 and not curl_line:
+        elif len(ln.lstrip("#").strip()) <= 32 and not curl_line and not ssh_cmd_line:
             label_lines.append(ln.lstrip("#").strip())
 
     parsed: tuple[str, str, int, str | None, str | None] | None = None
@@ -319,6 +429,18 @@ def parse_proxy_text(text: str, *, default_protocol: str = "http") -> dict[str, 
         parsed = _parse_curl_tokens(tokens)
         if parsed is None:
             raise ProxyParseError("未在 curl 命令中识别到 -x / --proxy / --socks5 代理参数")
+
+    if parsed is None and ssh_cmd_line is not None:
+        try:
+            tokens = shlex.split(ssh_cmd_line, posix=True)
+        except ValueError:
+            tokens = ssh_cmd_line.split()
+        ssh_res = _parse_ssh_command_tokens(tokens)
+        if ssh_res is None:
+            raise ProxyParseError("未在 ssh 命令中识别到有效的主机与端口")
+        parsed = ssh_res[:5]
+        if not label_hint and ssh_res[5]:
+            label_hint = ssh_res[5]
 
     # 2. Try multi-line Key: Value blocks
     if parsed is None and len(raw_lines) >= 2:
@@ -352,7 +474,8 @@ def parse_proxy_text(text: str, *, default_protocol: str = "http") -> dict[str, 
                 if ep[5]:
                     label_hint = ep[5]
             elif len(tokens) >= 2 and tokens[0].lower() in (
-                "http", "https", "socks5", "socks5h", "socks5-tls", "socks5+tls", "socks5_tls", "socks5s", "socks5hs"
+                "http", "https", "socks5", "socks5h", "socks5-tls", "socks5+tls", "socks5_tls", "socks5s", "socks5hs",
+                "ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic",
             ):
                 proto = _normalize_protocol(tokens[0])
                 if len(tokens) == 2:
@@ -403,7 +526,7 @@ def parse_proxy_text(text: str, *, default_protocol: str = "http") -> dict[str, 
     for part in (username, password):
         if part is not None and _CONTROL_CHARS_RE.search(part):
             raise ProxyParseError("代理账号或密码包含无效控制字符")
-    if username and ":" in username and protocol not in ("socks5", "socks5-tls"):
+    if username and ":" in username and protocol not in ("socks5", "socks5-tls", "ssh"):
         raise ProxyParseError("HTTP/HTTPS 代理用户名不能包含冒号")
 
     sticky_ip = None

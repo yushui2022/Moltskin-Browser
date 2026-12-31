@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 import psutil
 
 from . import proxy_settings
+from .ssh_tunnel import SSH_IO_ERRORS, SshTunnelSession
 
 BUFFER_SIZE = 64 * 1024
 HEADER_LIMIT = 64 * 1024
@@ -188,7 +189,7 @@ async def _close_writer(writer: asyncio.StreamWriter | None) -> None:
     try:
         writer.close()
         await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
-    except (OSError, asyncio.TimeoutError, ssl.SSLError):
+    except (OSError, asyncio.TimeoutError, ssl.SSLError, *SSH_IO_ERRORS):
         pass
 
 
@@ -502,12 +503,12 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
                 if writer.can_write_eof():
                     try:
                         writer.write_eof()
-                    except OSError:
+                    except (OSError, *SSH_IO_ERRORS):
                         pass
                 return
             writer.write(chunk)
             await asyncio.wait_for(writer.drain(), timeout=IDLE_TIMEOUT)
-    except (OSError, asyncio.TimeoutError, ssl.SSLError):
+    except (OSError, asyncio.TimeoutError, ssl.SSLError, *SSH_IO_ERRORS):
         writer.close()
 
 
@@ -609,6 +610,16 @@ class ProxyBridge:
         self._tasks: set[asyncio.Task[None]] = set()
         self._lock = threading.Lock()
         self._closed = False
+        self._ssh_session: SshTunnelSession | None = (
+            SshTunnelSession(
+                self.proxy,
+                direct_connect_error_cls=_DirectUpstreamConnectError,
+                bridge_error_cls=ProxyBridgeError,
+                auth_error_cls=ProxyAuthError,
+            )
+            if self.proxy.get("protocol") == "ssh"
+            else None
+        )
 
     def _resolve_relay(self) -> dict | None:
         if self._relay_mode == "off":
@@ -694,8 +705,67 @@ class ProxyBridge:
 
         return await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=None)
 
+    async def _connect_ssh(self):
+        assert self._ssh_session is not None
+        target_host = str(self.proxy.get("host") or "")
+        target_port = int(self.proxy.get("port") or 0)
+        relay = self._resolve_relay()
+
+        def _make_relay_opener(relay_cfg: dict):
+            async def _opener(h: str, p: int):
+                return await _open_via_relay(relay_cfg, h, p, timeout=CONNECT_TIMEOUT)
+            return _opener
+
+        if self._relay_mode == "always":
+            if relay is None:
+                raise ProxyBridgeError(
+                    "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
+                )
+            res = await self._ssh_session.connect_via_relay(
+                _make_relay_opener(relay), timeout=CONNECT_TIMEOUT
+            )
+            self.used_relay = True
+            return res
+
+        if self._relay_mode == "auto" and relay is not None:
+            now = time.monotonic()
+            prefer_relay = (now < self._prefer_relay_until) or proxy_settings.has_relay_hint(
+                target_host, target_port
+            )
+            if prefer_relay:
+                try:
+                    res = await self._ssh_session.connect_via_relay(
+                        _make_relay_opener(relay), timeout=CONNECT_TIMEOUT
+                    )
+                    self.used_relay = True
+                    return res
+                except ProxyAuthError:
+                    raise
+                except ProxyBridgeError:
+                    self._prefer_relay_until = 0.0
+                    proxy_settings.clear_relay_hint(target_host, target_port)
+                    return await self._ssh_session.connect_direct(timeout=CONNECT_TIMEOUT)
+
+            try:
+                return await self._ssh_session.connect_direct(
+                    timeout=min(CONNECT_TIMEOUT, DIRECT_FALLBACK_TIMEOUT)
+                )
+            except _DirectUpstreamConnectError:
+                res = await self._ssh_session.connect_via_relay(
+                    _make_relay_opener(relay), timeout=CONNECT_TIMEOUT
+                )
+                self._prefer_relay_until = time.monotonic() + _BRIDGE_PREFER_RELAY_TTL
+                proxy_settings.mark_relay_hint(target_host, target_port)
+                self.used_relay = True
+                return res
+
+        return await self._ssh_session.connect_direct(timeout=CONNECT_TIMEOUT)
+
     async def _open_tunnel(self, host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         proto = self.proxy["protocol"]
+        if proto == "ssh":
+            assert self._ssh_session is not None
+            return await self._ssh_session.open_tunnel(host, port, connector=self._connect_ssh)
         if proto in ("socks5", "socks5-tls"):
             use_tls = proto == "socks5-tls"
             reader, writer = await self._open_upstream_stream(with_tls=use_tls)
@@ -789,6 +859,8 @@ class ProxyBridge:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        if self._ssh_session is not None:
+            await self._ssh_session.close()
         if self._server is not None:
             try:
                 await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
@@ -858,7 +930,7 @@ class ProxyBridge:
             if not host:
                 raise ProxyBridgeError("HTTP 请求缺少目标主机")
 
-            if self.proxy["protocol"] in ("socks5", "socks5-tls"):
+            if self.proxy["protocol"] in ("socks5", "socks5-tls", "ssh"):
                 upstream_reader, upstream_writer = await self._open_tunnel(host, port)
                 request_target = path
                 extra = ""
@@ -907,7 +979,7 @@ class ProxyBridge:
             self.last_error = None
             await _pipe(upstream_reader, client_writer)
         except (OSError, ProxyBridgeError, ValueError, asyncio.TimeoutError, asyncio.LimitOverrunError,
-                asyncio.IncompleteReadError, ssl.SSLError) as exc:
+                asyncio.IncompleteReadError, ssl.SSLError, *SSH_IO_ERRORS) as exc:
             self.last_error = str(exc) or type(exc).__name__
             if not tunnel_established:
                 try:

@@ -189,9 +189,77 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("relay_mode", "TEXT NOT NULL DEFAULT 'inherit'"),
         ("relay_url", "TEXT NOT NULL DEFAULT ''"),
         ("relay_proxy_id", "TEXT REFERENCES proxies(id) ON DELETE SET NULL"),
+        ("ssh_private_key", "TEXT NOT NULL DEFAULT ''"),
+        ("ssh_passphrase", "TEXT NOT NULL DEFAULT ''"),
     ):
         if proxy_columns_after and name not in proxy_columns_after:
             conn.execute(f"ALTER TABLE proxies ADD COLUMN {name} {ddl}")
+
+    # 扩展 proxies.protocol 的 CHECK 约束以支持 ssh 动态转发代理，保持旧库无损升级
+    proxy_ddl_row_ssh = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='proxies'"
+    ).fetchone()
+    proxy_ddl_ssh = proxy_ddl_row_ssh["sql"] if proxy_ddl_row_ssh else ""
+    if proxy_ddl_ssh and "'ssh'" not in proxy_ddl_ssh:
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                CREATE TABLE proxies__ssh_new (
+                  id              TEXT PRIMARY KEY,
+                  name            TEXT NOT NULL,
+                  protocol        TEXT NOT NULL CHECK (protocol IN ('http','https','socks5','socks5-tls','ssh')),
+                  host            TEXT NOT NULL,
+                  port            INTEGER NOT NULL,
+                  username        TEXT,
+                  password        TEXT,
+                  ssh_private_key TEXT NOT NULL DEFAULT '',
+                  ssh_passphrase  TEXT NOT NULL DEFAULT '',
+                  exit_ip         TEXT,
+                  country         TEXT,
+                  timezone        TEXT,
+                  latitude        REAL,
+                  longitude       REAL,
+                  latency_ms      INTEGER,
+                  isp_org         TEXT,
+                  ip_type         TEXT,
+                  purity_score    INTEGER,
+                  usage_label     TEXT,
+                  google_country  TEXT,
+                  google_status   TEXT,
+                  google_captcha  INTEGER,
+                  relay_mode      TEXT NOT NULL DEFAULT 'inherit',
+                  relay_url       TEXT NOT NULL DEFAULT '',
+                  relay_proxy_id  TEXT REFERENCES proxies(id) ON DELETE SET NULL,
+                  refresh_url     TEXT NOT NULL DEFAULT '',
+                  auto_refresh    INTEGER NOT NULL DEFAULT 0 CHECK (auto_refresh IN (0,1)),
+                  status          TEXT NOT NULL DEFAULT 'unchecked',
+                  last_checked_at TEXT,
+                  created_at      TEXT NOT NULL,
+                  updated_at      TEXT NOT NULL
+                )
+                """
+            )
+            copy_cols_ssh = (
+                "id, name, protocol, host, port, username, password, ssh_private_key, ssh_passphrase, "
+                "exit_ip, country, timezone, latitude, longitude, latency_ms, isp_org, ip_type, "
+                "purity_score, usage_label, google_country, google_status, google_captcha, "
+                "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, status, "
+                "last_checked_at, created_at, updated_at"
+            )
+            conn.execute(
+                f"INSERT INTO proxies__ssh_new ({copy_cols_ssh}) SELECT {copy_cols_ssh} FROM proxies"
+            )
+            conn.execute("DROP TABLE proxies")
+            conn.execute("ALTER TABLE proxies__ssh_new RENAME TO proxies")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys=ON")
 
     ext_columns = {row["name"] for row in conn.execute("PRAGMA table_info(extensions)")}
     if ext_columns and "auto_mount" not in ext_columns:

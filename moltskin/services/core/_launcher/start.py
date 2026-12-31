@@ -92,6 +92,8 @@ def _launch_inputs(profile_id: str):
             proxy["_raw_password"] = row["password"]
             try:
                 proxy["password"] = decrypt(proxy.get("password"))
+                proxy["ssh_private_key"] = decrypt(proxy.get("ssh_private_key")) or ""
+                proxy["ssh_passphrase"] = decrypt(proxy.get("ssh_passphrase")) or ""
             except ValueError as exc:
                 raise LaunchError("PROXY_CREDENTIAL", str(exc), 422) from exc
 
@@ -164,7 +166,7 @@ def _launch_impl(
     try:
         preproxy_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"]) if proxy else None
         needs_auth_bridge = bool(proxy and (proxy.get("username") or proxy.get("password")))
-        needs_protocol_bridge = bool(proxy and proxy.get("protocol") == "socks5-tls")
+        needs_protocol_bridge = bool(proxy and proxy.get("protocol") in ("socks5-tls", "ssh"))
         if proxy:
             per_mode = proxy_settings.normalize_per_proxy_relay_mode(proxy.get("relay_mode"), default="inherit")
             if per_mode == "inherit":

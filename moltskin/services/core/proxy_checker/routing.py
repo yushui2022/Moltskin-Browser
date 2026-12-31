@@ -11,6 +11,7 @@ from urllib.request import getproxies
 from .. import db, proxy_settings
 from ..proxy_bridge import ProxyBridge
 from ..proxy_settings import normalize_host
+from ..secret_store import decrypt
 
 PROBE_CHANNELS: dict[str, tuple[str, ...]] = {
     "ipinfo": (
@@ -128,12 +129,15 @@ def routed_proxy_url(proxy_url: str | None):
     try:
         with db.session() as conn:
             row = conn.execute(
-                "SELECT id, relay_mode, relay_url, relay_proxy_id FROM proxies "
+                "SELECT id, relay_mode, relay_url, relay_proxy_id, ssh_private_key, ssh_passphrase FROM proxies "
                 "WHERE protocol=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=? LIMIT 1",
                 (scheme, host.lower(), int(port), proxy_cfg["username"] or ""),
             ).fetchone()
             if row is not None:
                 matched_proxy = dict(row)
+                if scheme == "ssh":
+                    proxy_cfg["ssh_private_key"] = decrypt(matched_proxy.get("ssh_private_key")) or ""
+                    proxy_cfg["ssh_passphrase"] = decrypt(matched_proxy.get("ssh_passphrase")) or ""
     except Exception:  # noqa: BLE001 - safe before DB init
         matched_proxy = None
 
@@ -163,8 +167,8 @@ def routed_proxy_url(proxy_url: str | None):
             bridge.close()
         return
 
-    # httpx 不原生支持 socks5-tls，需通过本地 ProxyBridge 转发
-    if scheme == "socks5-tls":
+    # httpx 不原生支持 socks5-tls 与 ssh，需通过本地 ProxyBridge 转发
+    if scheme in ("socks5-tls", "ssh"):
         bridge = bridge_cls(proxy_cfg, relay_mode="off").start()
         try:
             yield bridge.url

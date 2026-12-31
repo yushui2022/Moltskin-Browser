@@ -3,6 +3,14 @@ let quickProxyProfileId = null;
 let _qpLoadedPoolProxyId = null;
 let _qpCurrentProxyId = "";
 
+const _syncQpSshClear = bindSshKeyPicker(
+  "qpSshPrivateKey",
+  "qpSshKeyFileBtn",
+  "qpSshKeyFile",
+  "qpSshKeyClearBtn",
+  "qpSshPassphrase"
+);
+
 function syncQuickProxyRelayFields() {
   const mode = $("qpRelayMode")?.value || "inherit";
   const custom = mode === "always" || mode === "auto";
@@ -13,7 +21,9 @@ function syncQuickProxyRelayFields() {
 function populateQuickProxyRelayNodes(excludeId = "", selectedId = "") {
   const sel = $("qpRelayNodeSelect");
   if (!sel) return;
-  const others = (state.proxies || []).filter((x) => !excludeId || x.id !== excludeId);
+  const others = (state.proxies || []).filter((x) => (
+    (!excludeId || x.id !== excludeId) && String(x.protocol || "").toLowerCase() !== "ssh"
+  ));
   sel.innerHTML = `<option value="">— 或选代理池其他节点作为前置 —</option>` + others.map((px) => (
     `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
   )).join("");
@@ -36,9 +46,17 @@ function syncQuickProxyLayout() {
   $("qpTypeField").hidden = source !== "custom";
   $("qpPoolField").hidden = source !== "pool";
   const isDirect = source === "pool" ? !$("qpPoolSelect").value : type === "direct";
+  const isCustomSsh = source === "custom" && type === "ssh";
   $("qpDirectCard").hidden = !isDirect;
   $("qpSmartWrap").hidden = source !== "custom";
   $("qpCustomInputs").hidden = !(source === "custom" && type !== "direct");
+  if ($("qpSshKeyBox")) $("qpSshKeyBox").hidden = !isCustomSsh;
+  if ($("qpUser")) $("qpUser").placeholder = isCustomSsh ? "必填（如 root / ubuntu）" : "可选";
+  if ($("qpPass")) $("qpPass").placeholder = isCustomSsh ? "密码或下方填 SSH 私钥" : "可选";
+  if (isCustomSsh && $("qpPort")) {
+    const cur = ($("qpPort").value || "").trim();
+    if (!cur || ["8080", "1080", "443", "10001"].includes(cur)) $("qpPort").value = "22";
+  }
   if ($("qpRelayRow")) $("qpRelayRow").hidden = isDirect;
   if ($("qpRefreshUrlRow")) $("qpRefreshUrlRow").hidden = isDirect;
   if (source === "pool" && $("qpPoolSelect").value) {
@@ -77,12 +95,16 @@ function openQuickProxyModal(profileId, seqLabel = "") {
   $("qpCheckStatus").className = "proxy-check-pill";
   $("qpChannel").value = "ipinfo";
 
+  if ($("qpSshPrivateKey")) $("qpSshPrivateKey").value = "";
+  if ($("qpSshPassphrase")) $("qpSshPassphrase").value = "";
+  _syncQpSshClear();
+
   if (p.proxy?.id) {
     const saved = state.proxies.find((x) => x.id === p.proxy.id) || p.proxy;
     _qpCurrentProxyId = saved.id || "";
     _qpLoadedPoolProxyId = saved.id || null;
-    // Retest through the saved record. Custom fields deliberately never contain a stored password.
-    const reuse = saved.has_password && $("qpPoolSelect").value === saved.id;
+    // Retest through the saved record. Custom fields deliberately never contain stored secrets.
+    const reuse = (saved.has_password || saved.has_ssh_key) && $("qpPoolSelect").value === saved.id;
     $(reuse ? "qpSourcePool" : "qpSourceCustom").checked = true;
     $("qpType").value = saved.protocol || "http";
     $("qpHost").value = saved.host || "";
@@ -246,14 +268,19 @@ $("qpTestBtn").onclick = async () => {
       const qpRelayCustom = qpRelayMode === "always" || qpRelayMode === "auto";
       const qpRelayNode = qpRelayCustom ? ($("qpRelayNodeSelect")?.value || "") : "";
       const qpRelayUrl = (qpRelayCustom && !qpRelayNode) ? ($("qpRelayUrl")?.value || "").trim() : "";
+      const qpProto = $("qpType").value;
+      const qpSshKey = qpProto === "ssh" ? ($("qpSshPrivateKey")?.value || "").trim() : "";
+      const qpSshPp = (qpProto === "ssh" && qpSshKey) ? ($("qpSshPassphrase")?.value || "") : "";
       res = await api("/proxies/test", {
         method: "POST",
         body: JSON.stringify({
-          protocol: $("qpType").value,
+          protocol: qpProto,
           host,
           port,
           username: $("qpUser").value.trim() || null,
           password: $("qpPass").value || null,
+          ssh_private_key: qpSshKey || null,
+          ssh_passphrase: qpSshPp || null,
           relay_mode: qpRelayMode,
           relay_url: qpRelayUrl || null,
           relay_proxy_id: qpRelayNode || null,
@@ -366,14 +393,19 @@ $("qpConfirmBtn").onclick = async () => {
       const host = $("qpHost").value.trim();
       const port = Number($("qpPort").value);
       if (!host || !port) return toast("请填写代理主机和端口", true);
+      const qpProto = $("qpType").value;
+      const qpSshKey = qpProto === "ssh" ? ($("qpSshPrivateKey")?.value || "").trim() : "";
+      const qpSshPp = (qpProto === "ssh" && qpSshKey) ? ($("qpSshPassphrase")?.value || "") : "";
       body = {
         mode: "custom",
         name: $("qpName").value.trim() || null,
-        protocol: $("qpType").value,
+        protocol: qpProto,
         host,
         port,
         username: $("qpUser").value.trim() || null,
         password: $("qpPass").value || null,
+        ssh_private_key: qpSshKey || null,
+        ssh_passphrase: qpSshPp || null,
         relay_mode: qpRelayMode,
         relay_url: qpRelayUrl,
         relay_proxy_id: qpRelayNode || null,

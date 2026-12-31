@@ -15,6 +15,7 @@ from ..core.profile_helpers import get_profile_row, serialize_profile
 from ..core.proxy_settings import chromium_proxy_server, normalize_host
 from ..core.schemas import ProxyCreate, ProxyUpdate
 from ..core.secret_store import decrypt, encrypt
+from ..core.ssh_tunnel import validate_ssh_private_key
 from .common import new_id
 
 router = APIRouter(tags=["proxies"])
@@ -34,6 +35,8 @@ class ProxyTestRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
+    ssh_private_key: str | None = Field(default=None, max_length=32768)
+    ssh_passphrase: str | None = Field(default=None, max_length=1024)
     relay_mode: Literal["inherit", "auto", "always", "off"] | None = None
     relay_url: str | None = Field(default=None, max_length=1024)
     relay_proxy_id: str | None = Field(default=None, max_length=80)
@@ -52,6 +55,8 @@ class ProfileProxyAssignRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
+    ssh_private_key: str | None = Field(default=None, max_length=32768)
+    ssh_passphrase: str | None = Field(default=None, max_length=1024)
     relay_mode: Literal["inherit", "auto", "always", "off"] | None = None
     relay_url: str | None = Field(default=None, max_length=1024)
     relay_proxy_id: str | None = Field(default=None, max_length=80)
@@ -87,7 +92,37 @@ class BatchProxyAssignRequest(BaseModel):
     proxy_ids: list[str] | None = Field(default=None, max_length=2000)
     proxy_id: str | None = Field(default=None, max_length=80)
     proxy_text: str | None = Field(default=None, max_length=524288)
-    default_protocol: Literal["http", "https", "socks5", "socks5-tls"] = "http"
+    default_protocol: Literal["http", "https", "socks5", "socks5-tls", "ssh"] = "http"
+
+
+def _validate_ssh_credentials(
+    protocol: str,
+    username: str | None,
+    password: str | None,
+    ssh_private_key: str | None,
+    ssh_passphrase: str | None,
+) -> tuple[str, str]:
+    """Validate SSH auth fields and return normalized ``(ssh_private_key, ssh_passphrase)``."""
+    if protocol != "ssh":
+        return "", ""
+    clean_user = (username or "").strip()
+    if not clean_user:
+        raise HTTPException(
+            422, detail={"code": "INVALID_PROXY", "message": "SSH 代理必须填写用户名（如 root / ubuntu）"}
+        )
+    clean_pass = password if (password is not None and str(password) != "") else ""
+    clean_pp = str(ssh_passphrase) if (ssh_passphrase is not None and str(ssh_passphrase) != "") else ""
+    try:
+        clean_key = validate_ssh_private_key(ssh_private_key, clean_pp or None)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SSH_KEY", "message": str(exc)}) from exc
+    if not clean_key:
+        clean_pp = ""
+    if not clean_pass and not clean_key:
+        raise HTTPException(
+            422, detail={"code": "INVALID_PROXY", "message": "SSH 代理请填写密码或 SSH 私钥"}
+        )
+    return clean_key, clean_pp
 
 
 def _can_read_proxy_secrets(request: Request | None) -> bool:
@@ -137,12 +172,20 @@ def _prepare_per_proxy_relay_fields(
                     detail={"code": "INVALID_PROXY_RELAY_NODE", "message": "不能将代理自身设为自己的前置代理"},
                 )
             node_row = conn.execute(
-                "SELECT id, relay_proxy_id FROM proxies WHERE id=?", (clean_node,)
+                "SELECT id, protocol, relay_proxy_id FROM proxies WHERE id=?", (clean_node,)
             ).fetchone()
             if node_row is None:
                 raise HTTPException(
                     422,
                     detail={"code": "INVALID_PROXY_RELAY_NODE", "message": "所选前置代理节点不存在"},
+                )
+            if str(node_row["protocol"] or "").strip().lower() not in proxy_settings.RELAY_PROXY_PROTOCOLS:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "INVALID_PROXY_RELAY_NODE",
+                        "message": "暂不支持将 SSH 代理作为其他代理的前置中转节点，请选择 HTTP / HTTPS / SOCKS5 / SOCKS5-TLS 代理",
+                    },
                 )
             if proxy_id:
                 cur_hop = str(node_row["relay_proxy_id"] or "").strip()
@@ -234,6 +277,8 @@ def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> di
         "port": row["port"],
         "username": row["username"],
         "has_password": bool(row["password"]),
+        "has_ssh_key": bool(row["ssh_private_key"]) if "ssh_private_key" in row_keys else False,
+        "has_ssh_passphrase": bool(row["ssh_passphrase"]) if "ssh_passphrase" in row_keys else False,
         "chromium_compatible": compatible,
         "exit_ip": row["exit_ip"],
         "country": row["country"],
@@ -273,11 +318,11 @@ def _bulk_proxy_fields(item: Any) -> dict:
         raise ValueError("代理条目必须为对象")
     protocol = item.get("protocol", "http")
     if not isinstance(protocol, str):
-        raise ValueError("协议必须是 HTTP、HTTPS、SOCKS5 或 SOCKS5-TLS")
+        raise ValueError("协议必须是 HTTP、HTTPS、SOCKS5、SOCKS5-TLS 或 SSH")
     try:
         protocol = proxy_settings.normalize_proxy_protocol(protocol, "http")
     except ValueError as exc:
-        raise ValueError("协议必须是 HTTP、HTTPS、SOCKS5 或 SOCKS5-TLS") from exc
+        raise ValueError("协议必须是 HTTP、HTTPS、SOCKS5、SOCKS5-TLS 或 SSH") from exc
     host = normalize_host(item.get("host"))
     port = item.get("port")
     if isinstance(port, str) and re.fullmatch(r"[0-9]{1,5}", port.strip()):
@@ -288,12 +333,30 @@ def _bulk_proxy_fields(item: Any) -> dict:
     for value in (name, username, password):
         if value is not None and (not isinstance(value, str) or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", value)):
             raise ValueError("名称或凭据含无效字符")
+    ssh_private_key = item.get("ssh_private_key")
+    ssh_passphrase = item.get("ssh_passphrase")
+    if ssh_private_key is not None and not isinstance(ssh_private_key, str):
+        raise ValueError("SSH 私钥必须是文本")
+    if ssh_passphrase is not None and not isinstance(ssh_passphrase, str):
+        raise ValueError("SSH 私钥口令必须是文本")
     if password and not username:
         raise ValueError("提供密码时需要填写用户名")
-    if username and ":" in username and protocol not in ("socks5", "socks5-tls"):
+    if username and ":" in username and protocol not in ("socks5", "socks5-tls", "ssh"):
         raise ValueError("HTTP 代理用户名不能包含冒号")
+    clean_ssh_key = ""
+    clean_ssh_pp = ""
+    if protocol == "ssh":
+        if not (username or "").strip():
+            raise ValueError("SSH 代理必须填写用户名")
+        clean_ssh_pp = ssh_passphrase or ""
+        clean_ssh_key = validate_ssh_private_key(ssh_private_key, clean_ssh_pp or None)
+        if not clean_ssh_key:
+            clean_ssh_pp = ""
+        if not password and not clean_ssh_key:
+            raise ValueError("SSH 代理请填写密码或 SSH 私钥")
     return {"name": name or f"{host}:{port}", "protocol": protocol, "host": host,
-            "port": port, "username": username or None, "password": password or None}
+            "port": port, "username": username or None, "password": password or None,
+            "ssh_private_key": clean_ssh_key, "ssh_passphrase": clean_ssh_pp}
 
 
 def _chromium_proxy_in_use(conn: sqlite3.Connection, proxy_id: str) -> bool:
@@ -313,6 +376,8 @@ def _upsert_custom_proxy(
     port: int,
     username: str | None,
     password: str | None,
+    ssh_private_key: str | None = None,
+    ssh_passphrase: str | None = None,
     relay_mode: str | None = None,
     relay_url: str | None = None,
     relay_proxy_id: str | None = None,
@@ -335,8 +400,11 @@ def _upsert_custom_proxy(
     clean_pass = password if password else None
     if clean_pass and not clean_user:
         raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "提供代理密码时必须填写用户名"})
-    if clean_user and ":" in clean_user and clean_proto not in ("socks5", "socks5-tls"):
+    if clean_user and ":" in clean_user and clean_proto not in ("socks5", "socks5-tls", "ssh"):
         raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "HTTP/HTTPS 代理用户名不能包含冒号"})
+    clean_ssh_key, clean_ssh_pp = _validate_ssh_credentials(
+        clean_proto, clean_user, clean_pass, ssh_private_key, ssh_passphrase
+    )
 
     candidates = conn.execute(
         "SELECT * FROM proxies WHERE protocol=? AND LOWER(host)=? AND port=?",
@@ -348,7 +416,17 @@ def _upsert_custom_proxy(
             row_pass = decrypt(row["password"]) if row["password"] else None
         except ValueError:
             row_pass = None
-        if row_user == clean_user and row_pass == clean_pass:
+        row_key = ""
+        row_pp = ""
+        if clean_proto == "ssh":
+            try:
+                row_key = (decrypt(row["ssh_private_key"]) or "") if "ssh_private_key" in row.keys() and row["ssh_private_key"] else ""
+                row_pp = (decrypt(row["ssh_passphrase"]) or "") if "ssh_passphrase" in row.keys() and row["ssh_passphrase"] else ""
+            except ValueError:
+                row_key, row_pp = "", ""
+        if row_user == clean_user and row_pass == clean_pass and (
+            clean_proto != "ssh" or (row_key == clean_ssh_key and row_pp == clean_ssh_pp)
+        ):
             updates: list[str] = []
             params: list[Any] = []
             if name and name.strip() and row["name"] == f"{clean_host}:{port}":
@@ -391,8 +469,9 @@ def _upsert_custom_proxy(
     final_name = (name or "").strip()[:80] or proxy_parser._build_smart_name("", clean_host, int(port), clean_user)
     conn.execute(
         "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+        "ssh_private_key, ssh_passphrase, "
         "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, status, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
         (
             proxy_id,
             final_name,
@@ -401,6 +480,8 @@ def _upsert_custom_proxy(
             int(port),
             clean_user,
             encrypt(clean_pass),
+            encrypt(clean_ssh_key) or "",
+            encrypt(clean_ssh_pp) or "",
             relay_init.get("relay_mode", "inherit"),
             relay_init.get("relay_url", ""),
             relay_init.get("relay_proxy_id"),
@@ -438,8 +519,15 @@ def create_proxy(payload: ProxyCreate):
         clean_protocol = proxy_settings.normalize_proxy_protocol(payload.protocol, "http")
     except ValueError:
         raise HTTPException(
-            422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5/socks5-tls"}
+            422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5/socks5-tls/ssh"}
         ) from None
+    clean_ssh_key, clean_ssh_pp = _validate_ssh_credentials(
+        clean_protocol,
+        payload.username,
+        payload.password,
+        payload.ssh_private_key,
+        payload.ssh_passphrase,
+    )
     try:
         clean_refresh_url = proxy_checker.validate_refresh_url(payload.refresh_url)
         encrypted_refresh_url = proxy_checker.encrypt_refresh_url(clean_refresh_url)
@@ -457,8 +545,9 @@ def create_proxy(payload: ProxyCreate):
         )
         conn.execute(
             "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+            "ssh_private_key, ssh_passphrase, "
             "relay_mode, relay_url, relay_proxy_id, refresh_url, auto_refresh, "
-            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
             (
                 proxy_id,
                 payload.name,
@@ -467,6 +556,8 @@ def create_proxy(payload: ProxyCreate):
                 payload.port,
                 payload.username,
                 encrypt(payload.password),
+                encrypt(clean_ssh_key) or "",
+                encrypt(clean_ssh_pp) or "",
                 relay_fields.get("relay_mode", "inherit"),
                 relay_fields.get("relay_url", ""),
                 relay_fields.get("relay_proxy_id"),
@@ -484,7 +575,10 @@ def create_proxy(payload: ProxyCreate):
         "data": {
             "id": proxy_id,
             "name": payload.name,
+            "protocol": clean_protocol,
             "status": "unchecked",
+            "has_ssh_key": bool(clean_ssh_key),
+            "has_ssh_passphrase": bool(clean_ssh_pp),
             "relay_mode": relay_fields.get("relay_mode", "inherit"),
             "relay_url": redacted_relay,
             "relay_proxy_id": relay_fields.get("relay_proxy_id"),
@@ -530,10 +624,13 @@ def bulk_create_proxies(payload: Any = Body(default=None)):
             proxy_id = new_id("px")
             conn.execute(
                 "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
+                "ssh_private_key, ssh_passphrase, "
                 "status, created_at, updated_at) VALUES (:id, :name, :protocol, :host, :port, "
-                ":username, :password, 'unchecked', :ts, :ts)",
+                ":username, :password, :ssh_private_key, :ssh_passphrase, 'unchecked', :ts, :ts)",
                 {**values, "id": proxy_id, "ts": ts,
-                 "password": encrypt(values["password"])},
+                 "password": encrypt(values["password"]),
+                 "ssh_private_key": encrypt(values["ssh_private_key"]) or "",
+                 "ssh_passphrase": encrypt(values["ssh_passphrase"]) or ""},
             )
             existing.add(key)
             created.append({"id": proxy_id, "name": values["name"], "line": line})
@@ -549,12 +646,18 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
     raw_relay_url = fields.pop("relay_url", None)
     raw_relay_proxy_id = fields.pop("relay_proxy_id", None)
     has_relay_change = any(x is not None for x in (raw_relay_mode, raw_relay_url, raw_relay_proxy_id))
+    has_password_field = "password" in fields
+    raw_password = fields.get("password")
+    has_ssh_key_field = "ssh_private_key" in fields
+    raw_ssh_key = fields.get("ssh_private_key")
+    has_ssh_pp_field = "ssh_passphrase" in fields
+    raw_ssh_pp = fields.get("ssh_passphrase")
     if "protocol" in fields and fields["protocol"] is not None:
         try:
             fields["protocol"] = proxy_settings.normalize_proxy_protocol(fields["protocol"], "http")
         except ValueError:
             raise HTTPException(
-                422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5/socks5-tls"}
+                422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5/socks5-tls/ssh"}
             ) from None
     if "refresh_url" in fields:
         try:
@@ -563,14 +666,58 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
             raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
     if "auto_refresh" in fields:
         fields["auto_refresh"] = int(bool(fields["auto_refresh"]))
-    if "password" in fields:
-        fields["password"] = encrypt(fields["password"])
     if fields or has_relay_change:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
             if row is None:
                 raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
+            eff_proto = str(fields.get("protocol") or row["protocol"]).strip().lower()
+            if eff_proto == "ssh" and str(row["protocol"]).strip().lower() != "ssh":
+                dep = conn.execute(
+                    "SELECT name FROM proxies WHERE relay_proxy_id=? LIMIT 1", (proxy_id,)
+                ).fetchone()
+                if dep is not None:
+                    raise HTTPException(
+                        409,
+                        detail={
+                            "code": "PROXY_IN_USE_AS_RELAY",
+                            "message": f"该代理正被「{dep['name']}」用作前置中转，无法切换为 SSH 协议",
+                        },
+                    )
+            eff_user = fields["username"] if "username" in fields else row["username"]
+            try:
+                eff_pass = raw_password if has_password_field else (decrypt(row["password"]) if row["password"] else None)
+                eff_ssh_key = (
+                    raw_ssh_key
+                    if has_ssh_key_field
+                    else (decrypt(row["ssh_private_key"]) if "ssh_private_key" in row.keys() and row["ssh_private_key"] else "")
+                )
+                eff_ssh_pp = (
+                    raw_ssh_pp
+                    if has_ssh_pp_field
+                    else (decrypt(row["ssh_passphrase"]) if "ssh_passphrase" in row.keys() and row["ssh_passphrase"] else "")
+                )
+            except ValueError as exc:
+                raise HTTPException(422, detail={"code": "PROXY_CREDENTIAL", "message": str(exc)}) from exc
+            if has_ssh_key_field and not (raw_ssh_key or "").strip() and not has_ssh_pp_field:
+                eff_ssh_pp = ""
+                fields["ssh_passphrase"] = ""
+            if eff_proto == "ssh":
+                clean_key, clean_pp = _validate_ssh_credentials(
+                    eff_proto, eff_user, eff_pass, eff_ssh_key, eff_ssh_pp
+                )
+                if has_ssh_key_field:
+                    fields["ssh_private_key"] = encrypt(clean_key) or ""
+                if has_ssh_pp_field or (has_ssh_key_field and not clean_key):
+                    fields["ssh_passphrase"] = encrypt(clean_pp) or ""
+            else:
+                if has_ssh_key_field:
+                    fields["ssh_private_key"] = ""
+                if has_ssh_pp_field:
+                    fields["ssh_passphrase"] = ""
+            if has_password_field:
+                fields["password"] = encrypt(raw_password)
             if has_relay_change:
                 relay_updates = _prepare_per_proxy_relay_fields(
                     conn,
@@ -581,8 +728,10 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
                     existing_row=row,
                 )
                 fields.update(relay_updates)
-            endpoint_changed = any(k in fields and fields[k] != row[k] for k in
-                                   ("host", "port", "protocol", "username", "password"))
+            endpoint_changed = any(
+                k in fields and fields[k] != (row[k] if k in row.keys() else None)
+                for k in ("host", "port", "protocol", "username", "password", "ssh_private_key", "ssh_passphrase")
+            )
             if endpoint_changed:
                 fields["status"] = "unchecked"
                 if _chromium_proxy_in_use(conn, proxy_id):
@@ -803,6 +952,8 @@ def parse_proxy_input(payload: ProxyParseRequest):
 def test_proxy_endpoint(payload: ProxyTestRequest):
     saved_row: sqlite3.Row | None = None
     encrypted_password: str | None = None
+    encrypted_ssh_key: str | None = None
+    encrypted_ssh_pp: str | None = None
     if payload.proxy_id and payload.proxy_id.strip():
         with db.session() as conn:
             saved_row = conn.execute(
@@ -815,6 +966,15 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
         port = int(saved_row["port"])
         username = saved_row["username"] or None
         encrypted_password = saved_row["password"]
+        saved_keys = set(saved_row.keys())
+        encrypted_ssh_key = saved_row["ssh_private_key"] if "ssh_private_key" in saved_keys else None
+        encrypted_ssh_pp = saved_row["ssh_passphrase"] if "ssh_passphrase" in saved_keys else None
+        if payload.ssh_private_key is not None and payload.ssh_private_key.strip():
+            clean_key, clean_pp = _validate_ssh_credentials(
+                protocol, username, None, payload.ssh_private_key, payload.ssh_passphrase
+            )
+            encrypted_ssh_key = encrypt(clean_key)
+            encrypted_ssh_pp = encrypt(clean_pp) if clean_pp else None
     elif payload.text and payload.text.strip() and not payload.host:
         try:
             parsed = proxy_parser.parse_proxy_text(payload.text)
@@ -825,6 +985,12 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
         port = parsed["port"]
         username = parsed["username"]
         encrypted_password = encrypt(parsed["password"]) if parsed["password"] else None
+        if protocol == "ssh":
+            clean_key, clean_pp = _validate_ssh_credentials(
+                protocol, username, parsed["password"], payload.ssh_private_key, payload.ssh_passphrase
+            )
+            encrypted_ssh_key = encrypt(clean_key) if clean_key else None
+            encrypted_ssh_pp = encrypt(clean_pp) if clean_pp else None
     else:
         if not payload.host or not payload.port:
             raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "请填写代理主机和端口"})
@@ -832,7 +998,7 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
             protocol = proxy_settings.normalize_proxy_protocol(payload.protocol, "http")
         except ValueError:
             raise HTTPException(
-                422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5/socks5-tls"}
+                422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5/socks5-tls/ssh"}
             ) from None
         try:
             host = normalize_host(payload.host)
@@ -841,8 +1007,18 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
         port = int(payload.port)
         username = (payload.username or "").strip() or None
         encrypted_password = encrypt(payload.password) if payload.password else None
+        if protocol == "ssh":
+            clean_key, clean_pp = _validate_ssh_credentials(
+                protocol, username, payload.password, payload.ssh_private_key, payload.ssh_passphrase
+            )
+            encrypted_ssh_key = encrypt(clean_key) if clean_key else None
+            encrypted_ssh_pp = encrypt(clean_pp) if clean_pp else None
 
     check_kw: dict[str, Any] = {"channel": payload.channel}
+    if encrypted_ssh_key:
+        check_kw["ssh_private_key"] = encrypted_ssh_key
+    if encrypted_ssh_pp:
+        check_kw["ssh_passphrase"] = encrypted_ssh_pp
     if saved_row is not None:
         check_kw["proxy_id"] = saved_row["id"]
     eff_mode = payload.relay_mode if payload.relay_mode is not None else (
@@ -1064,6 +1240,8 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     port=parsed["port"],
                     username=parsed["username"],
                     password=parsed["password"],
+                    ssh_private_key=payload.ssh_private_key,
+                    ssh_passphrase=payload.ssh_passphrase,
                     relay_mode=payload.relay_mode,
                     relay_url=payload.relay_url,
                     relay_proxy_id=payload.relay_proxy_id,
@@ -1081,6 +1259,8 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     port=int(payload.port),
                     username=payload.username,
                     password=payload.password,
+                    ssh_private_key=payload.ssh_private_key,
+                    ssh_passphrase=payload.ssh_passphrase,
                     relay_mode=payload.relay_mode,
                     relay_url=payload.relay_url,
                     relay_proxy_id=payload.relay_proxy_id,

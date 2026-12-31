@@ -743,6 +743,8 @@ def _resolve_adspower_proxy(conn: sqlite3.Connection, cfg: Any, ts: str) -> tupl
         proto = "socks5-tls"
     elif "socks" in ptype:
         proto = "socks5"
+    elif ptype in ("ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"):
+        proto = "ssh"
     elif ptype == "https":
         proto = "https"
     else:

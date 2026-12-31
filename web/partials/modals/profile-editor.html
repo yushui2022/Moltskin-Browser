@@ -284,6 +284,7 @@
                   <option value="https">HTTPS</option>
                   <option value="socks5">SOCKS5</option>
                   <option value="socks5-tls">SOCKS5-TLS</option>
+                  <option value="ssh">SSH</option>
                 </select>
                 <input class="input" id="fCustomHost" aria-label="代理主机" dir="ltr" spellcheck="false" placeholder="代理主机（如 isp.decodo.com）">
                 <input class="input" id="fCustomPort" aria-label="代理端口" type="number" min="1" max="65535" placeholder="端口">
@@ -292,6 +293,18 @@
                 <input class="input" id="fCustomUser" aria-label="代理账号" dir="ltr" spellcheck="false" placeholder="代理账号（可选）">
                 <input class="input" id="fCustomPass" aria-label="代理密码" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="代理密码（可选）">
                 <input class="input" id="fCustomProxyName" aria-label="代理备注名称" placeholder="备注名称（如 美国）">
+              </div>
+              <div id="fCustomSshKeyBox" style="display:grid;gap:6px" hidden>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <span class="muted" style="font-size:12px">SSH 私钥（可选 · 与密码二选一）</span>
+                  <div style="display:flex;align-items:center;gap:6px">
+                    <button class="btn small" type="button" id="fCustomSshKeyFileBtn">从文件导入私钥</button>
+                    <button class="btn small ghost" type="button" id="fCustomSshKeyClearBtn" hidden>清空</button>
+                    <input type="file" id="fCustomSshKeyFile" aria-label="选择 SSH 私钥文件" hidden>
+                  </div>
+                </div>
+                <textarea class="input mono" id="fCustomSshPrivateKey" aria-label="SSH 私钥原文" rows="3" dir="ltr" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;粘贴 PEM / OpenSSH / PPK 私钥原文"></textarea>
+                <input class="input" id="fCustomSshPassphrase" aria-label="SSH 私钥口令" type="password" dir="ltr" autocomplete="new-password" placeholder="私钥口令（Passphrase，未加密可留空）">
               </div>
               <div style="display:grid;grid-template-columns:minmax(170px,220px) 1fr;gap:8px;align-items:center">
                 <select class="select" id="fCustomRelayMode" aria-label="自定义代理独立前置策略">

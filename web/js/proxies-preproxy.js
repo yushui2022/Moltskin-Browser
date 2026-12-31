@@ -121,7 +121,7 @@ function _populatePreproxyPoolSelect() {
   const sel = $("preproxyPoolSelect");
   const row = $("preproxyPoolRow");
   if (!sel || !row) return;
-  const list = state.proxies || [];
+  const list = (state.proxies || []).filter((p) => String(p.protocol || "").toLowerCase() !== "ssh");
   row.hidden = !list.length;
   sel.innerHTML = `<option value="">— 从代理池快捷填入 —</option>` + list.map((p) => {
     const url = `${p.protocol}://${p.host}:${p.port}`;
@@ -436,7 +436,7 @@ function openProxyItemRelayModal(proxyId) {
   }
   const sel = $("piRelayNodeSelect");
   if (sel) {
-    const others = (state.proxies || []).filter((x) => x.id !== px.id);
+    const others = (state.proxies || []).filter((x) => x.id !== px.id && String(x.protocol || "").toLowerCase() !== "ssh");
     sel.innerHTML = others.length
       ? `<option value="">— 请选择代理池节点 —</option>` + others.map((o) => (
           `<option value="${esc(o.id)}">${esc(o.name)} (${esc(o.protocol)}://${esc(o.host)}:${esc(o.port)})</option>`

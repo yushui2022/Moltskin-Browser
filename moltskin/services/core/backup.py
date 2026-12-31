@@ -464,7 +464,7 @@ def _migrate_all_secrets(
 
     if "proxies" in tables:
         pxcols = {row[1] for row in conn.execute("PRAGMA table_info(proxies)")}
-        for col in ("password", "refresh_url"):
+        for col in ("password", "refresh_url", "relay_url", "ssh_private_key", "ssh_passphrase"):
             if col not in pxcols:
                 continue
             for proxy_id, raw_val in conn.execute(

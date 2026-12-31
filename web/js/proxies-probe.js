@@ -1,4 +1,52 @@
 /* ---------------- 代理纯净度 / 出口探测 / 编辑器与表单智能解析 ---------------- */
+function bindSshKeyPicker(keyInputId, fileBtnId, fileInputId, clearBtnId, passInputId) {
+  const keyEl = $(keyInputId);
+  const btnEl = $(fileBtnId);
+  const fileEl = $(fileInputId);
+  const clearEl = $(clearBtnId);
+  const passEl = $(passInputId);
+  const syncClear = () => {
+    if (clearEl) clearEl.hidden = !(keyEl && keyEl.value.trim());
+  };
+  if (keyEl) keyEl.addEventListener("input", syncClear);
+  if (btnEl && fileEl) {
+    btnEl.addEventListener("click", () => {
+      fileEl.value = "";
+      fileEl.click();
+    });
+    fileEl.addEventListener("change", () => {
+      const file = fileEl.files && fileEl.files[0];
+      if (!file) return;
+      if (file.size > 32768) {
+        toast("SSH 私钥文件过大（上限 32 KB），请确认选择的是私钥文本文件", true);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result || "").replace(/\r\n/g, "\n").trim();
+        if (!text) return toast("所选文件为空", true);
+        if (keyEl) {
+          keyEl.value = text;
+          keyEl.dispatchEvent(new Event("input"));
+        }
+        toast(`已载入私钥文件：${file.name}`);
+      };
+      reader.onerror = () => toast("读取私钥文件失败", true);
+      reader.readAsText(file);
+    });
+  }
+  if (clearEl && keyEl) {
+    clearEl.addEventListener("click", () => {
+      keyEl.value = "";
+      if (passEl) passEl.value = "";
+      syncClear();
+      keyEl.focus();
+    });
+  }
+  syncClear();
+  return syncClear;
+}
+
 function activeProxyCheckChannel() {
   const val = $("proxyBatchChannel")?.value || $("pCheckChannel")?.value || localStorage.getItem("moltskin.proxy_channel") || "ipinfo";
   return ["ipinfo", "google", "decodo", "ipapi", "ipify"].includes(val) ? val : "ipinfo";
@@ -258,14 +306,38 @@ function syncInlineCustomRelayField() {
 }
 $("fCustomRelayMode")?.addEventListener("change", syncInlineCustomRelayField);
 
+function syncInlineCustomSshFields() {
+  const isSsh = ($("fCustomProto")?.value || "http") === "ssh";
+  if ($("fCustomSshKeyBox")) $("fCustomSshKeyBox").hidden = !isSsh;
+  if ($("fCustomUser")) $("fCustomUser").placeholder = isSsh ? "SSH 用户名（必填，如 root）" : "代理账号（可选）";
+  if ($("fCustomPass")) $("fCustomPass").placeholder = isSsh ? "登录密码（或下方填私钥）" : "代理密码（可选）";
+  if (isSsh && $("fCustomPort")) {
+    const cur = ($("fCustomPort").value || "").trim();
+    if (!cur || ["8080", "1080", "443", "10001"].includes(cur)) $("fCustomPort").value = "22";
+  }
+}
+$("fCustomProto")?.addEventListener("change", syncInlineCustomSshFields);
+const _syncInlineSshClear = bindSshKeyPicker(
+  "fCustomSshPrivateKey",
+  "fCustomSshKeyFileBtn",
+  "fCustomSshKeyFile",
+  "fCustomSshKeyClearBtn",
+  "fCustomSshPassphrase"
+);
+
 function resetInlineCustomProxyFields() {
-  for (const id of ["fProxyPaste", "fCustomHost", "fCustomPort", "fCustomUser", "fCustomPass", "fCustomProxyName", "fCustomRefreshUrl", "fCustomRelayUrl"]) {
+  for (const id of [
+    "fProxyPaste", "fCustomHost", "fCustomPort", "fCustomUser", "fCustomPass",
+    "fCustomSshPrivateKey", "fCustomSshPassphrase", "fCustomProxyName", "fCustomRefreshUrl", "fCustomRelayUrl",
+  ]) {
     if ($(id)) $(id).value = "";
   }
   if ($("fCustomRelayMode")) $("fCustomRelayMode").value = "inherit";
   syncInlineCustomRelayField();
   if ($("fCustomAutoRefresh")) $("fCustomAutoRefresh").checked = false;
   if ($("fCustomProto")) $("fCustomProto").value = "http";
+  syncInlineCustomSshFields();
+  _syncInlineSshClear();
   if ($("fProxyChannel")) $("fProxyChannel").value = "ipinfo";
   if ($("fCustomProxyResult")) {
     $("fCustomProxyResult").hidden = true;
@@ -281,6 +353,7 @@ function fillInlineCustomProxyFields(parsed) {
   $("fCustomPort").value = parsed.port || "";
   $("fCustomUser").value = parsed.username || "";
   $("fCustomPass").value = parsed.password || "";
+  syncInlineCustomSshFields();
   if (parsed.name && !$("fCustomProxyName").value.trim()) $("fCustomProxyName").value = parsed.name;
   if (parsed.channel && $("fProxyChannel")) $("fProxyChannel").value = parsed.channel;
   $("fProxy").value = "";
@@ -359,14 +432,19 @@ $("fTestCustomProxyBtn").onclick = async (e) => {
   try {
     const fRelayMode = $("fCustomRelayMode")?.value || "inherit";
     const fRelayUrl = (fRelayMode === "always" || fRelayMode === "auto") ? ($("fCustomRelayUrl")?.value || "").trim() : "";
+    const fProto = $("fCustomProto").value;
+    const fSshKey = fProto === "ssh" ? ($("fCustomSshPrivateKey")?.value || "").trim() : "";
+    const fSshPp = (fProto === "ssh" && fSshKey) ? ($("fCustomSshPassphrase")?.value || "") : "";
     const res = await api("/proxies/test", {
       method: "POST",
       body: JSON.stringify({
-        protocol: $("fCustomProto").value,
+        protocol: fProto,
         host,
         port,
         username: $("fCustomUser").value.trim() || null,
         password: $("fCustomPass").value || null,
+        ssh_private_key: fSshKey || null,
+        ssh_passphrase: fSshPp || null,
         relay_mode: fRelayMode,
         relay_url: fRelayUrl || null,
         channel: $("fProxyChannel").value,
@@ -402,6 +480,7 @@ async function parseIntoProxyPageForm(rawText, { quiet = false } = {}) {
     $("pPort").value = parsed.port || "";
     $("pUser").value = parsed.username || "";
     $("pPass").value = parsed.password || "";
+    if (typeof syncAddProxySshFields === "function") syncAddProxySshFields();
     if (parsed.name) $("pName").value = parsed.name;
     if (parsed.channel && $("pCheckChannel")) $("pCheckChannel").value = parsed.channel;
     const pill = $("pTestResult");
@@ -452,14 +531,19 @@ if ($("pTestInlineBtn")) {
       const pRelayCustom = pRelayMode === "always" || pRelayMode === "auto";
       const pRelayNode = pRelayCustom ? ($("pRelayNode")?.value || "") : "";
       const pRelayUrl = (pRelayCustom && !pRelayNode) ? ($("pRelayUrl")?.value || "").trim() : "";
+      const pProto = $("pProtocol").value;
+      const pSshKey = pProto === "ssh" ? ($("pSshPrivateKey")?.value || "").trim() : "";
+      const pSshPp = (pProto === "ssh" && pSshKey) ? ($("pSshPassphrase")?.value || "") : "";
       const res = await api("/proxies/test", {
         method: "POST",
         body: JSON.stringify({
-          protocol: $("pProtocol").value,
+          protocol: pProto,
           host,
           port,
           username: $("pUser").value.trim() || null,
           password: $("pPass").value || null,
+          ssh_private_key: pSshKey || null,
+          ssh_passphrase: pSshPp || null,
           relay_mode: pRelayMode,
           relay_url: pRelayUrl || null,
           relay_proxy_id: pRelayNode || null,

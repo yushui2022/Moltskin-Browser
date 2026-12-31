@@ -134,16 +134,28 @@ def _parse_proxy_url(proxy_url: str) -> tuple[str, ProxyBridge | None]:
         scheme = "socks5-tls"
     elif scheme == "socks5h":
         scheme = "socks5"
-    if scheme not in ("http", "https", "socks5", "socks5-tls"):
-        raise ValueError(f"Unsupported proxy protocol: {scheme!r} (expected http, https, socks5, or socks5-tls)")
+    elif scheme in ("ssh", "ssh-tunnel", "ssh_tunnel", "ssh-socks", "ssh-dynamic"):
+        scheme = "ssh"
+    if scheme not in ("http", "https", "socks5", "socks5-tls", "ssh"):
+        raise ValueError(
+            f"Unsupported proxy protocol: {scheme!r} (expected http, https, socks5, socks5-tls, or ssh)"
+        )
     host = parsed.hostname
     if not host:
         raise ValueError(f"Invalid proxy URL (missing host): {proxy_url!r}")
-    port = parsed.port or (1080 if scheme == "socks5" else 443 if scheme in ("https", "socks5-tls") else 8080)
+    port = parsed.port or (
+        22
+        if scheme == "ssh"
+        else 1080
+        if scheme == "socks5"
+        else 443
+        if scheme in ("https", "socks5-tls")
+        else 8080
+    )
     username = unquote(parsed.username) if parsed.username is not None else ""
     password = unquote(parsed.password) if parsed.password is not None else ""
 
-    if username or password or scheme in ("https", "socks5-tls"):
+    if username or password or scheme in ("https", "socks5-tls", "ssh"):
         bridge = ProxyBridge({
             "protocol": scheme,
             "host": host,

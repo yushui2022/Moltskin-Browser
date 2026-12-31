@@ -31,6 +31,26 @@ function renderProxyRelayBadgeHtml(p) {
   return `<button type="button" class="px-relay-tag ${cls}" data-proxy-relay="${pid}" title="${esc(tip)}"><i class="px-relay-dot" aria-hidden="true"></i><span>前置</span>${targetHtml}</button>`;
 }
 
+function syncAddProxySshFields() {
+  const isSsh = ($("pProtocol")?.value || "http") === "ssh";
+  if ($("pSshKeyBox")) $("pSshKeyBox").hidden = !isSsh;
+  if ($("pUser")) $("pUser").placeholder = isSsh ? "必填（如 root / ubuntu）" : "可选";
+  if ($("pPass")) $("pPass").placeholder = isSsh ? "密码或下方填 SSH 私钥" : "可选";
+  if (isSsh && $("pPort")) {
+    const cur = ($("pPort").value || "").trim();
+    if (!cur || ["8080", "1080", "443", "10001"].includes(cur)) $("pPort").value = "22";
+  }
+}
+
+$("pProtocol")?.addEventListener("change", syncAddProxySshFields);
+const _syncAddProxySshClear = bindSshKeyPicker(
+  "pSshPrivateKey",
+  "pSshKeyFileBtn",
+  "pSshKeyFile",
+  "pSshKeyClearBtn",
+  "pSshPassphrase"
+);
+
 function syncAddProxyRelayFields() {
   const mode = $("pRelayMode")?.value || "inherit";
   const custom = mode === "always" || mode === "auto";
@@ -42,9 +62,11 @@ function populateAddProxyRelayNodes() {
   const sel = $("pRelayNode");
   if (!sel) return;
   const cur = sel.value;
-  const opts = (state.proxies || []).map((px) => (
-    `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
-  )).join("");
+  const opts = (state.proxies || [])
+    .filter((px) => String(px.protocol || "").toLowerCase() !== "ssh")
+    .map((px) => (
+      `<option value="${esc(px.id)}">${esc(px.name)} (${esc(px.protocol)}://${esc(px.host)}:${esc(px.port)})</option>`
+    )).join("");
   sel.innerHTML = `<option value="">— 或选代理池前置节点 —</option>${opts}`;
   if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
 }
@@ -83,7 +105,7 @@ function renderProxies() {
   $("checkAllProxies").hidden = !list.length;
   $("checkAllProxies").disabled = !list.length || $("checkAllProxies").getAttribute("aria-busy") === "true";
   $("proxyRows").innerHTML = matched.map(p => {
-    const endpoint = `${p.protocol}://${p.host}:${p.port}`;
+    const endpoint = `${p.protocol}://${p.host}:${p.port}${p.has_ssh_key ? " · 私钥" : ""}`;
     const usedCnt = Number(p.used_by || 0);
     const conflictPlats = (() => {
       const counts = {};
@@ -151,13 +173,18 @@ $("proxyForm").addEventListener("submit", async (e) => {
   const relayCustom = relayMode === "always" || relayMode === "auto";
   const relayNodeId = relayCustom ? ($("pRelayNode")?.value || "") : "";
   const relayUrl = (relayCustom && !relayNodeId) ? ($("pRelayUrl")?.value || "").trim() : "";
+  const proto = $("pProtocol").value;
+  const sshKey = proto === "ssh" ? ($("pSshPrivateKey")?.value || "").trim() : "";
+  const sshPassphrase = (proto === "ssh" && sshKey) ? ($("pSshPassphrase")?.value || "") : "";
   const payload = {
     name: $("pName").value.trim(),
-    protocol: $("pProtocol").value,
+    protocol: proto,
     host: $("pHost").value.trim(),
     port: Number($("pPort").value),
     username: $("pUser").value.trim() || null,
     password: $("pPass").value || null,
+    ssh_private_key: sshKey || null,
+    ssh_passphrase: sshPassphrase || null,
     relay_mode: relayMode,
     relay_url: relayUrl,
     relay_proxy_id: relayNodeId || null,
@@ -169,6 +196,10 @@ $("proxyForm").addEventListener("submit", async (e) => {
     const created = await api("/proxies", { method: "POST", body: JSON.stringify(payload) });
     $("pName").value = ""; $("pHost").value = ""; $("pPort").value = "";
     $("pUser").value = ""; $("pPass").value = "";
+    if ($("pSshPrivateKey")) $("pSshPrivateKey").value = "";
+    if ($("pSshPassphrase")) $("pSshPassphrase").value = "";
+    _syncAddProxySshClear();
+    syncAddProxySshFields();
     if ($("pRelayMode")) $("pRelayMode").value = "inherit";
     if ($("pRelayUrl")) $("pRelayUrl").value = "";
     if ($("pRelayNode")) $("pRelayNode").value = "";

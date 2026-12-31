@@ -1082,7 +1082,7 @@ function fillProxyChoices(prefix, selected) {
   const choices = [["", chromium ? "系统网络" : "不使用代理"]];
   const unavailable = new Set();
   for (const p of state.proxies) {
-    const compatible = p.chromium_compatible ?? ["http", "https", "socks5", "socks5-tls"].includes(p.protocol);
+    const compatible = p.chromium_compatible ?? ["http", "https", "socks5", "socks5-tls", "ssh"].includes(p.protocol);
     if (chromium && !compatible) {
       choices.push([p.id, p.name + "（Chromium 不支持）"]);
       unavailable.add(p.id);
@@ -1097,7 +1097,7 @@ function fillProxyChoices(prefix, selected) {
   updateOptions(control, choices, selected);
   for (const option of control.options) option.disabled = unavailable.has(option.value);
   $(prefix + "ProxyHint").textContent = chromium ?
-    "支持 HTTP、HTTPS 和 SOCKS5（含账号密码）。密码由本地代理桥转发，不会写入浏览器命令行。" :
+    "支持 HTTP、HTTPS、SOCKS5、SOCKS5-TLS 和 SSH 动态转发（含密码或私钥）。凭据由本地代理桥转发，不会写入浏览器命令行。" :
     "可在「代理 IP」中添加代理，再绑定到窗口。";
 }
 
@@ -1260,15 +1260,20 @@ $("confirmProfile").onclick = async () => {
       }
       const fRelayMode = $("fCustomRelayMode")?.value || "inherit";
       const fRelayUrl = (fRelayMode === "always" || fRelayMode === "auto") ? ($("fCustomRelayUrl")?.value || "").trim() : "";
+      const fProto = $("fCustomProto").value;
+      const fSshKey = fProto === "ssh" ? ($("fCustomSshPrivateKey")?.value || "").trim() : "";
+      const fSshPp = (fProto === "ssh" && fSshKey) ? ($("fCustomSshPassphrase")?.value || "") : "";
       const createdProxy = await api("/proxies", {
         method: "POST",
         body: JSON.stringify({
           name: $("fCustomProxyName").value.trim() || `${pHost}:${pPort}`,
-          protocol: $("fCustomProto").value,
+          protocol: fProto,
           host: pHost,
           port: pPort,
           username: $("fCustomUser").value.trim() || null,
           password: $("fCustomPass").value || null,
+          ssh_private_key: fSshKey || null,
+          ssh_passphrase: fSshPp || null,
           relay_mode: fRelayMode,
           relay_url: fRelayUrl,
           refresh_url: ($("fCustomRefreshUrl")?.value || "").trim(),

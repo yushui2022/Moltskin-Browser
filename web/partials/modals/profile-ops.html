@@ -111,6 +111,7 @@
             <option value="https">HTTPS 代理</option>
             <option value="socks5">SOCKS5 代理</option>
             <option value="socks5-tls">SOCKS5-TLS</option>
+            <option value="ssh">SSH 动态转发</option>
           </select>
         </div>
         <div class="field" id="qpPoolField" hidden>
@@ -151,6 +152,18 @@
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
             <div class="field"><label for="qpUser">代理账号</label><input class="input" id="qpUser" dir="ltr" spellcheck="false" placeholder="可选"></div>
             <div class="field"><label for="qpPass">代理密码</label><input class="input" id="qpPass" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="可选"></div>
+          </div>
+          <div class="field" id="qpSshKeyBox" hidden>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+              <label for="qpSshPrivateKey" style="margin:0">SSH 私钥（可选 · 与密码二选一）</label>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button class="btn small" type="button" id="qpSshKeyFileBtn">从文件导入私钥</button>
+                <button class="btn small ghost" type="button" id="qpSshKeyClearBtn" hidden>清空</button>
+                <input type="file" id="qpSshKeyFile" aria-label="选择 SSH 私钥文件" hidden>
+              </div>
+            </div>
+            <textarea class="input mono" id="qpSshPrivateKey" rows="3" dir="ltr" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;粘贴 PEM / OpenSSH / PPK 私钥原文"></textarea>
+            <input class="input" id="qpSshPassphrase" type="password" dir="ltr" autocomplete="new-password" style="margin-top:6px" placeholder="私钥口令（Passphrase，未加密可留空）">
           </div>
           <div class="field"><label for="qpName">备注名称（地区标签）</label><input class="input" id="qpName" placeholder="如 美国 · 48.45.79.140"></div>
         </div>
@@ -228,6 +241,7 @@
               <option value="socks5">SOCKS5</option>
               <option value="socks5-tls">SOCKS5-TLS</option>
               <option value="https">HTTPS</option>
+              <option value="ssh">SSH</option>
             </select>
           </div>
         </div>

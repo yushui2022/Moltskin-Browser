@@ -11,6 +11,7 @@ from .. import db, geoip, proxy_settings
 from ..proxy_bridge import ProxyBridge
 from ..proxy_settings import normalize_host
 from ..secret_store import decrypt
+from ..ssh_tunnel import validate_ssh_private_key
 from .google_geo import probe_google_geo
 from .intel import _enrich_with_local_geo, _parse_probe_response, _probe_urls_for_channel
 from .routing import _facade, _proxy_url, _system_proxy_url
@@ -27,6 +28,9 @@ def _is_proxy_auth_error(exc_or_text: Any) -> bool:
             "认证失败",
             "不支持所选认证方式",
             "凭据过长",
+            "ssh 私钥",
+            "ssh 代理缺少用户名",
+            "permission denied",
         )
     )
 
@@ -154,7 +158,7 @@ def _probe_via_direct_bridge(
     connect_timeout: float = 12.0,
     include_google: bool = False,
 ) -> tuple[dict[str, Any] | None, int | None, str | None, bool, bool]:
-    """对 httpx 不原生支持的协议（如 socks5-tls）通过本地直连 ProxyBridge 执行探测。"""
+    """对 httpx 不原生支持的协议（如 socks5-tls、ssh）通过本地直连 ProxyBridge 执行探测。"""
     httpx_mod = _facade("httpx", httpx)
     bridge_cls = _facade("ProxyBridge", ProxyBridge)
     parse_fn = _facade("_parse_probe_response", _parse_probe_response)
@@ -278,6 +282,8 @@ def check_proxy(
     username: str | None = None,
     password: str | None = None,
     *,
+    ssh_private_key: str | None = None,
+    ssh_passphrase: str | None = None,
     channel: str | None = None,
     relay_mode: str | None = None,
     relay_url: str | None = None,
@@ -309,9 +315,18 @@ def check_proxy(
 
     try:
         plain_password = decrypt(password)
+        plain_ssh_key = decrypt(ssh_private_key) or ""
+        plain_ssh_passphrase = decrypt(ssh_passphrase) or ""
         proxy_url = proxy_url_fn(protocol, host, int(port), username or None, plain_password)
         clean_host = normalize_host(host)
         scheme = proxy_settings.normalize_proxy_protocol(protocol, "http")
+        if scheme == "ssh":
+            if not (username or "").strip():
+                raise ValueError("SSH 代理必须填写用户名（如 root / ubuntu）")
+            if plain_ssh_key:
+                plain_ssh_key = validate_ssh_private_key(plain_ssh_key, plain_ssh_passphrase)
+            if not plain_password and not plain_ssh_key:
+                raise ValueError("SSH 代理请填写密码或 SSH 私钥")
         preproxy_port = proxy_settings.socks5_preproxy_port(scheme, clean_host)
     except ValueError as exc:
         failed["error"] = str(exc)
@@ -340,6 +355,8 @@ def check_proxy(
         "port": int(port),
         "username": username or None,
         "password": plain_password,
+        "ssh_private_key": plain_ssh_key,
+        "ssh_passphrase": plain_ssh_passphrase,
     }
 
     probe_urls = urls_fn(channel)
@@ -405,7 +422,7 @@ def check_proxy(
             # System proxy appears unreachable now; fall back to direct once.
             proxy_settings.clear_relay_hint(clean_host, int(port))
             tried_relay = False
-            if scheme == "socks5-tls":
+            if scheme in ("socks5-tls", "ssh"):
                 parsed, latency_ms, last_error, _, _ = _probe_via_direct_bridge(
                     proxy_cfg, probe_urls, include_google=include_google
                 )
@@ -413,7 +430,7 @@ def check_proxy(
                 parsed, latency_ms, last_error, _, _ = _call_direct(proxy_url, probe_urls)
     else:
         connect_timeout = 5.0 if (eff_relay_mode == "auto" and can_relay and sys_proxy) else 12.0
-        if scheme == "socks5-tls":
+        if scheme in ("socks5-tls", "ssh"):
             parsed, latency_ms, last_error, is_auth_err, is_connect_err = _probe_via_direct_bridge(
                 proxy_cfg, probe_urls, connect_timeout=connect_timeout, include_google=include_google
             )
@@ -490,6 +507,10 @@ def check_and_save(
             check_kwargs["relay_proxy_id"] = px_relay_node
         if proxy.get("id"):
             check_kwargs["proxy_id"] = proxy["id"]
+    if proxy.get("ssh_private_key"):
+        check_kwargs["ssh_private_key"] = proxy.get("ssh_private_key")
+    if proxy.get("ssh_passphrase"):
+        check_kwargs["ssh_passphrase"] = proxy.get("ssh_passphrase")
     result = check_fn(
         proxy["protocol"],
         proxy["host"],

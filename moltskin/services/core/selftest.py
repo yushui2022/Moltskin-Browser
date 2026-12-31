@@ -42,6 +42,8 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
     if proxy:
         resolved_proxy = dict(proxy)
         resolved_proxy["password"] = decrypt(resolved_proxy.get("password"))
+        resolved_proxy["ssh_private_key"] = decrypt(resolved_proxy.get("ssh_private_key")) or ""
+        resolved_proxy["ssh_passphrase"] = decrypt(resolved_proxy.get("ssh_passphrase")) or ""
         per_mode = proxy_settings.normalize_per_proxy_relay_mode(resolved_proxy.get("relay_mode"), default="inherit")
         relay_mode, eff_relay_url, eff_relay_src = proxy_settings.resolve_proxy_relay(resolved_proxy)
         target_is_local = proxy_settings.is_local_or_non_global_host(str(resolved_proxy.get("host") or ""))
@@ -64,7 +66,7 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
                 )
         preproxy_port = proxy_settings.socks5_preproxy_port(resolved_proxy["protocol"], resolved_proxy["host"])
         needs_auth_bridge = bool(resolved_proxy.get("username") or resolved_proxy.get("password"))
-        needs_protocol_bridge = resolved_proxy.get("protocol") == "socks5-tls"
+        needs_protocol_bridge = resolved_proxy.get("protocol") in ("socks5-tls", "ssh")
         needs_relay_bridge = bool(
             relay_mode != "off"
             and (relay_mode == "always" or (not target_is_local and eff_relay_url))
