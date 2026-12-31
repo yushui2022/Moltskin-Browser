@@ -6242,7 +6242,8 @@
     "多平台 AI 账号物理隔离、实时额度监控与智能切号，支持贴合真窗 3ms 级秒切、内嵌投屏视口与 Cookie 有效期预警": "Physically isolated multi-platform AI accounts with live quota monitoring, smart switching, 3ms snapped live-window switching, embedded viewport, and cookie expiry alerts",
     "Claude / ChatGPT / Gemini / Grok 纯净真机防封稳定窗口、出口 IP 防跳锁、五项防降智体检与跨机加密环境迁移": "Anti-ban clean native windows for Claude / ChatGPT / Gemini / Grok with exit-IP lock, 5-point anti-degradation audit, and encrypted cross-machine migration",
     "一店一固定代理 IP 防关联门禁、代理纯净度检测、老店 Cookie 免登录迁移、防跟卖盯防与跨境利润测算": "Dedicated proxy-per-store anti-association guard, proxy purity check, cookie-based store migration, hijacker monitoring, and cross-border profit calculator",
-    "社媒账号窗口集中管理、定时发帖日历（多窗口扇出 / 断路器 / 证据回执）、7/14 天阶梯自动养号与竞品询盘雷达": "Centralized social account windows, scheduled posting calendar (multi-window fan-out / circuit breaker / receipt), 7/14-day tiered warm-up, and competitor inquiry radar"
+    "社媒账号窗口集中管理、定时发帖日历（多窗口扇出 / 断路器 / 证据回执）、7/14 天阶梯自动养号与竞品询盘雷达": "Centralized social account windows, scheduled posting calendar (multi-window fan-out / circuit breaker / receipt), 7/14-day tiered warm-up, and competitor inquiry radar",
+    "每行粘贴一条（无前缀按默认协议解析，自带协议前缀优先），也支持端口段或直接粘贴 / 导入 Clash YAML": "Cole um por linha (usa o protocolo padrão sem prefixo; prefixos explícitos têm prioridade); também suporta intervalos de portas ou Clash YAML"
   },
   "tpl": [
     [
@@ -8285,6 +8286,5 @@
       "已达单轮工具上限（${X} 轮），可直接一键继续或调高轮次上限。",
       "Limite por turno atingido (${1} rodadas). Continue agora ou aumente o limite."
     ]
-  ],
-  "每行粘贴一条（无前缀按默认协议解析，自带协议前缀优先），也支持端口段或直接粘贴 / 导入 Clash YAML": "Cole um por linha (usa o protocolo padrão sem prefixo; prefixos explícitos têm prioridade); também suporta intervalos de portas ou Clash YAML"
+  ]
 }
