@@ -207,7 +207,7 @@ def test_p0_2_same_profile_calendar_tasks_are_mutually_exclusive_and_owner_safe(
         first_entered.clear()
         barrier = threading.Barrier(2)
 
-        def _worker(tid: str):
+        def _worker(tid: str, barrier: threading.Barrier = barrier):
             barrier.wait(timeout=5.0)
             return social_ops.execute_calendar_task(tid, scheduled_only=True)
 
@@ -291,7 +291,10 @@ def test_p0_3_agent_cold_session_hydration_returns_single_instance(data_dir, mon
             )
         barrier = threading.Barrier(4)
         with ThreadPoolExecutor(max_workers=4) as pool:
-            futs = [pool.submit(lambda: (barrier.wait(5.0), orch.get_or_create_session(sid))[1]) for _ in range(4)]
+            futs = [
+                pool.submit(lambda b=barrier, s=sid: (b.wait(5.0), orch.get_or_create_session(s))[1])
+                for _ in range(4)
+            ]
             objs = [f.result(timeout=5.0) for f in futs]
         assert len({id(o) for o in objs}) == 1
         assert len({id(o.turn_lock) for o in objs}) == 1
