@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Any
 import uuid
 
@@ -10,6 +11,7 @@ from .. import frame_controls
 from ..cdp_common import (
     CDPError,
     _find_element_iife,
+    _inspect_select_js,
     _read_input_state_js,
     _select_option_js,
     _set_value_fallback_js,
@@ -26,6 +28,146 @@ from .input_ops import (
     trusted_clear_focused_op,
 )
 from .runner import attach_page, call, eval_isolated, frame_op, sleep, watch_input_dialogs
+
+
+_NAV_LOST_HINTS = (
+    "cannot find context",
+    "execution context was destroyed",
+    "inspected target navigated",
+    "frame with the given id was not found",
+    "session with given id not found",
+)
+
+
+def _plan_select_keys(info: dict[str, Any], *, platform: str | None = None) -> list[str]:
+    """Compute a trusted keyboard sequence for <select>, avoiding macOS closed-menu arrow no-ops and onchange nav traps."""
+    plat = platform or sys.platform
+    if info.get("is_multiple"):
+        return []
+    single_char = str(info.get("single_char") or "")
+    if single_char:
+        return [single_char]
+
+    is_listbox = bool(info.get("is_listbox"))
+    can_arrow = is_listbox or (plat != "darwin")
+    cur_idx = int(info.get("cur_enabled_idx", -1))
+    tgt_idx = int(info.get("target_enabled_idx", -1))
+    count = int(info.get("enabled_count", 0))
+    has_onchange = bool(info.get("has_onchange_attr"))
+
+    # Single-jump arrow/Home/End paths (1 keystroke, 0 intermediate change events)
+    if can_arrow and count > 0 and 0 <= tgt_idx < count:
+        if tgt_idx == 0:
+            return ["Home"]
+        if tgt_idx == count - 1:
+            return ["End"]
+        if cur_idx >= 0:
+            delta = tgt_idx - cur_idx
+            if delta == 1:
+                return ["ArrowDown"]
+            if delta == -1:
+                return ["ArrowUp"]
+
+    # Multi-char TypeAhead works on all OSes (including macOS) when inline onchange navigation isn't declared.
+    multi_prefix = str(info.get("multi_prefix") or "")
+    if multi_prefix and not has_onchange:
+        return ["Space" if ch == " " else ch for ch in multi_prefix]
+
+    # Bounded arrow stepping on Windows/Linux (or listbox on macOS) for emoji-prefixed or duplicate labels.
+    if can_arrow and not has_onchange and count > 0 and 0 <= tgt_idx < count:
+        candidates: list[list[str]] = []
+        if cur_idx >= 0:
+            delta = tgt_idx - cur_idx
+            if delta > 0:
+                candidates.append(["ArrowDown"] * delta)
+            elif delta < 0:
+                candidates.append(["ArrowUp"] * (-delta))
+        candidates.append(["Home"] + ["ArrowDown"] * tgt_idx)
+        candidates.append(["End"] + ["ArrowUp"] * (count - 1 - tgt_idx))
+        best = min(candidates, key=len)
+        if len(best) <= 12:
+            return best
+    return []
+
+
+def _select_option_trusted_op(
+    sid: str,
+    selector: str,
+    value: str,
+    *,
+    find_expr: str,
+    speed: float = 1.0,
+):
+    """Select a <select> option via trusted browser keyboard events when safe, with verified fallback."""
+    info = yield eval_isolated(sid, _inspect_select_js(selector, value))
+    if not isinstance(info, dict) or not info.get("inspected"):
+        sel_res = yield eval_isolated(sid, _select_option_js(selector, value))
+        return bool(isinstance(sel_res, dict) and sel_res.get("matched")), 0, False
+    if not info.get("matched"):
+        return False, 0, False
+
+    # Focus <select> cleanly; blur first if already focused so Blink's 1s TypeAhead buffer resets.
+    yield eval_isolated(
+        sid,
+        f"""
+        (() => {{
+          const el = {find_expr};
+          if (!el) return;
+          const root = (el.getRootNode && el.getRootNode()) || el.ownerDocument || document;
+          if (root && root.activeElement === el && el.blur) {{
+            try {{ el.blur(); }} catch (_) {{}}
+          }}
+          if (el.focus) {{
+            try {{ el.focus({{ preventScroll: true }}); }} catch (_) {{ el.focus(); }}
+          }}
+        }})()
+        """,
+    )
+    if info.get("already_selected"):
+        return True, 0, False
+
+    keys = _plan_select_keys(info)
+    target_val = str(info.get("target_value") or "")
+    target_idx = int(info.get("target_index", -1))
+    before_url = str(info.get("page_url") or "")
+    keystrokes = 0
+
+    if keys:
+        spd = max(0.25, min(float(speed or 1.0), 4.0))
+        inter_gap = min(0.055 / spd, 0.09)  # Keep well below Blink's 1.0s TypeAhead timeout
+        for idx, k in enumerate(keys):
+            if idx > 0 and inter_gap > 0:
+                yield sleep(inter_gap)
+            yield from dispatch_key_op(sid, k, humanized=True, speed=speed)
+            keystrokes += 1
+
+        try:
+            post = yield eval_isolated(
+                sid,
+                f"""
+                (() => {{
+                  const el = {find_expr};
+                  const url = (el && el.ownerDocument && el.ownerDocument.URL) || location.href;
+                  if (!el || !el.isConnected) return {{ gone: true, url }};
+                  return {{ gone: false, url, index: el.selectedIndex, value: String(el.value || '') }};
+                }})()
+                """,
+            )
+        except CDPError as exc:
+            low = exc.message.lower()
+            if any(hint in low for hint in _NAV_LOST_HINTS):
+                return True, keystrokes, False
+            raise
+
+        if isinstance(post, dict):
+            if post.get("gone") or (before_url and post.get("url") and post.get("url") != before_url):
+                return True, keystrokes, False
+            if int(post.get("index", -2)) == target_idx and str(post.get("value") or "") == target_val:
+                return True, keystrokes, False
+
+    # Graceful fallback (e.g. macOS closed menu with emoji-prefixed/duplicate labels or keydown prevented)
+    sel_res = yield eval_isolated(sid, _select_option_js(selector, value))
+    return bool(isinstance(sel_res, dict) and sel_res.get("matched")), keystrokes, True
 
 
 def fill_op(
@@ -83,8 +225,17 @@ def fill_op(
             viewport_h=float(pos.get("viewport_h") or 800.0),
             dpr=pos_dpr,
         )
-        sel_res = yield eval_isolated(sid, _select_option_js(selector, value))
-        verified = bool(isinstance(sel_res, dict) and sel_res.get("matched"))
+        if use_human:
+            verified, keystrokes, recovered = yield from _select_option_trusted_op(
+                sid,
+                selector,
+                value,
+                find_expr=find_expr,
+                speed=speed,
+            )
+        else:
+            sel_res = yield eval_isolated(sid, _select_option_js(selector, value))
+            verified = bool(isinstance(sel_res, dict) and sel_res.get("matched"))
     else:
         yield from dispatch_click_op(
             sid,

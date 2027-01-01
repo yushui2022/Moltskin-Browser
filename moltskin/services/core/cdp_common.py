@@ -1293,6 +1293,136 @@ def _locate_selector_js(
 """
 
 
+def _inspect_select_js(selector: str, value: str) -> str:
+    """Read-only inspection of a <select> target and Blink TypeAhead / arrow plan (Issue #380)."""
+    find_expr = _find_element_iife(selector)
+    val_json = json.dumps(str(value))
+    return f"""
+(() => {{
+  const el = {find_expr};
+  if (!el || el.tagName.toLowerCase() !== 'select') return {{ inspected: true, matched: false }};
+  const wanted = {val_json};
+  const wantedLower = wanted.toLowerCase();
+  const allOpts = Array.from(el.options || []);
+  const isDisabledOpt = (o) => Boolean(o.disabled || (o.closest && o.closest('optgroup[disabled]')));
+  const enabled = allOpts.filter((o) => !isDisabledOpt(o));
+  const chosen = enabled.find((o) => o.value === wanted)
+    || enabled.find((o) => (o.textContent || '').trim() === wanted)
+    || enabled.find((o) => o.value.toLowerCase() === wantedLower)
+    || enabled.find((o) => (o.textContent || '').trim().toLowerCase() === wantedLower);
+  if (!chosen) {{
+    return {{ inspected: true, matched: false, value: el.value }};
+  }}
+  const targetIndex = chosen.index;
+  const curIndex = el.selectedIndex;
+  const curEnabledIdx = enabled.findIndex((o) => o.index === curIndex);
+  const targetEnabledIdx = enabled.findIndex((o) => o.index === targetIndex);
+  const isMultiple = Boolean(el.multiple);
+  const isListbox = isMultiple || Number(el.size || 0) > 1;
+  const hasOnchangeAttr = Boolean(el.getAttribute('onchange') || typeof el.onchange === 'function');
+  const docUrl = (el.ownerDocument && el.ownerDocument.URL) || location.href;
+
+  // Simulate Blink's TypeAhead::HandleEvent (kMatchPrefix | kCycleFirstChar) over all options.
+  const labels = allOpts.map((o) => isDisabledOpt(o) ? '' : String(o.label || o.text || '').replace(/^[\\s\\u00a0]+/, ''));
+  const targetLabel = labels[targetIndex] || '';
+  const isSafeBmp = (ch, allowSpace) => {{
+    if (!ch || ch.length !== 1) return false;
+    const cp = ch.charCodeAt(0);
+    if (cp < 0x20 || cp === 0x7f || (cp >= 0xd800 && cp <= 0xdfff)) return false;
+    if (cp === 0x20) return Boolean(allowSpace);
+    if (/\\s/.test(ch)) return false;
+    return true;
+  }};
+  const simTypeAhead = (prefix) => {{
+    const n = labels.length;
+    if (!n || !prefix) return {{ ok: false, changes: 0 }};
+    let sel = curIndex;
+    let buf = '';
+    let rep = '';
+    let changes = 0;
+    const lowerPrefix = prefix.toLowerCase();
+    for (let i = 0; i < lowerPrefix.length; i++) {{
+      const c = lowerPrefix[i];
+      buf += c;
+      let search;
+      let offset;
+      if (buf.length === 1) {{
+        search = c;
+        rep = c;
+        offset = 1;
+      }} else if (c === rep) {{
+        search = c;
+        offset = 1;
+      }} else {{
+        search = buf;
+        rep = '';
+        offset = 0;
+      }}
+      const start = ((sel < 0 ? 0 : sel) + offset) % n;
+      let hit = -1;
+      for (let step = 0; step < n; step++) {{
+        const idx = (start + step) % n;
+        if (labels[idx] && labels[idx].toLowerCase().startsWith(search)) {{
+          hit = idx;
+          break;
+        }}
+      }}
+      if (hit < 0) return {{ ok: false, changes }};
+      if (hit !== sel && hit !== targetIndex) changes += 1;
+      sel = hit;
+    }}
+    return {{ ok: sel === targetIndex, changes }};
+  }};
+
+  let singleChar = '';
+  let multiPrefix = '';
+  let multiChanges = 0;
+  if (targetLabel.length >= 1 && isSafeBmp(targetLabel[0], false)) {{
+    const c0 = targetLabel[0].toLowerCase();
+    const s1 = simTypeAhead(c0);
+    if (s1.ok && s1.changes === 0) {{
+      singleChar = c0;
+    }} else {{
+      const maxLen = Math.min(targetLabel.length, 10);
+      for (let ln = 2; ln <= maxLen; ln++) {{
+        const cand = targetLabel.slice(0, ln);
+        let okChars = true;
+        for (let k = 0; k < cand.length; k++) {{
+          if (!isSafeBmp(cand[k], k > 0)) {{ okChars = false; break; }}
+        }}
+        if (!okChars) break;
+        if (cand[0].toLowerCase() === cand[1].toLowerCase()) break;
+        const sim = simTypeAhead(cand);
+        if (sim.ok) {{
+          multiPrefix = cand.toLowerCase();
+          multiChanges = sim.changes;
+          break;
+        }}
+      }}
+    }}
+  }}
+
+  return {{
+    inspected: true,
+    matched: true,
+    already_selected: curIndex === targetIndex,
+    target_value: chosen.value,
+    target_index: targetIndex,
+    cur_enabled_idx: curEnabledIdx,
+    target_enabled_idx: targetEnabledIdx,
+    enabled_count: enabled.length,
+    is_multiple: isMultiple,
+    is_listbox: isListbox,
+    has_onchange_attr: hasOnchangeAttr,
+    page_url: docUrl,
+    single_char: singleChar,
+    multi_prefix: multiPrefix,
+    multi_changes: multiChanges,
+  }};
+}})()
+"""
+
+
 def _select_option_js(selector: str, value: str) -> str:
     """Set <select> by option value, exact label, or case-insensitive label."""
     find_expr = _find_element_iife(selector)
