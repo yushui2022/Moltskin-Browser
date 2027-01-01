@@ -225,7 +225,7 @@ def test_should_auto_exit_non_resident_checks_panel_profiles_and_updater(data_di
     assert main._should_auto_exit_non_resident(panel_opened_once=True) is False
 
 
-def test_windows_in_app_updater_flushes_profiles_before_launching_installer(data_dir, monkeypatch):
+def test_windows_in_app_updater_flushes_profiles_before_launching_installer(data_dir, tmp_path, monkeypatch):
     payload = b"MZ-fake-moltskin-setup-payload"
     sha = hashlib.sha256(payload).hexdigest()
 
@@ -237,8 +237,12 @@ def test_windows_in_app_updater_flushes_profiles_before_launching_installer(data
             return httpx.Response(200, text=f"{sha}  Moltskin-99.2.0-Setup-x64.exe\n")
         return httpx.Response(404)
 
+    fake_temp = tmp_path / "win_temp"
+    fake_temp.mkdir(parents=True, exist_ok=True)
     orig_client = httpx.Client
     monkeypatch.setattr(updater.sys, "platform", "win32")
+    monkeypatch.setattr(updater, "detect_windows_portable_root", lambda: None)
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(fake_temp))
     monkeypatch.setattr(
         updater.httpx,
         "Client",
@@ -246,6 +250,7 @@ def test_windows_in_app_updater_flushes_profiles_before_launching_installer(data
     )
 
     events: list[str] = []
+    launched_paths: list[Path] = []
     monkeypatch.setattr(
         updater.launcher,
         "stop_all_active",
@@ -254,7 +259,7 @@ def test_windows_in_app_updater_flushes_profiles_before_launching_installer(data
     monkeypatch.setattr(
         updater.os,
         "startfile",
-        lambda path: events.append(f"startfile:{Path(path).name}"),
+        lambda path: (launched_paths.append(Path(path)), events.append(f"startfile:{Path(path).name}")),
         raising=False,
     )
 
@@ -273,3 +278,59 @@ def test_windows_in_app_updater_flushes_profiles_before_launching_installer(data
         "stop_all:self-update",
         "startfile:Moltskin-99.2.0-Setup-x64.exe",
     ]
+    # Issue #398: Setup-x64.exe must be staged under %TEMP%\Moltskin-Updates, not inside {app}\data\updates
+    expected_staged = fake_temp / "Moltskin-Updates" / "Moltskin-99.2.0-Setup-x64.exe"
+    assert launched_paths == [expected_staged]
+    assert expected_staged.read_bytes() == payload
+    assert not (data_dir / "updates" / "Moltskin-99.2.0-Setup-x64.exe").exists()
+
+
+def test_issue_398_iss_and_windows_sweep_exclude_legacy_data_updates_installer_stub(tmp_path, monkeypatch):
+    iss_path = Path(__file__).resolve().parents[1] / "release" / "windows" / "MoltskinSetup.iss"
+    src = iss_path.read_text(encoding="utf-8")
+    assert "UpdatesPrefixLower := RootPrefixLower + 'data\\updates\\';" in src
+    assert "Copy(ImgLower, 1, Length(UpdatesPrefixLower)) <> UpdatesPrefixLower" in src
+
+    # Simulate WindowsPlatform.pids_under_directory filtering with a running Setup.exe inside {app}\data\updates
+    app_root = tmp_path / "Moltskin"
+    fake_images = {
+        101: str(app_root / "python" / "pythonw.exe"),
+        102: str(app_root / "Browser" / "chrome.exe"),
+        103: str(app_root / "data" / "updates" / "Moltskin-1.0.23-Setup-x64.exe"),
+        104: str(tmp_path / "OtherApp" / "app.exe"),
+    }
+
+    class _FakeKernel32:
+        def __init__(self):
+            self._idx = 0
+            self._pids = list(fake_images)
+
+        def CreateToolhelp32Snapshot(self, _flags, _pid):
+            self._idx = 0
+            return 77
+
+        def Process32FirstW(self, _snap, entry_ptr):
+            entry_ptr._obj.th32ProcessID = self._pids[0]
+            self._idx = 1
+            return True
+
+        def Process32NextW(self, _snap, entry_ptr):
+            if self._idx >= len(self._pids):
+                return False
+            entry_ptr._obj.th32ProcessID = self._pids[self._idx]
+            self._idx += 1
+            return True
+
+        def CloseHandle(self, _h):
+            return True
+
+    monkeypatch.setattr(win_platform.sys, "platform", "win32")
+    monkeypatch.setattr(win_platform, "_kernel32_lib", lambda: _FakeKernel32())
+    monkeypatch.setattr(
+        win_platform.WindowsPlatform,
+        "process_image_path",
+        lambda self, pid: fake_images.get(pid),
+    )
+
+    matched = win_platform.WindowsPlatform().pids_under_directory(app_root)
+    assert matched == [101, 102]

@@ -120,10 +120,15 @@ end;
 
 function IsProcessUnderRoot(const Pid: DWORD; const RootPrefixLower: String): Boolean;
 var
-  ImgLower: String;
+  ImgLower, UpdatesPrefixLower: String;
 begin
   ImgLower := LowerCase(GetProcessImagePath(Pid));
-  Result := (ImgLower <> '') and (Copy(ImgLower, 1, Length(RootPrefixLower)) = RootPrefixLower);
+  // Legacy v1.0.21/v1.0.22 in-app updater launches Setup-x64.exe from {app}\data\updates\.
+  // Exclude {app}\data\updates\* so Setup never stalls on or terminates its own outer stub (#398).
+  UpdatesPrefixLower := RootPrefixLower + 'data\updates\';
+  Result := (ImgLower <> '')
+    and (Copy(ImgLower, 1, Length(RootPrefixLower)) = RootPrefixLower)
+    and (Copy(ImgLower, 1, Length(UpdatesPrefixLower)) <> UpdatesPrefixLower);
 end;
 
 function CountProcessesUnderRoot(const RootPrefixLower: String): Integer;

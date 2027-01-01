@@ -19,6 +19,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any
@@ -184,6 +185,27 @@ def detect_windows_portable_root() -> Path | None:
     except OSError:
         return None
     return None
+
+
+def _resolve_updates_download_dir(*, is_win_installer: bool = False) -> Path:
+    """Return the staging directory for downloaded update artifacts.
+
+    On Windows Inno Setup installs, ``config.DATA_DIR`` typically resolves to
+    ``{app}\\data`` (or ``%LOCALAPPDATA%\\Moltskin``, which is itself the default
+    ``{app}``). Staging ``Setup-x64.exe`` under ``%TEMP%\\Moltskin-Updates`` keeps
+    the running outer ``Setup.exe`` completely outside ``{app}`` and avoids
+    write-permission failures when installed under ``Program Files`` (#398).
+    """
+    if is_win_installer:
+        try:
+            temp_dir = Path(tempfile.gettempdir()) / "Moltskin-Updates"
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            return temp_dir
+        except OSError:
+            pass
+    fallback = config.DATA_DIR / "updates"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
 
 
 def _replace_with_retry(source: Path, target: Path, attempts: int = 8) -> None:
@@ -633,9 +655,14 @@ class UpdateManager:
             raise
 
     def _run_download_and_apply(self, info: dict[str, Any]) -> None:
-        updates_dir = config.DATA_DIR / "updates"
-        updates_dir.mkdir(parents=True, exist_ok=True)
         asset_name = Path(str(info["asset_name"])).name
+        portable_root = detect_windows_portable_root()
+        is_win_installer = (
+            sys.platform == "win32"
+            and portable_root is None
+            and asset_name.lower().endswith((".exe", ".msi"))
+        )
+        updates_dir = _resolve_updates_download_dir(is_win_installer=is_win_installer)
         dest_file = updates_dir / asset_name
         part_file = updates_dir / f"{asset_name}.part"
 

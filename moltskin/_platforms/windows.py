@@ -508,11 +508,18 @@ class WindowsPlatform(PlatformAdapter):
         root_dir: Path | str,
         *,
         exclude_pids: set[int] | None = None,
+        exclude_subdirs: tuple[str, ...] = ("data/updates",),
     ) -> list[int]:
         """Return active PIDs whose executable image path resides under ``root_dir``."""
         if sys.platform != "win32":
             return []
-        prefix = normalized_path(root_dir).rstrip("\\/") + os.sep
+        base = Path(root_dir)
+        prefix = normalized_path(base).rstrip("\\/") + os.sep
+        excluded_prefixes = tuple(
+            normalized_path(base / rel).rstrip("\\/") + os.sep
+            for rel in (exclude_subdirs or ())
+            if str(rel).strip()
+        )
         excluded = set(exclude_pids or ())
         kernel32 = _kernel32_lib()
         snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -536,7 +543,12 @@ class WindowsPlatform(PlatformAdapter):
         matched: list[int] = []
         for pid in pids:
             img = self.process_image_path(pid)
-            if img and normalized_path(img).startswith(prefix):
+            if not img:
+                continue
+            norm_img = normalized_path(img)
+            if norm_img.startswith(prefix) and not any(
+                norm_img.startswith(ep) for ep in excluded_prefixes
+            ):
                 matched.append(pid)
         return matched
 
