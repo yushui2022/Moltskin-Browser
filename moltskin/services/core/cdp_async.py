@@ -312,7 +312,8 @@ class AsyncCDPBrowserSession:
         return call_id
 
     async def _diagnose_page_timeout(self, session_id: str | None, method: str) -> CDPError:
-        if not session_id or not isinstance(self._ws, _AsyncLoopbackWebSocket):
+        ws = getattr(self, "_ws", None)
+        if not session_id or not isinstance(ws, _AsyncLoopbackWebSocket):
             return CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
         tid = getattr(self, "_session_targets", {}).get(session_id, "")
         if tid:
@@ -321,12 +322,12 @@ class AsyncCDPBrowserSession:
                 return cdp_dialogs.unexpected_dialog_error(pending)
         if method in ("Page.getNavigationHistory", "Emulation.setFocusEmulationEnabled"):
             return CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
-        prev_deadline = self._ws.read_deadline
+        prev_deadline = ws.read_deadline
         try:
-            self._ws.read_deadline = time.monotonic() + 0.5
+            ws.read_deadline = time.monotonic() + 0.5
             probe_id = await self.send_async("Page.getNavigationHistory", {}, session_id=session_id)
             while True:
-                msg = await self._ws.recv_json(timeout=0.5)
+                msg = await ws.recv_json(timeout=0.5)
                 if msg.get("id") == probe_id and "error" not in msg:
                     return CDPError(
                         "CDP_TIMEOUT",
@@ -336,7 +337,7 @@ class AsyncCDPBrowserSession:
         except Exception:
             pass
         finally:
-            self._ws.read_deadline = prev_deadline
+            ws.read_deadline = prev_deadline
         return CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
 
     async def call(
@@ -459,7 +460,7 @@ class AsyncCDPBrowserSession:
     async def attach_page(self, target_id: str = "", *, activate: bool = False) -> tuple[str, dict[str, Any]]:
         target = await self.resolve_page_target(target_id)
         tid = target["target_id"]
-        is_real_ws = isinstance(self._ws, _AsyncLoopbackWebSocket)
+        is_real_ws = isinstance(getattr(self, "_ws", None), _AsyncLoopbackWebSocket)
         if is_real_ws:
             pending = await asyncio.to_thread(cdp_dialogs.pending_dialog, self.profile_dir, tid)
             if pending is not None:
@@ -478,14 +479,17 @@ class AsyncCDPBrowserSession:
             except Exception:
                 pass
         if activate:
-            prev_timeout = self.timeout
+            has_timeout = hasattr(self, "timeout")
+            prev_timeout = getattr(self, "timeout", 30.0)
             try:
-                self.timeout = min(float(prev_timeout), 2.0)
+                if has_timeout:
+                    self.timeout = min(float(prev_timeout), 2.0)
                 await self.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session_id=sid)
             except Exception:
                 pass
             finally:
-                self.timeout = prev_timeout
+                if has_timeout:
+                    self.timeout = prev_timeout
         return sid, target
 
     async def _ensure_isolated_world(self, session_id: str, *, force_refresh: bool = False) -> int:

@@ -63,6 +63,9 @@ def _read_endpoint_fast(profile_dir: str | Path) -> tuple[int, str] | None:
     return None
 
 
+WATCHER_IDLE_TTL_SEC = 600.0
+
+
 class _ProfileDialogWatcher:
     """Single background loopback CDP socket watching JS dialogs for one profile."""
 
@@ -74,6 +77,7 @@ class _ProfileDialogWatcher:
         self._send_lock = threading.Lock()
         self._closed = False
         self._next_id = 0
+        self._last_activity = time.monotonic()
         self._target_to_session: dict[str, str] = {}
         self._session_to_target: dict[str, str] = {}
         self._pending: dict[str, dict[str, Any]] = {}
@@ -89,6 +93,9 @@ class _ProfileDialogWatcher:
     def is_dead(self) -> bool:
         return self._closed
 
+    def touch(self) -> None:
+        self._last_activity = time.monotonic()
+
     def close(self) -> None:
         with self._lock:
             if self._closed:
@@ -100,6 +107,13 @@ class _ProfileDialogWatcher:
         for ev, box in waiters:
             box.append(CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409))
             ev.set()
+        send_frame = getattr(self._ws, "_send_frame", None)
+        if callable(send_frame):
+            try:
+                with self._send_lock:
+                    send_frame(0x8, b"")
+            except Exception:
+                pass
         sock = getattr(self._ws, "_sock", None)
         if isinstance(sock, socket.socket):
             try:
@@ -118,6 +132,10 @@ class _ProfileDialogWatcher:
                     msg = self._ws.recv_json()
                 except CDPError as exc:
                     if exc.code == "CDP_TIMEOUT":
+                        with self._lock:
+                            has_pending = bool(self._pending)
+                        if not has_pending and (time.monotonic() - self._last_activity) >= WATCHER_IDLE_TTL_SEC:
+                            break
                         continue
                     break
                 except (OSError, EOFError, ValueError):
@@ -227,6 +245,7 @@ class _ProfileDialogWatcher:
     def ensure_target(self, target_id: str) -> bool:
         if not target_id or self._closed:
             return False
+        self.touch()
         with self._lock:
             if target_id in self._target_to_session:
                 return True
@@ -327,9 +346,14 @@ def _get_live_watcher(profile_dir: str | Path, *, create: bool = False) -> _Prof
         return None
     watcher = _ProfileDialogWatcher(key, endpoint, ws)
     try:
+        ver = watcher.call("Browser.getVersion", timeout=1.0)
+        if not isinstance(ver, dict) or not str(ver.get("product") or "").strip():
+            watcher.close()
+            return None
         watcher.call("Target.setDiscoverTargets", {"discover": True}, timeout=1.0)
     except CDPError:
-        pass
+        watcher.close()
+        return None
     duplicate: _ProfileDialogWatcher | None = None
     with _REGISTRY_LOCK:
         cur = _WATCHERS.get(key)
