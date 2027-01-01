@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
   schedule:
@@ -9,8 +11,8 @@ on:
     - cron: "0 3 * * *"
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.ref != 'refs/heads/main' }}
 
 jobs:
   lint-and-offline:
@@ -22,6 +24,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Lint (Python)
@@ -39,9 +43,13 @@ jobs:
         run: python -m pytest -q tests
 
   native-chromium-macos:
-    name: Native Chromium 159 (macOS 15 ARM64)
+    name: Native Chromium 159 (macOS 15 ARM64, ${{ matrix.shard }}/2)
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       MOLTSKIN_TEST_NATIVE_BROWSERS: "1"
       MOLTSKIN_KEY_BACKEND: "file"
@@ -52,6 +60,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Cache Chromium 159 macOS kernel
@@ -66,13 +76,14 @@ jobs:
             --cache-dir ~/.cache/moltskin-ci-kernels \
             --dest-dir "${RUNNER_TEMP}/moltskin-chromium"
       - name: 20-Surface Fingerprint Benchmark (all 10 C++ patches)
+        if: matrix.shard == 1
         run: |
           python chromium/benchmark_fingerprint.py \
             --md-out fingerprint-report-macos.md \
             --json-out fingerprint-report-macos.json
           cat fingerprint-report-macos.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload macOS fingerprint probe artifact
-        if: always()
+        if: always() && matrix.shard == 1
         uses: actions/upload-artifact@v7
         with:
           name: fingerprint-report-macos-159
@@ -81,20 +92,96 @@ jobs:
             fingerprint-report-macos.json
           if-no-files-found: ignore
       - name: Run native Chromium 159 tests (macOS)
+        env:
+          CI_SHARD_INDEX: "${{ matrix.shard }}"
+          CI_SHARD_TOTAL: "2"
+          CI_EVENT_NAME: "${{ github.event_name }}"
+          CI_BASE_REF: "${{ github.base_ref }}"
         run: |
           python - <<'PY'
-          import subprocess, sys
+          import os, subprocess, sys
           from pathlib import Path
 
-          files = sorted(
+          all_native = sorted(
               str(p) for p in Path("tests").glob("test_*.py")
-              if p.name == "test_team_sync_concurrency.py" or any(tok in p.read_text(encoding="utf-8", errors="ignore")
-                     for tok in ("MOLTSKIN_TEST_NATIVE_BROWSERS", "default_binary"))
+              if p.name == "test_team_sync_concurrency.py" or any(
+                  tok in p.read_text(encoding="utf-8", errors="ignore")
+                  for tok in ("MOLTSKIN_TEST_NATIVE_BROWSERS", "default_binary")
+              )
           )
-          print(f"[macOS native] Running {len(files)} native test files:")
-          for f in files:
+
+          CORE_SMOKE = {
+              "tests/test_issue_363_cdp_input_stealth.py",
+              "tests/test_macos_window_close_auto_quit.py",
+              "tests/test_panel_launcher.py",
+              "tests/test_team_sync_concurrency.py",
+              "tests/test_chromium_webdriver.py",
+              "tests/test_chromium_canvas_noise.py",
+              "tests/test_chromium_audio_noise.py",
+              "tests/test_chromium_webgl_info.py",
+              "tests/test_chromium_platform.py",
+              "tests/test_chromium_port_scan_protection.py",
+              "tests/test_chromium_font_filter.py",
+              "tests/test_chromium_proxy_routing.py",
+              "tests/test_mcp_page_control.py",
+              "tests/test_snapshot_guards_and_fast_tools.py",
+              "tests/test_input_dialogs.py",
+              "tests/test_issues_370_374.py",
+          }
+          FULL_PREFIXES = (
+              "chromium/",
+              "moltskin/services/core/cdp",
+              "moltskin/services/core/chromium",
+              "moltskin/services/core/_launcher/",
+              "moltskin/_chromium/",
+              "moltskin/_platforms/",
+              ".github/workflows/ci.yml",
+          )
+
+          event = os.getenv("CI_EVENT_NAME", "")
+          base_ref = os.getenv("CI_BASE_REF", "").strip()
+          run_full = event != "pull_request"
+          changed: list[str] = []
+          if not run_full and base_ref:
+              try:
+                  subprocess.run(
+                      ["git", "fetch", "--no-tags", "--depth=50", "origin", base_ref],
+                      check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                  )
+                  diff = subprocess.run(
+                      ["git", "diff", "--name-only", "FETCH_HEAD...HEAD"],
+                      check=True, capture_output=True, text=True,
+                  )
+                  changed = [ln.strip() for ln in diff.stdout.splitlines() if ln.strip()]
+                  if not changed or any(f.startswith(FULL_PREFIXES) for f in changed):
+                      run_full = True
+              except Exception as exc:
+                  print(f"[macOS native] git diff fallback to full suite: {exc}")
+                  run_full = True
+          elif not run_full:
+              run_full = True
+
+          if run_full:
+              selected = all_native
+              mode = "full"
+          else:
+              native_set = set(all_native)
+              touched_native = {f for f in changed if f in native_set}
+              selected = sorted((CORE_SMOKE & native_set) | touched_native)
+              mode = "fast-smoke+changed"
+
+          shard_idx = int(os.getenv("CI_SHARD_INDEX", "1"))
+          shard_total = int(os.getenv("CI_SHARD_TOTAL", "1"))
+          shard_files = selected[(shard_idx - 1)::shard_total]
+          print(
+              f"[macOS native] mode={mode} shard={shard_idx}/{shard_total} "
+              f"running {len(shard_files)}/{len(selected)} files:"
+          )
+          for f in shard_files:
               print("  -", f)
-          rc = subprocess.call([sys.executable, "-m", "pytest", "-v", "--tb=short", "--durations=15", *files])
+          if not shard_files:
+              raise SystemExit(0)
+          rc = subprocess.call([sys.executable, "-m", "pytest", "-v", "--tb=short", "--durations=15", *shard_files])
           raise SystemExit(rc)
           PY
 
@@ -112,6 +199,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Cache Chromium 159 Windows kernel
