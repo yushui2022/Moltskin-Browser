@@ -69,6 +69,13 @@ CONTROL_FILES = ("run.py", "requirements.txt", "LICENSE", "README.md", "NOTICE",
 
 BUNDLE_NAME = "Moltskin-{version}-Windows-x64"
 
+# chrome.exe embeds an SxS dependency on the exact "<version>.manifest" of the
+# pinned Chromium build (which also declares chrome_elf.dll as a private
+# assembly). Only that manifest belongs in the bundle: copying every
+# "*.manifest" from the runtime directory also ships stale manifests left over
+# from earlier builds.
+SXS_MANIFEST = f"{DEFAULT_VERSION}.manifest"
+
 # Windows is case-insensitive: a runtime directory named "Chromium" would merge
 # with the Python package "chromium/" and break imports. The release bundle
 # therefore stores the browser runtime under "Browser/".
@@ -94,11 +101,17 @@ class BundleReport:
 
 def missing_runtime(runtime_dir: Path) -> list[str]:
     runtime_dir = Path(runtime_dir)
-    return [name for name in REQUIRED_RUNTIME if not (runtime_dir / name).is_file()]
+    missing = [name for name in REQUIRED_RUNTIME if not (runtime_dir / name).is_file()]
+    # Without the pinned manifest Windows refuses to start chrome.exe
+    # ("side-by-side configuration is incorrect"), even if stale manifests
+    # from older builds are present.
+    if not (runtime_dir / SXS_MANIFEST).is_file():
+        missing.append(SXS_MANIFEST)
+    return missing
 
 
 def runtime_files(runtime_dir: Path) -> list[Path]:
-    """Allowlisted runtime binaries plus every locale pak."""
+    """Allowlisted runtime binaries, the pinned SxS manifest, and every locale pak."""
     runtime_dir = Path(runtime_dir)
     missing = missing_runtime(runtime_dir)
     if missing:
@@ -110,10 +123,7 @@ def runtime_files(runtime_dir: Path) -> list[Path]:
         for name in (*REQUIRED_RUNTIME, *OPTIONAL_RUNTIME)
         if (runtime_dir / name).is_file()
     ]
-    # chrome.exe embeds an SxS dependency on "<version>.manifest", which also
-    # declares chrome_elf.dll as a private assembly. Without this file Windows
-    # refuses to start chrome.exe ("side-by-side configuration is incorrect").
-    files.extend(sorted(runtime_dir.glob("*.manifest")))
+    files.append(runtime_dir / SXS_MANIFEST)
     locales = runtime_dir / "locales"
     if locales.is_dir():
         files.extend(sorted(path for path in locales.glob("*.pak") if path.is_file()))
@@ -295,6 +305,7 @@ def verify_bundle(destination: Path, *, launcher: bool = False) -> list[str]:
     expected = [
         f"{RUNTIME_DIR}/chrome.exe",
         f"{RUNTIME_DIR}/resources.pak",
+        f"{RUNTIME_DIR}/{SXS_MANIFEST}",
         "chromium/open_panel.py",
         "platforms/windows.py",
         "web/index.html",
@@ -305,10 +316,7 @@ def verify_bundle(destination: Path, *, launcher: bool = False) -> list[str]:
     ]
     if launcher:
         expected.extend(["Moltskin.exe", "python/pythonw.exe"])
-    missing = [name for name in expected if not (destination / name).is_file()]
-    if not list((destination / RUNTIME_DIR).glob("*.manifest")):
-        missing.append(f"{RUNTIME_DIR}/*.manifest")
-    return missing
+    return [name for name in expected if not (destination / name).is_file()]
 
 
 def main() -> int:

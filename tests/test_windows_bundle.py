@@ -1,11 +1,27 @@
 """Portable Windows bundle assembly (Phase 5 of the Windows guide)."""
 
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
 from chromium import windows_bundle
+
+PINNED_MANIFEST = windows_bundle.SXS_MANIFEST
+# Fixed older/decoy Chromium versions; must never collide with the pin above.
+STALE_MANIFEST = "159.0.8154.59.manifest"
+DECOY_MANIFEST = "158.0.8127.88.manifest"
+assert STALE_MANIFEST != PINNED_MANIFEST
+assert DECOY_MANIFEST != PINNED_MANIFEST
+
+
+def _manifest_xml(version: str) -> str:
+    return (
+        "<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'>"
+        f"<assemblyIdentity name='chrome.exe' version='{version}'/>"
+        "</assembly>"
+    )
 
 
 def _fake_runtime(tmp_path: Path) -> Path:
@@ -17,9 +33,11 @@ def _fake_runtime(tmp_path: Path) -> Path:
         (runtime / name).write_bytes(b"x")
     (runtime / "chrome.pdb").write_bytes(b"x" * 10)
     (runtime / "chrome_proxy.exe.pdb").write_bytes(b"x")
-    (runtime / "158.0.8127.88.manifest").write_text(
-        "<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'/>"
-    )
+    # Pinned SxS manifest plus stale leftovers from earlier Chromium builds;
+    # bundling must copy only the pinned one.
+    (runtime / PINNED_MANIFEST).write_text(_manifest_xml(windows_bundle.DEFAULT_VERSION))
+    (runtime / STALE_MANIFEST).write_text(_manifest_xml("159.0.8154.59"))
+    (runtime / DECOY_MANIFEST).write_text(_manifest_xml("158.0.8127.88"))
     (runtime / "debug.log").write_text("ignore")
     (runtime / "locales").mkdir()
     for locale in ("en-US.pak", "zh-CN.pak", "fr.pak"):
@@ -65,7 +83,10 @@ def test_build_bundle_copies_runtime_and_control(tmp_path):
     chromium_dir = destination / "Browser"
     assert (chromium_dir / "chrome.exe").is_file()
     assert (chromium_dir / "locales" / "zh-CN.pak").is_file()
-    assert (chromium_dir / "158.0.8127.88.manifest").is_file()
+    assert (chromium_dir / PINNED_MANIFEST).is_file()
+    assert not (chromium_dir / STALE_MANIFEST).exists()
+    assert not (chromium_dir / DECOY_MANIFEST).exists()
+    assert sorted(path.name for path in chromium_dir.glob("*.manifest")) == [PINNED_MANIFEST]
     assert not (chromium_dir / "chrome.pdb").exists()
     assert not (chromium_dir / "debug.log").exists()
     assert not (chromium_dir / "gen").exists()
@@ -96,11 +117,53 @@ def test_runtime_files_keeps_optional_graphics_dependencies(tmp_path):
     (runtime / "VkLayer_khronos_validation.dll").write_bytes(b"x")
     names = {path.name for path in windows_bundle.runtime_files(runtime)}
     assert {"vk_swiftshader.dll", "dxcompiler.dll", "chrome_pwa_launcher.exe"} <= names
+    assert PINNED_MANIFEST in names
+    assert STALE_MANIFEST not in names
     assert "chrome.pdb" not in names
     assert "mksnapshot.exe" not in names
     assert "v8_context_snapshot_generator.exe" not in names
     assert "siso_trace.0.json" not in names
     assert "VkLayer_khronos_validation.dll" not in names
+
+
+def test_runtime_files_includes_only_pinned_sxs_manifest(tmp_path):
+    assert windows_bundle.SXS_MANIFEST == f"{windows_bundle.DEFAULT_VERSION}.manifest"
+    runtime = _fake_runtime(tmp_path)
+    names = {path.name for path in windows_bundle.runtime_files(runtime)}
+    assert names & {path.name for path in runtime.glob("*.manifest")} == {PINNED_MANIFEST}
+
+
+def test_runtime_with_only_stale_sxs_manifest_is_rejected(tmp_path):
+    runtime = _fake_runtime(tmp_path)
+    (runtime / PINNED_MANIFEST).unlink()
+    assert PINNED_MANIFEST in windows_bundle.missing_runtime(runtime)
+    missing_pinned = rf"missing .*{re.escape(PINNED_MANIFEST)}"
+    with pytest.raises(windows_bundle.BundleError, match=missing_pinned):
+        windows_bundle.runtime_files(runtime)
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _fake_control(root)
+    destination = tmp_path / "dist" / "stale-only"
+    with pytest.raises(windows_bundle.BundleError, match=missing_pinned):
+        windows_bundle.build_bundle(runtime, "158.0.8127.88", destination, root=root)
+    assert not destination.exists()
+
+
+def test_verify_bundle_requires_pinned_sxs_manifest(tmp_path):
+    runtime = _fake_runtime(tmp_path)
+    root = tmp_path / "repo"
+    root.mkdir()
+    _fake_control(root)
+    destination = tmp_path / "bundle"
+    windows_bundle.build_bundle(runtime, "158.0.8127.88", destination, root=root)
+    assert windows_bundle.verify_bundle(destination) == []
+
+    (destination / "Browser" / PINNED_MANIFEST).unlink()
+    assert windows_bundle.verify_bundle(destination) == [f"Browser/{PINNED_MANIFEST}"]
+    # A stale manifest next to the missing pinned one must not satisfy verification.
+    (destination / "Browser" / STALE_MANIFEST).write_text(_manifest_xml("159.0.8154.59"))
+    assert windows_bundle.verify_bundle(destination) == [f"Browser/{PINNED_MANIFEST}"]
 
 
 def test_build_bundle_embeds_python_and_launcher(tmp_path):
