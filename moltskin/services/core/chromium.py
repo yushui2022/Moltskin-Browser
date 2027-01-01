@@ -86,6 +86,22 @@ _DESKTOP_ONLY_SCREEN_DIMS = frozenset({
     "3008x1692",
     "3840x2160",
 })
+# GPU renderer traits used to infer desktop chassis at mainstream 1080p-class
+# displays. Laptop/mobile tokens always win over desktop discrete GPU tokens.
+_DESKTOP_GPU_LAPTOP_RE = re.compile(
+    r"\b(?:laptop|mobile|max-q)\b"
+    r"|\biris\s+xe\b"
+    r"|\buhd(?:\s+graphics)?\s+620\b"
+    r"|\bradeon\s+(?:rx\s+)?[0-9]{3,4}m\b"
+    r"|\bradeon\s+graphics\b"
+)
+_DESKTOP_GPU_DESKTOP_RE = re.compile(
+    r"\bgeforce\s+(?:rtx|gtx)\b"
+    r"|\bradeon\s+rx\b"
+    r"|\buhd(?:\s+graphics)?\s+(?:630|730|750|770)\b"
+)
+_SCREEN_DPR_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_DESKTOP_GPU_DPRS = (1.0, 1.25)
 
 
 @lru_cache(maxsize=1)
@@ -118,11 +134,57 @@ def _screen_dimensions_token(chromium_screen: str) -> str:
     return ""
 
 
+def _screen_metrics(chromium_screen: str) -> tuple[int, int, float | None]:
+    """Return ``(width, height, dpr)`` parsed from tokens like ``1920x1080x24@1|1920x1040``."""
+    if not chromium_screen:
+        return 0, 0, None
+    primary = chromium_screen.split("|", 1)[0]
+    base, _, dpr_raw = primary.partition("@")
+    parts = base.split("x")
+    if len(parts) < 2 or not (parts[0].isascii() and parts[0].isdigit()) or not (
+        parts[1].isascii() and parts[1].isdigit()
+    ):
+        return 0, 0, None
+    width = int(parts[0])
+    height = int(parts[1])
+    dpr_raw = dpr_raw.strip()
+    if not _SCREEN_DPR_RE.fullmatch(dpr_raw):
+        return width, height, None
+    dpr = float(dpr_raw)
+    if not math.isfinite(dpr):
+        return width, height, None
+    return width, height, dpr
+
+
+def _is_desktop_gpu_screen(chromium_screen: str) -> bool:
+    """Return True for >=1920x1080 displays at desktop-common DPR 1 or 1.25."""
+    width, height, dpr = _screen_metrics(chromium_screen)
+    return (
+        width >= 1920
+        and height >= 1080
+        and dpr is not None
+        and any(abs(dpr - expected) < 1e-9 for expected in _DESKTOP_GPU_DPRS)
+    )
+
+
+def _desktop_gpu_chassis_trait(chromium_webgl: str) -> str:
+    """Return ``laptop`` or ``desktop`` from GPU renderer tokens, else ``""``."""
+    normalized = (chromium_webgl or "").lower().replace("(r)", "").replace("(tm)", "")
+    if not normalized:
+        return ""
+    if _DESKTOP_GPU_LAPTOP_RE.search(normalized):
+        return "laptop"
+    if _DESKTOP_GPU_DESKTOP_RE.search(normalized):
+        return "desktop"
+    return ""
+
+
 def _infer_media_devices_chassis(
     target_family: str,
     chromium_screen: str,
     *,
     cross_os: bool,
+    chromium_webgl: str = "",
 ) -> str:
     if target_family in ("android", "ios"):
         return "mobile"
@@ -137,6 +199,11 @@ def _infer_media_devices_chassis(
         return "laptop"
     if dims in _DESKTOP_ONLY_SCREEN_DIMS:
         return "desktop"
+    gpu_trait = _desktop_gpu_chassis_trait(chromium_webgl)
+    if gpu_trait == "laptop":
+        return "laptop"
+    if gpu_trait == "desktop" and _is_desktop_gpu_screen(chromium_screen):
+        return "desktop"
     return "laptop"
 
 
@@ -145,6 +212,7 @@ def resolve_media_devices_arg(
     target_family: str,
     cross_os: bool,
     chromium_screen: str = "",
+    chromium_webgl: str = "",
     canvas_noise_seed: int = 0,
     audio_noise_seed: int = 0,
     client_rects_noise_seed: int = 0,
@@ -153,7 +221,12 @@ def resolve_media_devices_arg(
     has_noise = bool(canvas_noise_seed or audio_noise_seed or client_rects_noise_seed)
     if not cross_os and not has_noise:
         return "native"
-    chassis = _infer_media_devices_chassis(target_family, chromium_screen, cross_os=cross_os)
+    chassis = _infer_media_devices_chassis(
+        target_family,
+        chromium_screen,
+        cross_os=cross_os,
+        chromium_webgl=chromium_webgl,
+    )
     return f"virtual:{chassis}"
 
 
@@ -598,6 +671,7 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
             target_family=target_family,
             cross_os=cross_os,
             chromium_screen=chromium_screen,
+            chromium_webgl=chromium_webgl,
             canvas_noise_seed=canvas_noise_seed,
             audio_noise_seed=audio_noise_seed,
             client_rects_noise_seed=client_rects_noise_seed,

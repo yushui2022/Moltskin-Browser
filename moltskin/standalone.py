@@ -534,6 +534,7 @@ def build_kernel_args(
             target_family=target_family,
             cross_os=cross_os,
             chromium_screen=screen_spec,
+            chromium_webgl=webgl_spec,
             canvas_noise_seed=canvas_seed,
             audio_noise_seed=audio_seed,
             client_rects_noise_seed=rects_seed,

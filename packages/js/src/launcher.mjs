@@ -26,6 +26,14 @@ const MACOS_LAPTOP_SCREEN_DIMS = new Set([
   "1512x982", "1680x1050", "1710x1112", "1728x1117", "1800x1169", "2048x1280",
 ]);
 const DESKTOP_ONLY_SCREEN_DIMS = new Set(["2560x1440", "3008x1692", "3840x2160"]);
+// GPU renderer traits used to infer desktop chassis at mainstream 1080p-class
+// displays. Laptop/mobile tokens always win over desktop discrete GPU tokens.
+const DESKTOP_GPU_LAPTOP_RE =
+  /\b(?:laptop|mobile|max-q)\b|\biris\s+xe\b|\buhd(?:\s+graphics)?\s+620\b|\bradeon\s+(?:rx\s+)?[0-9]{3,4}m\b|\bradeon\s+graphics\b/;
+const DESKTOP_GPU_DESKTOP_RE =
+  /\bgeforce\s+(?:rtx|gtx)\b|\bradeon\s+rx\b|\buhd(?:\s+graphics)?\s+(?:630|730|750|770)\b/;
+const SCREEN_DPR_RE = /^[0-9]+(?:\.[0-9]+)?$/;
+const DESKTOP_GPU_DPRS = [1, 1.25];
 
 function screenDimsToken(chromiumScreen) {
   if (!chromiumScreen) return "";
@@ -34,6 +42,36 @@ function screenDimsToken(chromiumScreen) {
   if (parts.length >= 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
     return `${parts[0]}x${parts[1]}`;
   }
+  return "";
+}
+
+function screenMetrics(chromiumScreen) {
+  if (!chromiumScreen) return { width: 0, height: 0, dpr: null };
+  const primary = String(chromiumScreen).split("|", 1)[0];
+  const atIdx = primary.indexOf("@");
+  const base = atIdx >= 0 ? primary.slice(0, atIdx) : primary;
+  const dprRaw = atIdx >= 0 ? primary.slice(atIdx + 1).trim() : "";
+  const parts = base.split("x");
+  if (parts.length < 2 || !/^[0-9]+$/.test(parts[0]) || !/^[0-9]+$/.test(parts[1])) {
+    return { width: 0, height: 0, dpr: null };
+  }
+  const width = Number.parseInt(parts[0], 10);
+  const height = Number.parseInt(parts[1], 10);
+  if (!SCREEN_DPR_RE.test(dprRaw)) return { width, height, dpr: null };
+  const dpr = Number.parseFloat(dprRaw);
+  return { width, height, dpr: Number.isFinite(dpr) ? dpr : null };
+}
+
+function isDesktopGpuScreen(chromiumScreen) {
+  const { width, height, dpr } = screenMetrics(chromiumScreen);
+  return width >= 1920 && height >= 1080 && dpr !== null && DESKTOP_GPU_DPRS.some((expected) => Math.abs(dpr - expected) < 1e-9);
+}
+
+function desktopGpuChassisTrait(chromiumWebgl) {
+  const normalized = String(chromiumWebgl || "").toLowerCase().replace(/\(r\)|\(tm\)/g, "");
+  if (!normalized) return "";
+  if (DESKTOP_GPU_LAPTOP_RE.test(normalized)) return "laptop";
+  if (DESKTOP_GPU_DESKTOP_RE.test(normalized)) return "desktop";
   return "";
 }
 
@@ -47,7 +85,11 @@ function resolveMediaDevicesArg(targetOs, crossOs, chromiumScreen, fp) {
     if (MACOS_DESKTOP_SCREEN_DIMS.has(dims)) return "virtual:desktop";
     return "virtual:laptop";
   }
-  return DESKTOP_ONLY_SCREEN_DIMS.has(dims) ? "virtual:desktop" : "virtual:laptop";
+  if (DESKTOP_ONLY_SCREEN_DIMS.has(dims)) return "virtual:desktop";
+  const gpuTrait = desktopGpuChassisTrait(fp.chromium_webgl);
+  if (gpuTrait === "laptop") return "virtual:laptop";
+  if (gpuTrait === "desktop" && isDesktopGpuScreen(chromiumScreen)) return "virtual:desktop";
+  return "virtual:laptop";
 }
 
 function resolveCrossOsFontsDir(binary) {
@@ -575,4 +617,8 @@ export async function launchBrowser(options = {}) {
   }
 }
 
-export { buildChromiumArgs as _buildChromiumArgs, resolveProfileDir as _resolveProfileDir };
+export {
+  buildChromiumArgs as _buildChromiumArgs,
+  resolveMediaDevicesArg as _resolveMediaDevicesArg,
+  resolveProfileDir as _resolveProfileDir,
+};
