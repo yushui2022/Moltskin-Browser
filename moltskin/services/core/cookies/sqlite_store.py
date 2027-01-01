@@ -187,6 +187,7 @@ def reconcile_portable_snapshot_from_sqlite(
         return False
 
     persistent_by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    latest_rank_by_key: dict[tuple[str, str, str, str], tuple[int, int]] = {}
     saw_valid_table = False
     newest_db_mtime = 0.0
 
@@ -199,23 +200,33 @@ def reconcile_portable_snapshot_from_sqlite(
         last_err: Exception | None = None
         rows = None
         db_version = 24
+        has_last_update = False
+        has_creation = False
         for attempt in range(4):
             conn = None
             tmp_ctx = None
             try:
                 conn, tmp_ctx = _open_cookie_db_readonly(cand)
-                conn.row_factory = sqlite3.Row
                 if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
                     return False
+                conn.row_factory = sqlite3.Row
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cookies'").fetchone() is None:
                     rows = []
                     break
                 saw_valid_table = True
                 db_version = _query_cookie_db_version(conn)
+                col_names = {str(r[1]) for r in conn.execute("PRAGMA table_info(cookies)").fetchall()}
+                has_last_update = "last_update_utc" in col_names
+                has_creation = "creation_utc" in col_names
+                extra_cols = ""
+                if has_last_update:
+                    extra_cols += ", last_update_utc"
+                if has_creation:
+                    extra_cols += ", creation_utc"
                 rows = conn.execute(
                     "SELECT host_key, top_frame_site_key, has_cross_site_ancestor, name, value, "
                     "encrypted_value, path, expires_utc, is_secure, is_httponly, has_expires, "
-                    "is_persistent, samesite FROM cookies"
+                    f"is_persistent, samesite{extra_cols} FROM cookies"
                 ).fetchall()
                 break
             except (sqlite3.OperationalError, PermissionError) as exc:
@@ -243,7 +254,16 @@ def reconcile_portable_snapshot_from_sqlite(
             if top_site or (row["has_cross_site_ancestor"] and not enc) or key in seen_in_db:
                 return False
             seen_in_db.add(key)
+            row_rank = (
+                int(row["last_update_utc"] or 0) if has_last_update else 0,
+                int(row["creation_utc"] or 0) if has_creation else 0,
+            )
+            prev_rank = latest_rank_by_key.get(key)
+            if prev_rank is not None and row_rank <= prev_rank:
+                continue
             if is_session:
+                latest_rank_by_key[key] = row_rank
+                persistent_by_key.pop(key, None)
                 continue
             if val and enc:
                 return False
@@ -259,6 +279,8 @@ def reconcile_portable_snapshot_from_sqlite(
                 val = decrypted
             expires = _chromium_utc_to_unix(int(row["expires_utc"] or 0))
             if expires <= 0:
+                latest_rank_by_key[key] = row_rank
+                persistent_by_key.pop(key, None)
                 continue
             raw_cookie = {
                 "name": str(row["name"]),
@@ -274,6 +296,7 @@ def reconcile_portable_snapshot_from_sqlite(
                 raw_cookie["isPartitionedAttributeSet"] = True
             try:
                 persistent_by_key[key] = _normalize_persisted(raw_cookie)
+                latest_rank_by_key[key] = row_rank
             except CookieImportError:
                 return False
 
@@ -385,6 +408,7 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
     portable_time = _unix_to_chromium_utc((base / CHROMIUM_PORTABLE_FILENAME).stat().st_mtime) if strict and merged else 0
     local_keys: list[tuple[str, bytes]] | None = None
     seen = set()
+    sqlite_rank_by_key: dict[tuple[str, str, str, str], int] = {}
     has_db = False
 
     for candidate in (base / rel for rel in CHROMIUM_COOKIE_DATABASES):
@@ -413,6 +437,7 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
                 expires = -1 if is_session else _chromium_utc_to_unix(int(row["expires_utc"] or 0))
                 top_site = row["top_frame_site_key"] or ""
                 key = (row["host_key"], row["path"] or "/", row["name"], top_site)
+                row_upd_utc = int(row["last_update_utc"] or 0)
                 if strict:
                     # Native Chromium sessions routinely store third-party CHIPS
                     # partitioned cookies (Cloudflare/Stripe/YouTube embeds) as
@@ -425,8 +450,12 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
                     if top_site or (row["has_cross_site_ancestor"] and not enc) or key in seen:
                         raise CookieSnapshotError("含有当前格式无法完整表示的 Cookie，已暂停同步")
                     seen.add(key)
-                elif enc and not val and top_site:
-                    continue
+                else:
+                    if enc and not val and top_site:
+                        continue
+                    prev_upd_utc = sqlite_rank_by_key.get(key)
+                    if prev_upd_utc is not None and row_upd_utc <= prev_upd_utc:
+                        continue
                 if enc and not val:
                     if is_session:
                         if strict:
@@ -477,6 +506,8 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
                 elif row["has_cross_site_ancestor"]:
                     item["isPartitionedAttributeSet"] = True
                 merged[key] = item
+                if not strict:
+                    sqlite_rank_by_key[key] = row_upd_utc
         except sqlite3.Error as exc:
             if strict:
                 raise CookieSnapshotError("Cookie 数据库暂时无法读取，请检查后重试") from exc
