@@ -125,7 +125,7 @@ jobs:
               "tests/test_chromium_proxy_routing.py",
               "tests/test_mcp_page_control.py",
               "tests/test_snapshot_guards_and_fast_tools.py",
-              "tests/test_input_dialogs.py",
+              "tests/test_issue_386_async_dialogs_snapshot_bom.py",
               "tests/test_issues_370_374.py",
           }
           FULL_PREFIXES = (
