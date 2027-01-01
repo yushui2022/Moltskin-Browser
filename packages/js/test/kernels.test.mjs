@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import {
   _atomicSwapDirectory,
   _safeExtractArchive,
   _validateDownloadUrl,
+  _verifyKernelSignature,
   _withInstallLock,
 } from "../src/kernels.mjs";
 
@@ -165,4 +167,55 @@ test("withInstallLock serializes calls and clears stale dead-PID lockfiles (#371
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("verifyKernelSignature validates Ed25519 hex/base64/PEM signatures and blocks downgrade or tampering", () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const pubPem = publicKey.export({ type: "spki", format: "pem" });
+  const pubDer = publicKey.export({ type: "spki", format: "der" });
+  const pubRaw = pubDer.subarray(pubDer.length - 32);
+  const pubHex = pubRaw.toString("hex");
+  const pubB64 = pubRaw.toString("base64");
+
+  const version = "159.0.8154.113";
+  const pkey = "macos_arm64";
+  const sha256 = "a1b2c3d4".repeat(8);
+  const payload = Buffer.from(`moltskin-kernel-v1:${version}:${pkey}:${sha256}`, "utf8");
+  const sigBuf = crypto.sign(null, payload, privateKey);
+  const sigHex = sigBuf.toString("hex");
+  const sigB64Url = sigBuf.toString("base64url");
+
+  for (const pk of [pubHex, pubB64, pubPem]) {
+    for (const sig of [sigHex, sigB64Url]) {
+      _verifyKernelSignature({
+        version,
+        platformKey: pkey,
+        sha256: sha256.toUpperCase(),
+        signature: sig,
+        publicKey: pk,
+      });
+    }
+  }
+
+  // Tampered SHA-256, version downgrade, platform mismatch, missing sig/key, or wrong key type must throw
+  assert.throws(
+    () => _verifyKernelSignature({ version, platformKey: pkey, sha256: "f".repeat(64), signature: sigHex, publicKey: pubHex }),
+    /Ed25519 signature verification failed/,
+  );
+  assert.throws(
+    () => _verifyKernelSignature({ version: "158.0.8127.88", platformKey: pkey, sha256, signature: sigHex, publicKey: pubHex }),
+    /Ed25519 signature verification failed/,
+  );
+  assert.throws(
+    () => _verifyKernelSignature({ version, platformKey: "windows_x64", sha256, signature: sigHex, publicKey: pubHex }),
+    /Ed25519 signature verification failed/,
+  );
+  assert.throws(
+    () => _verifyKernelSignature({ version, platformKey: pkey, sha256, signature: "", publicKey: pubHex }),
+    /Missing Ed25519 signature/,
+  );
+  assert.throws(
+    () => _verifyKernelSignature({ version, platformKey: pkey, sha256, signature: sigHex, publicKey: "" }),
+    /Missing Ed25519 signing public key/,
+  );
 });

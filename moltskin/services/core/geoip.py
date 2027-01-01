@@ -3,9 +3,43 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import math
 
 from . import config, workbench_location
+
+_NON_PUBLIC_EXIT_NETS = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("255.255.255.255/32"),
+    ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("ff00::/8"),
+)
+
+
+def is_public_exit_ip(ip: str | None) -> bool:
+    """Return True only for routable public IPv4/IPv6 addresses (rejecting LAN, loopback, Tailscale CGNAT, ULA)."""
+    if not ip or not isinstance(ip, str):
+        return False
+    raw = ip.strip()
+    if not raw or "%" in raw:
+        return False
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return not any(addr in net for net in _NON_PUBLIC_EXIT_NETS)
 
 _COUNTRY_LANGUAGES = {
     "US": "en-US", "CA": "en-US", "PH": "en-US", "PR": "en-US",
@@ -172,7 +206,7 @@ def parse_loc_pair(loc: str | None) -> tuple[float, float] | None:
 
 def country_and_timezone_for_ip(ip: str | None) -> tuple[str, str]:
     """Resolve approximate (country_code, timezone) for an exit IP using offline MaxMind DB (0 network I/O)."""
-    if not ip or not isinstance(ip, str):
+    if not is_public_exit_ip(ip):
         return "", ""
     try:
         record = workbench_location.lookup(ip.strip())
@@ -187,7 +221,7 @@ def country_and_timezone_for_ip(ip: str | None) -> tuple[str, str]:
 
 def coordinates_for_ip(ip: str | None) -> tuple[float, float] | None:
     """Resolve approximate (latitude, longitude) for an exit IP using offline MaxMind DB."""
-    if not ip or not isinstance(ip, str):
+    if not is_public_exit_ip(ip):
         return None
     try:
         record = workbench_location.lookup(ip.strip())

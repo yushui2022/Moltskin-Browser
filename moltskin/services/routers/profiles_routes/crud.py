@@ -301,17 +301,27 @@ def create_profile(payload: NewProfile):
                 raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
             enc_acc_pwd = encrypt(effective.account_password) or "" if effective.account_password else ""
             can_auto_webrtc_ip = sel_caps is None or chromium_native.WEBRTC_IP_CAPABILITY in sel_caps
+            can_auto_geo_ip = profile_defaults.can_auto_geolocation(sel_caps)
             explicit_webrtc = (
                 "webrtc_policy" in payload.model_fields_set
                 or global_defs.get("webrtc_policy", "standard") != "standard"
             )
-            effective_webrtc = profile_defaults.normalize_new_profile_policies(
+            explicit_geo = (
+                "geolocation" in payload.model_fields_set
+                or global_defs.get("geolocation", "standard") != "standard"
+            )
+            norm_policies = profile_defaults.normalize_new_profile_policies(
                 has_proxy=bool(effective.proxy_id),
                 defaults=global_defs,
                 webrtc_policy=effective.webrtc_policy,
                 explicit_webrtc=explicit_webrtc,
                 can_auto_webrtc=can_auto_webrtc_ip,
-            )["webrtc_policy"]
+                geolocation=effective.geolocation,
+                explicit_geolocation=explicit_geo,
+                can_auto_geo=can_auto_geo_ip,
+            )
+            effective_webrtc = norm_policies["webrtc_policy"]
+            effective_geolocation = norm_policies["geolocation"]
             lang_mode = global_defs.get("language_mode", "auto_ip")
             has_manual_locale = bool((effective.browser_timezone or "").strip() or (effective.browser_language or "").strip())
             locale_auto_val = 0 if (has_manual_locale or lang_mode != "auto_ip") else 1
@@ -350,7 +360,7 @@ def create_profile(payload: NewProfile):
                      json.dumps(effective.tags, ensure_ascii=False), effective.remark,
                      "native",
                      "{}", str(user_data_dir), int(effective.headless),
-                     ts, ts, "chromium", effective.chromium_version, effective.local_fonts, effective.media_capture, effective.geolocation,
+                     ts, ts, "chromium", effective.chromium_version, effective.local_fonts, effective.media_capture, effective_geolocation,
                      effective.geolocation_latitude, effective.geolocation_longitude, float(effective.geolocation_accuracy or 0), effective_webrtc, effective.webrtc_public_ip,
                      effective.startup_page, json.dumps(effective.startup_urls, ensure_ascii=False), int(effective.block_images),
                      norm_plat, (effective.account_username or "").strip(), enc_acc_pwd, clean_totp, bound_email_id, bound_sms_phone, clean_badge_text, clean_badge_color,
@@ -424,6 +434,24 @@ def update_profile(profile_id: str, payload: ProfileUpdate, request: Request = N
         and row["webrtc_policy"] == "proxy"
     ):
         fields["webrtc_policy"] = "standard"
+    if (
+        fields.get("proxy_id")
+        and "geolocation" not in provided
+        and row["geolocation"] == "standard"
+        and profile_defaults.can_auto_geolocation(
+            chromium_version=str(fields.get("chromium_version", row["chromium_version"]) or "")
+        )
+    ):
+        fields["geolocation"] = "auto"
+    elif (
+        "proxy_id" in fields
+        and not fields["proxy_id"]
+        and row["proxy_id"]
+        and "geolocation" not in provided
+        and row["geolocation"] == "auto"
+        and profile_defaults.get_profile_defaults().get("geolocation", "standard") == "standard"
+    ):
+        fields["geolocation"] = "standard"
     row_locale_auto = int(row["locale_auto"]) if "locale_auto" in row.keys() and row["locale_auto"] is not None else 1
     if "browser_timezone" in fields or "browser_language" in fields:
         next_tz = fields.get("browser_timezone", row["browser_timezone"]) or ""

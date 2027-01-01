@@ -68,12 +68,67 @@ export function kernelsDir() {
   return path.join(defaultDataDir(), "kernels");
 }
 
-export function loadCatalog() {
+function loadCatalogRoot() {
   const override = (process.env.MOLTSKIN_KERNELS_CATALOG_PATH || "").trim();
   const target = override || CATALOG_PATH;
-  if (!fs.existsSync(target)) return [];
+  if (!fs.existsSync(target)) return {};
   const raw = JSON.parse(fs.readFileSync(target, "utf8"));
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+export function loadCatalog() {
+  const raw = loadCatalogRoot();
   return Array.isArray(raw.kernels) ? raw.kernels : [];
+}
+
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+function decodeHexOrB64(raw, expectedLen, label) {
+  const clean = String(raw || "").trim();
+  if (!clean) {
+    throw new Error(`Missing Ed25519 ${label} for kernel signature verification.`);
+  }
+  if (clean.length === expectedLen * 2 && /^[0-9a-fA-F]+$/.test(clean)) {
+    return Buffer.from(clean, "hex");
+  }
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(clean)) {
+    throw new Error(`Invalid Ed25519 ${label} encoding.`);
+  }
+  const norm = clean.replace(/-/g, "+").replace(/_/g, "/");
+  const buf = Buffer.from(norm, "base64");
+  if (buf.length !== expectedLen) {
+    throw new Error(`Invalid Ed25519 ${label} length: expected ${expectedLen} bytes, got ${buf.length}.`);
+  }
+  return buf;
+}
+
+export function verifyKernelSignature({ version, platformKey: pkey, sha256, signature, publicKey }) {
+  const pubClean = String(publicKey || "").trim();
+  if (!pubClean) {
+    throw new Error("Missing Ed25519 signing public key for kernel verification.");
+  }
+  let keyObj;
+  if (pubClean.startsWith("-----BEGIN ")) {
+    keyObj = crypto.createPublicKey(pubClean);
+    if (keyObj.asymmetricKeyType !== "ed25519") {
+      throw new Error("Kernel signing public key must be an Ed25519 key.");
+    }
+  } else {
+    const rawPub = decodeHexOrB64(pubClean, 32, "public key");
+    keyObj = crypto.createPublicKey({
+      key: Buffer.concat([ED25519_SPKI_PREFIX, rawPub]),
+      format: "der",
+      type: "spki",
+    });
+  }
+  const sigBuf = decodeHexOrB64(signature, 64, "signature");
+  const payload = Buffer.from(
+    `moltskin-kernel-v1:${String(version || "").trim()}:${String(pkey || "").trim()}:${String(sha256 || "").trim().toLowerCase()}`,
+    "utf8",
+  );
+  if (!crypto.verify(null, payload, keyObj, sigBuf)) {
+    throw new Error(`Ed25519 signature verification failed for Chromium ${version} (${pkey}).`);
+  }
 }
 
 export function recommendedKernelVersion() {
@@ -669,13 +724,22 @@ export async function installKernel(version = "", options = {}) {
   }
 
   const pkey = platformKey();
-  const entry = loadCatalog().find((it) => String(it.version) === targetVer);
+  const catalogRoot = loadCatalogRoot();
+  const catalogItems = Array.isArray(catalogRoot.kernels) ? catalogRoot.kernels : [];
+  const entry = catalogItems.find((it) => String(it.version) === targetVer);
   if (!entry) {
     throw new Error(`Chromium ${targetVer} is not in Moltskin's kernel catalog.`);
   }
   const meta = entry.downloads?.[pkey] || {};
   const url = String(options.downloadUrl || meta.url || "").trim();
   const expectedSha = String(options.sha256 || meta.sha256 || "").trim().toLowerCase();
+  const resolvedSig = String(options.ed25519Sig || meta.ed25519_sig || "").trim();
+  const resolvedPubKey = String(
+    options.signingPublicKey || process.env.MOLTSKIN_KERNEL_SIGNING_PUBKEY || catalogRoot.signing_public_key || "",
+  ).trim();
+  const requireSig = ["1", "true", "yes"].includes(
+    String(process.env.MOLTSKIN_REQUIRE_KERNEL_SIGNATURE || "").trim().toLowerCase(),
+  );
   const officialOnly = !options.downloadUrl && !String(process.env.MOLTSKIN_KERNELS_CATALOG_PATH || "").trim();
 
   if (!url) {
@@ -683,6 +747,15 @@ export async function installKernel(version = "", options = {}) {
   }
   if (!SHA256_RE.test(expectedSha)) {
     throw new Error("A valid 64-character SHA-256 digest is required (fail-closed verification).");
+  }
+  if (requireSig || resolvedSig || resolvedPubKey) {
+    verifyKernelSignature({
+      version: targetVer,
+      platformKey: pkey,
+      sha256: expectedSha,
+      signature: resolvedSig,
+      publicKey: resolvedPubKey,
+    });
   }
   await validateDownloadUrl(url, { officialOnly });
 
@@ -772,5 +845,6 @@ export {
   atomicSwapDirectory as _atomicSwapDirectory,
   safeExtractArchive as _safeExtractArchive,
   validateDownloadUrl as _validateDownloadUrl,
+  verifyKernelSignature as _verifyKernelSignature,
   withInstallLock as _withInstallLock,
 };

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import ipaddress
 import json
@@ -105,15 +107,77 @@ def _dir_size_mb(path: Path) -> float:
     return round(total / (1024 * 1024), 1)
 
 
-def load_catalog() -> list[dict[str, Any]]:
-    """Load bundled kernel catalog (optionally overridden by MOLTSKIN_KERNELS_CATALOG_PATH)."""
+def _load_catalog_root() -> dict[str, Any]:
     override = os.environ.get("MOLTSKIN_KERNELS_CATALOG_PATH", "").strip()
     path = Path(override) if override else BUNDLED_CATALOG_PATH
     if not path.is_file():
-        return []
+        return {}
     raw = json.loads(path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, dict) else {}
+
+
+def load_catalog() -> list[dict[str, Any]]:
+    """Load bundled kernel catalog (optionally overridden by MOLTSKIN_KERNELS_CATALOG_PATH)."""
+    raw = _load_catalog_root()
     items = raw.get("kernels") or []
     return [dict(item) for item in items if isinstance(item, dict) and item.get("version")]
+
+
+def _decode_hex_or_b64(raw: str, *, expected_len: int, label: str) -> bytes:
+    clean = str(raw or "").strip()
+    if not clean:
+        raise KernelError(f"Missing Ed25519 {label} for kernel signature verification")
+    if len(clean) == expected_len * 2 and re.fullmatch(r"[0-9a-fA-F]+", clean):
+        return bytes.fromhex(clean)
+    padded = clean + ("=" * ((4 - len(clean) % 4) % 4))
+    try:
+        decoded = base64.urlsafe_b64decode(padded) if ("-" in clean or "_" in clean) else base64.b64decode(padded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise KernelError(f"Invalid Ed25519 {label} encoding") from exc
+    if len(decoded) != expected_len:
+        raise KernelError(f"Invalid Ed25519 {label} length: expected {expected_len} bytes, got {len(decoded)}")
+    return decoded
+
+
+def kernel_signature_payload(version: str, pkey: str, sha256_hex: str) -> bytes:
+    """Canonical version+platform+digest payload preventing mirror tampering and downgrade attacks."""
+    return f"moltskin-kernel-v1:{version.strip()}:{pkey.strip()}:{sha256_hex.strip().lower()}".encode("utf-8")
+
+
+def verify_kernel_signature(
+    *,
+    version: str,
+    platform_key: str,
+    sha256: str,
+    signature: str,
+    public_key: str,
+) -> None:
+    """Fail-closed Ed25519 signature verification over version + platform_key + sha256."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    pub_clean = str(public_key or "").strip()
+    if not pub_clean:
+        raise KernelError("Missing Ed25519 signing public key for kernel verification")
+    if pub_clean.startswith("-----BEGIN "):
+        try:
+            loaded = serialization.load_pem_public_key(pub_clean.encode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            raise KernelError(f"Invalid Ed25519 PEM public key: {exc}") from exc
+        if not isinstance(loaded, Ed25519PublicKey):
+            raise KernelError("Kernel signing public key must be an Ed25519 key")
+        pub_obj = loaded
+    else:
+        raw_pub = _decode_hex_or_b64(pub_clean, expected_len=32, label="public key")
+        pub_obj = Ed25519PublicKey.from_public_bytes(raw_pub)
+
+    sig_bytes = _decode_hex_or_b64(signature, expected_len=64, label="signature")
+    payload = kernel_signature_payload(version, platform_key, sha256)
+    try:
+        pub_obj.verify(sig_bytes, payload)
+    except InvalidSignature as exc:
+        raise KernelError(f"Ed25519 signature verification failed for Chromium {version} ({platform_key})") from exc
 
 
 def _profile_usage_by_version(*, strict: bool = False) -> dict[str, dict[str, int]]:
@@ -617,6 +681,8 @@ def start_install(
     *,
     download_url: str = "",
     sha256: str = "",
+    ed25519_sig: str = "",
+    signing_public_key: str = "",
     allow_custom_source: bool = False,
     sync: bool = False,
     on_progress: Any = None,
@@ -637,25 +703,44 @@ def start_install(
         raise KernelError("Custom kernel download_url/sha256 overrides require admin authorization")
 
     official_only = False
+    pkey = platform_key()
+    resolved_sig = ed25519_sig.strip()
+    catalog_root = _load_catalog_root()
+    resolved_pubkey = (
+        signing_public_key.strip()
+        or os.environ.get("MOLTSKIN_KERNEL_SIGNING_PUBKEY", "").strip()
+        or str(catalog_root.get("signing_public_key") or "").strip()
+    )
     if has_custom:
         if not raw_url or not raw_sha:
             raise KernelError("Custom kernel installs must supply both download_url and a 64-char sha256 digest")
         url = raw_url
         expected_sha = raw_sha
     else:
-        pkey = platform_key()
-        match = next((it for it in load_catalog() if it.get("version") == ver), None)
+        items = [dict(item) for item in (catalog_root.get("kernels") or []) if isinstance(item, dict) and item.get("version")]
+        match = next((it for it in items if it.get("version") == ver), None)
         if match is None:
             raise KernelError(f"Chromium {ver} is not in the kernel catalog")
         dl_meta = (match.get("downloads") or {}).get(pkey) or {}
         url = str(dl_meta.get("url") or "").strip()
         expected_sha = str(dl_meta.get("sha256") or "").strip().lower()
+        if not resolved_sig:
+            resolved_sig = str(dl_meta.get("ed25519_sig") or "").strip()
         official_only = not bool(os.environ.get("MOLTSKIN_KERNELS_CATALOG_PATH", "").strip())
 
     if not url:
-        raise KernelError(f"No prebuilt kernel download URL is published yet for {ver} on {platform_key()}")
+        raise KernelError(f"No prebuilt kernel download URL is published yet for {ver} on {pkey}")
     if not SHA256_RE.fullmatch(expected_sha):
         raise KernelError("A valid 64-char SHA-256 digest is required to install a kernel package")
+    require_sig = os.environ.get("MOLTSKIN_REQUIRE_KERNEL_SIGNATURE", "").strip().lower() in ("1", "true", "yes")
+    if require_sig or resolved_sig or resolved_pubkey:
+        verify_kernel_signature(
+            version=ver,
+            platform_key=pkey,
+            sha256=expected_sha,
+            signature=resolved_sig,
+            public_key=resolved_pubkey,
+        )
     url = validate_download_url(url, official_only=official_only)
 
     task = _set_task(ver, state="downloading", progress_pct=0.0, downloaded_bytes=0, total_bytes=0, error="")

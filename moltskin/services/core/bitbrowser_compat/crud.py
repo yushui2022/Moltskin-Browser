@@ -135,6 +135,9 @@ def op_browser_update(
                 has_proxy=bool(proxy_id),
                 webrtc_policy=fp_updates.get("webrtc_policy"),
                 explicit_webrtc="webrtc_policy" in fp_updates,
+                geolocation=fp_updates.get("geolocation") or preset.get("geolocation"),
+                explicit_geolocation="geolocation" in fp_updates,
+                can_auto_geo=profile_defaults.can_auto_geolocation(chromium_version=matched_kernel),
                 chromium_user_agent=custom_ua or str(preset.get("chromium_user_agent") or ""),
                 explicit_user_agent=bool(custom_ua or matched_kernel),
                 cross_os_simulated=bool(preset.get("cross_os_simulated")),
@@ -160,7 +163,7 @@ def op_browser_update(
                 browser_window_size=eff_window_size,
             ):
                 eff_window_size = str(preset.get("browser_window_size") or "")
-            eff_geo = str(fp_updates.get("geolocation") or preset.get("geolocation") or "standard")
+            eff_geo = str(policies["geolocation"])
             eff_geo_lat = fp_updates.get("geolocation_latitude")
             eff_geo_lon = fp_updates.get("geolocation_longitude")
             eff_webgl_debug = str(fp_updates.get("webgl_debug_info") or "standard")

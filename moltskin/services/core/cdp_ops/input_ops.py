@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import sys
+import threading
 import time
 from typing import Any
 
@@ -318,6 +321,75 @@ _MODIFIER_DEFS: dict[str, tuple[int, int, str, str]] = {
     "shift": (8, 16, "Shift", "ShiftLeft"),
 }
 
+_PERSONA_MOD_ALIASES = frozenset({"controlormeta", "cmdorctrl", "primary"})
+_PERSONA_CACHE_LOCK = threading.Lock()
+_PERSONA_APPLE_BY_SID: "OrderedDict[str, bool]" = OrderedDict()
+_PERSONA_PROBE_JS = """
+(() => {
+  const p = String((navigator && navigator.platform) || '').toLowerCase();
+  if (p.startsWith('mac') || p.includes('iphone') || p.includes('ipad') || p.includes('ipod')) return true;
+  if (p.startsWith('win') || p.startsWith('linux') || p.includes('android')) return false;
+  const ua = String((navigator && navigator.userAgent) || '');
+  return /Macintosh|Mac OS X|iPhone|iPad|iPod/i.test(ua);
+})()
+""".strip()
+
+
+def _is_apple_persona_op(sid: str):
+    """Detect whether the target tab's spoofed browser persona is Apple (macOS/iOS) vs Win/Linux/Android."""
+    if sid:
+        with _PERSONA_CACHE_LOCK:
+            cached = _PERSONA_APPLE_BY_SID.get(sid)
+            if cached is not None:
+                _PERSONA_APPLE_BY_SID.move_to_end(sid)
+                return cached
+    try:
+        res = yield eval_isolated(sid, _PERSONA_PROBE_JS)
+    except Exception:  # noqa: BLE001
+        return sys.platform == "darwin"
+    if isinstance(res, bool):
+        if sid:
+            with _PERSONA_CACHE_LOCK:
+                _PERSONA_APPLE_BY_SID[sid] = res
+                while len(_PERSONA_APPLE_BY_SID) > 256:
+                    _PERSONA_APPLE_BY_SID.popitem(last=False)
+        return res
+    return sys.platform == "darwin"
+
+
+def _resolve_chord_edit_command(
+    base_key: str,
+    mod_bits: int,
+    *,
+    apple_persona: bool,
+) -> str:
+    """Return Blink EditorCommand name when a chord uses the persona's primary shortcut modifier.
+
+    On macOS builds, Blink's fallback keymap omits Cmd+A/C/V/X/Z (expecting Cocoa's menu bar to
+    pass edit commands), and on Windows/Linux builds it omits Meta+A/C/V/X/Z. Attaching the
+    matching command keeps cross-OS personas both event-authentic (metaKey vs ctrlKey) and
+    functionally effective while still honoring page JS ``event.preventDefault()``.
+    """
+    primary_mods = mod_bits & (1 | 2 | 4)
+    expected_primary = 4 if apple_persona else 2
+    if primary_mods != expected_primary:
+        return ""
+    has_shift = bool(mod_bits & 8)
+    ch = base_key.lower()
+    if ch == "a" and not has_shift:
+        return "selectAll"
+    if ch == "c" and not has_shift:
+        return "copy"
+    if ch == "x" and not has_shift:
+        return "cut"
+    if ch == "v":
+        return "pasteAndMatchStyle" if has_shift else "paste"
+    if ch == "z":
+        return "redo" if has_shift else "undo"
+    if ch == "y" and not has_shift and not apple_persona:
+        return "redo"
+    return ""
+
 
 def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float = 1.0):
     dwell = (0.048 / max(0.25, min(float(speed or 1.0), 4.0))) if humanized else 0.0
@@ -325,15 +397,29 @@ def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float 
     mod_bits = 0
     pressed_mods: list[tuple[int, str, str]] = []
     base_key = raw
+    apple_persona: bool | None = None
     if "+" in raw and len(raw) > 1:
         parts = [p.strip() for p in raw.split("+") if p.strip()]
-        if len(parts) >= 2 and all(p.lower() in _MODIFIER_DEFS for p in parts[:-1]):
+        if len(parts) >= 2 and all(
+            (p.lower() in _MODIFIER_DEFS or p.lower() in _PERSONA_MOD_ALIASES) for p in parts[:-1]
+        ):
             base_key = parts[-1]
             for mod_name in parts[:-1]:
-                bit, m_vk, m_key, m_code = _MODIFIER_DEFS[mod_name.lower()]
+                low_mod = mod_name.lower()
+                if low_mod in _PERSONA_MOD_ALIASES:
+                    if apple_persona is None:
+                        apple_persona = yield from _is_apple_persona_op(sid)
+                    low_mod = "meta" if apple_persona else "control"
+                bit, m_vk, m_key, m_code = _MODIFIER_DEFS[low_mod]
                 if not (mod_bits & bit):
                     mod_bits |= bit
                     pressed_mods.append((m_vk, m_key, m_code))
+
+    edit_cmd = ""
+    if len(base_key) == 1 and (mod_bits & (1 | 2 | 4)) in (2, 4) and base_key.lower() in ("a", "c", "v", "x", "z", "y"):
+        if apple_persona is None:
+            apple_persona = yield from _is_apple_persona_op(sid)
+        edit_cmd = _resolve_chord_edit_command(base_key, mod_bits, apple_persona=apple_persona)
 
     # Press modifier keys before base key inside try so failures still release held modifiers.
     cur_mods = 0
@@ -391,6 +477,8 @@ def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float 
                     "code": m_code,
                     "modifiers": mod_bits,
                 }
+                if edit_cmd:
+                    down_params["commands"] = [edit_cmd]
                 if not is_chord:
                     down_params["text"] = base_key
                     down_params["unmodifiedText"] = base_key.lower() if base_key.isalpha() else base_key
@@ -451,37 +539,122 @@ def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float 
 
 
 def trusted_clear_focused_op(sid: str, *, humanized: bool = True):
-    """Clear the focused input/textarea/contenteditable using trusted hardware key commands."""
-    yield call(
-        "Input.dispatchKeyEvent",
-        {
-            "type": "rawKeyDown",
-            "windowsVirtualKeyCode": 65,
-            "key": "a",
-            "code": "KeyA",
-            "commands": ["selectAll"],
-        },
-        session_id=sid,
+    """Clear the focused input/textarea/contenteditable using persona-consistent hardware key commands."""
+    is_apple = (yield from _is_apple_persona_op(sid)) if humanized else (sys.platform == "darwin")
+    mod_bit, mod_vk, mod_key, mod_code = (
+        (4, 91, "Meta", "MetaLeft") if is_apple else (2, 17, "Control", "ControlLeft")
     )
-    yield call(
-        "Input.dispatchKeyEvent",
-        {"type": "keyUp", "windowsVirtualKeyCode": 65, "key": "a", "code": "KeyA"},
-        session_id=sid,
-    )
+    mod_held = False
+    try:
+        yield call(
+            "Input.dispatchKeyEvent",
+            {
+                "type": "rawKeyDown",
+                "windowsVirtualKeyCode": mod_vk,
+                "key": mod_key,
+                "code": mod_code,
+                "modifiers": mod_bit,
+            },
+            session_id=sid,
+        )
+        mod_held = True
+        yield call(
+            "Input.dispatchKeyEvent",
+            {
+                "type": "rawKeyDown",
+                "windowsVirtualKeyCode": 65,
+                "key": "a",
+                "code": "KeyA",
+                "modifiers": mod_bit,
+                "commands": ["selectAll"],
+            },
+            session_id=sid,
+        )
+        yield call(
+            "Input.dispatchKeyEvent",
+            {"type": "keyUp", "windowsVirtualKeyCode": 65, "key": "a", "code": "KeyA", "modifiers": mod_bit},
+            session_id=sid,
+        )
+    finally:
+        if mod_held:
+            try:
+                yield call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyUp",
+                        "windowsVirtualKeyCode": mod_vk,
+                        "key": mod_key,
+                        "code": mod_code,
+                        "modifiers": 0,
+                    },
+                    session_id=sid,
+                )
+            except Exception:  # noqa: BLE001
+                pass
     if humanized:
         yield sleep(0.025)
     yield from dispatch_key_op(sid, "Backspace", humanized=humanized)
 
 
+def _key_down_params(step: humanize.KeyStep, modifiers: int) -> dict[str, Any]:
+    down_type = "rawKeyDown" if step.key == "Tab" else "keyDown"
+    params: dict[str, Any] = {
+        "type": down_type,
+        "windowsVirtualKeyCode": step.vk,
+        "key": step.key,
+        "code": step.code,
+        "modifiers": modifiers,
+    }
+    if step.key != "Tab":
+        params["text"] = step.text
+        params["unmodifiedText"] = step.text.lower() if step.shift and step.text.isalpha() else step.text
+    return params
+
+
+def _key_up_params(step: humanize.KeyStep, modifiers: int) -> dict[str, Any]:
+    return {
+        "type": "keyUp",
+        "windowsVirtualKeyCode": step.vk,
+        "key": step.key,
+        "code": step.code,
+        "modifiers": modifiers,
+    }
+
+
 def dispatch_typing_plan_op(sid: str, value: str, *, speed: float = 1.0):
     plan = humanize.generate_typing_plan(str(value), speed=speed)
-    for step in plan:
-        if step.flight_sec > 0:
-            yield sleep(step.flight_sec)
-        if step.kind == "key":
-            modifiers = 8 if step.shift else 0
-            shift_held = False
-            try:
+    pending_prev: humanize.KeyStep | None = None
+    held_curr: humanize.KeyStep | None = None
+    shift_held = False
+    try:
+        for step in plan:
+            if pending_prev is not None:
+                # Complete N-key rollover: press current unshifted key BEFORE releasing previous key.
+                prev_step = pending_prev
+                ov = max(0.0, float(prev_step.overlap_sec or 0.0))
+                if step.kind == "key" and not step.shift and step.code != prev_step.code:
+                    yield call("Input.dispatchKeyEvent", _key_down_params(step, 0), session_id=sid)
+                    held_curr = step
+                    if ov > 0:
+                        yield sleep(ov)
+                    yield call("Input.dispatchKeyEvent", _key_up_params(prev_step, 0), session_id=sid)
+                    pending_prev = None
+                    rem_dwell = max(0.004, step.dwell_sec - ov) if step.dwell_sec > 0 else 0.0
+                    if rem_dwell > 0:
+                        yield sleep(rem_dwell)
+                    yield call("Input.dispatchKeyEvent", _key_up_params(step, 0), session_id=sid)
+                    held_curr = None
+                    continue
+                # Safety fallback if plan ever paired rollover with a non-rollover step
+                if ov > 0:
+                    yield sleep(ov)
+                yield call("Input.dispatchKeyEvent", _key_up_params(prev_step, 0), session_id=sid)
+                pending_prev = None
+
+            if step.flight_sec > 0:
+                yield sleep(step.flight_sec)
+            if step.kind == "key":
+                modifiers = 8 if step.shift else 0
                 if step.shift:
                     yield call(
                         "Input.dispatchKeyEvent",
@@ -495,34 +668,44 @@ def dispatch_typing_plan_op(sid: str, value: str, *, speed: float = 1.0):
                         session_id=sid,
                     )
                     shift_held = True
-                down_type = "rawKeyDown" if step.key == "Tab" else "keyDown"
-                down_params: dict[str, Any] = {
-                    "type": down_type,
-                    "windowsVirtualKeyCode": step.vk,
-                    "key": step.key,
-                    "code": step.code,
-                    "modifiers": modifiers,
-                }
-                if step.key != "Tab":
-                    down_params["text"] = step.text
-                    down_params["unmodifiedText"] = step.text.lower() if step.shift and step.text.isalpha() else step.text
-                yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
-                if step.dwell_sec > 0:
-                    yield sleep(step.dwell_sec)
-                yield call(
-                    "Input.dispatchKeyEvent",
-                    {
-                        "type": "keyUp",
-                        "windowsVirtualKeyCode": step.vk,
-                        "key": step.key,
-                        "code": step.code,
-                        "modifiers": modifiers,
-                    },
-                    session_id=sid,
+                yield call("Input.dispatchKeyEvent", _key_down_params(step, modifiers), session_id=sid)
+                held_curr = step
+
+                if not step.shift and step.overlap_sec > 0:
+                    pre_ov = max(0.004, step.dwell_sec - step.overlap_sec)
+                    pending_prev = step
+                    held_curr = None
+                    yield sleep(pre_ov)
+                    continue
+
+                early_shift = (
+                    step.shift_early_release_sec
+                    if (step.shift and 0.0 < step.shift_early_release_sec < step.dwell_sec)
+                    else 0.0
                 )
-            finally:
-                if shift_held:
-                    try:
+                if early_shift > 0.0:
+                    yield sleep(step.dwell_sec - early_shift)
+                    yield call(
+                        "Input.dispatchKeyEvent",
+                        {
+                            "type": "keyUp",
+                            "windowsVirtualKeyCode": 16,
+                            "key": "Shift",
+                            "code": "ShiftLeft",
+                            "modifiers": 0,
+                        },
+                        session_id=sid,
+                    )
+                    shift_held = False
+                    yield sleep(early_shift)
+                    yield call("Input.dispatchKeyEvent", _key_up_params(step, 0), session_id=sid)
+                    held_curr = None
+                else:
+                    if step.dwell_sec > 0:
+                        yield sleep(step.dwell_sec)
+                    yield call("Input.dispatchKeyEvent", _key_up_params(step, modifiers), session_id=sid)
+                    held_curr = None
+                    if shift_held:
                         yield call(
                             "Input.dispatchKeyEvent",
                             {
@@ -534,10 +717,36 @@ def dispatch_typing_plan_op(sid: str, value: str, *, speed: float = 1.0):
                             },
                             session_id=sid,
                         )
-                    except Exception:  # noqa: BLE001
-                        pass
-        else:
-            yield call("Input.insertText", {"text": step.text}, session_id=sid)
+                        shift_held = False
+            else:
+                yield call("Input.insertText", {"text": step.text}, session_id=sid)
+        if pending_prev is not None:
+            if pending_prev.overlap_sec > 0:
+                yield sleep(pending_prev.overlap_sec)
+            yield call("Input.dispatchKeyEvent", _key_up_params(pending_prev, 0), session_id=sid)
+            pending_prev = None
+    finally:
+        for leftover in (held_curr, pending_prev):
+            if leftover is not None:
+                try:
+                    yield call("Input.dispatchKeyEvent", _key_up_params(leftover, 0), session_id=sid)
+                except Exception:  # noqa: BLE001
+                    pass
+        if shift_held:
+            try:
+                yield call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyUp",
+                        "windowsVirtualKeyCode": 16,
+                        "key": "Shift",
+                        "code": "ShiftLeft",
+                        "modifiers": 0,
+                    },
+                    session_id=sid,
+                )
+            except Exception:  # noqa: BLE001
+                pass
     return len(plan)
 
 

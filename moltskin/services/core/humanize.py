@@ -37,6 +37,8 @@ class KeyStep:
     code: str = ""
     vk: int = 0
     shift: bool = False
+    overlap_sec: float = 0.0  # N-key rollover overlap into next keyDown (0 = sequential)
+    shift_early_release_sec: float = 0.0  # release Shift this many seconds before letter keyUp
 
 
 # ---------------------------------------------------------------------------
@@ -534,6 +536,37 @@ def _map_physical_char(ch: str) -> tuple[str, str, int, bool] | None:
     return None
 
 
+def _apply_rollover_and_shift_cadence(steps: list[KeyStep], r: Any) -> None:
+    """Add human N-key rollover (~20% of distinct unshifted pairs) and Shift early-release (~25%)."""
+    count = len(steps)
+    for idx, step in enumerate(steps):
+        if step.kind != "key":
+            continue
+        if step.shift and step.text.isalpha() and step.dwell_sec >= 0.04 and r.random() < 0.25:
+            step.shift_early_release_sec = round(
+                min(step.dwell_sec * r.uniform(0.18, 0.34), 0.024),
+                4,
+            )
+        if idx + 1 >= count:
+            continue
+        nxt = steps[idx + 1]
+        if (
+            nxt.kind == "key"
+            and not step.shift
+            and not nxt.shift
+            and step.code
+            and nxt.code
+            and step.code != nxt.code
+            and step.key not in ("Enter", "Tab")
+            and nxt.key not in ("Enter", "Tab")
+            and (idx == 0 or steps[idx - 1].overlap_sec == 0.0)
+            and r.random() < 0.22
+        ):
+            ov = min(step.dwell_sec * r.uniform(0.24, 0.45), nxt.flight_sec * 0.72, 0.042)
+            if ov >= 0.008:
+                step.overlap_sec = round(ov, 4)
+
+
 def generate_typing_plan(
     text: str,
     *,
@@ -680,6 +713,7 @@ def generate_typing_plan(
             i = end
 
     if i >= n:
+        _apply_rollover_and_shift_cadence(steps, r)
         return steps
 
     # Long-form adaptive composition bursts: preserve physical Enter keys when paragraph

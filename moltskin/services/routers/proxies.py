@@ -1264,6 +1264,18 @@ def _proxy_binding_sync_fields(
     elif not target_proxy_id and prev_proxy_id and cur_webrtc == "proxy":
         updates["webrtc_policy"] = "standard"
 
+    cur_geo = str(profile_row["geolocation"] or "standard") if "geolocation" in profile_row.keys() else "standard"
+    row_ver = str(profile_row["chromium_version"] or "") if "chromium_version" in profile_row.keys() else ""
+    if target_proxy_id and cur_geo == "standard" and profile_defaults.can_auto_geolocation(chromium_version=row_ver):
+        updates["geolocation"] = "auto"
+    elif (
+        not target_proxy_id
+        and prev_proxy_id
+        and cur_geo == "auto"
+        and profile_defaults.get_profile_defaults().get("geolocation", "standard") == "standard"
+    ):
+        updates["geolocation"] = "standard"
+
     row_locale_auto = (
         int(profile_row["locale_auto"])
         if "locale_auto" in profile_row.keys() and profile_row["locale_auto"] is not None
@@ -1552,7 +1564,7 @@ def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Requ
         proxy_cursor = 0
         for pid in clean_pids:
             prof = conn.execute(
-                "SELECT id, name, status, proxy_id, webrtc_policy, locale_auto FROM profiles WHERE id=?",
+                "SELECT id, name, status, proxy_id, webrtc_policy, geolocation, chromium_version, locale_auto FROM profiles WHERE id=?",
                 (pid,),
             ).fetchone()
             if prof is None:

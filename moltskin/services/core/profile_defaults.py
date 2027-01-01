@@ -143,6 +143,30 @@ def get_profile_defaults() -> dict[str, Any]:
         return copy.deepcopy(DEFAULT_PROFILE_DEFAULTS)
 
 
+def can_auto_geolocation(
+    capabilities: frozenset[str] | None = None,
+    *,
+    chromium_version: str = "",
+) -> bool:
+    """Return True when the target Chromium kernel supports proxy-aligned geolocation spoofing + fail-closed block."""
+    if capabilities is not None:
+        return (
+            chromium_native.GEOLOCATION_SPOOF_CAPABILITY in capabilities
+            and chromium_native.GEOLOCATION_CAPABILITY in capabilities
+        )
+    try:
+        cat_builds, cat_def, _ = chromium_native.build_catalog()
+        sel_build = cat_builds.get(chromium_version or cat_def or "")
+        if sel_build is not None:
+            return (
+                chromium_native.GEOLOCATION_SPOOF_CAPABILITY in sel_build.capabilities
+                and chromium_native.GEOLOCATION_CAPABILITY in sel_build.capabilities
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
 def normalize_new_profile_policies(
     *,
     has_proxy: bool,
@@ -150,17 +174,21 @@ def normalize_new_profile_policies(
     webrtc_policy: str | None = None,
     explicit_webrtc: bool = False,
     can_auto_webrtc: bool = True,
+    geolocation: str | None = None,
+    explicit_geolocation: bool = False,
+    can_auto_geo: bool = True,
     chromium_user_agent: str | None = None,
     explicit_user_agent: bool = False,
     cross_os_simulated: bool = False,
     local_fonts: str | None = None,
 ) -> dict[str, Any]:
-    """Single source of truth for WebRTC, same-OS UA, noise & local_fonts defaults.
+    """Single source of truth for WebRTC, Geolocation, same-OS UA, noise & local_fonts defaults.
 
     All profile creation, table import, hardening, and AdsPower/BitBrowser/AI-account
     compat entry points funnel through this normalizer so policy invariants cannot drift:
-    1. Direct-connect (no-proxy) profiles never implicitly receive ``webrtc_policy='proxy'``;
-       proxied profiles auto-upgrade ``'standard'`` -> ``'proxy'`` when supported.
+    1. Direct-connect (no-proxy) profiles never implicitly receive ``webrtc_policy='proxy'``
+       or ``geolocation='auto'``; proxied profiles auto-upgrade ``'standard'`` -> ``'proxy'``
+       and ``geolocation: 'standard' -> 'auto'`` when supported so host Wi-Fi GPS never leaks.
     2. Same-OS profiles keep ``chromium_user_agent`` empty (live Chromium native UA) unless
        the caller explicitly supplied a custom UA; cross-OS simulated presets keep preset UA.
     3. ``local_fonts``, ``chromium_canvas_noise``, and ``chromium_audio_noise`` follow the
@@ -177,6 +205,14 @@ def normalize_new_profile_policies(
         # Never let a global template or preset force proxy-only WebRTC onto a direct window.
         eff_webrtc = raw_webrtc if (explicit_webrtc or raw_webrtc != "proxy") else "standard"
 
+    raw_geo = str(geolocation or defs.get("geolocation") or "standard").strip().lower()
+    if raw_geo not in ("standard", "blocked", "auto", "custom"):
+        raw_geo = "standard"
+    if has_proxy:
+        eff_geo = "auto" if (raw_geo == "standard" and not explicit_geolocation and can_auto_geo) else raw_geo
+    else:
+        eff_geo = raw_geo if (explicit_geolocation or raw_geo != "auto") else "standard"
+
     raw_ua = str(chromium_user_agent or "").strip()
     if explicit_user_agent and raw_ua:
         eff_ua = raw_ua
@@ -190,6 +226,7 @@ def normalize_new_profile_policies(
 
     return {
         "webrtc_policy": eff_webrtc,
+        "geolocation": eff_geo,
         "chromium_user_agent": eff_ua,
         "local_fonts": eff_fonts,
         "chromium_canvas_noise": bool(defs.get("chromium_canvas_noise", False)),

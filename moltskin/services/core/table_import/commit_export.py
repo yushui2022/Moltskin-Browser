@@ -449,13 +449,18 @@ def commit_table(
                 draft_profile = schemas.ProfileCreate(**explicit_kwargs)
                 effective, global_defs = profile_defaults.apply_defaults_to_new_profile(draft_profile, saved_defaults)
 
-                effective_webrtc = profile_defaults.normalize_new_profile_policies(
+                norm_policies = profile_defaults.normalize_new_profile_policies(
                     has_proxy=bool(proxy_id),
                     defaults=global_defs,
                     webrtc_policy=effective.webrtc_policy,
                     explicit_webrtc=(global_defs.get("webrtc_policy", "standard") != "standard"),
                     can_auto_webrtc=can_auto_webrtc,
-                )["webrtc_policy"]
+                    geolocation=effective.geolocation,
+                    explicit_geolocation=(global_defs.get("geolocation", "standard") != "standard"),
+                    can_auto_geo=profile_defaults.can_auto_geolocation(),
+                )
+                effective_webrtc = norm_policies["webrtc_policy"]
+                effective_geolocation = norm_policies["geolocation"]
                 has_manual_locale = bool(
                     (effective.browser_timezone or "").strip() or (effective.browser_language or "").strip()
                 )
@@ -512,7 +517,7 @@ def commit_table(
                         ts,
                         effective.local_fonts,
                         effective.media_capture,
-                        effective.geolocation,
+                        effective_geolocation,
                         effective_webrtc,
                         effective.startup_page,
                         json.dumps(effective.startup_urls, ensure_ascii=False),
