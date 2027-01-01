@@ -435,11 +435,13 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     if not headless and _host_platform_family() == "macos":
         macos_bundle.ensure_browser_app_branded(binary)
     args = [str(binary), f"--user-data-dir={profile_dir.absolute()}", "--no-first-run", "--no-default-browser-check"]
+    disabled_features = ["OmniboxEverywhere"]
     if native_tr_active:
         args.append(f"--translate-script-url={native_translate_script_url}")
         args.append(f"--translate-security-origin={native_translate_security_origin}")
     else:
-        args.append("--disable-features=Translate,TranslateUI")
+        disabled_features.extend(("Translate", "TranslateUI"))
+    args.append("--disable-features=" + ",".join(disabled_features))
     if not headless:
         # Let Chromium natively throttle occluded/background windows so opening 5–20+
         # profiles does not keep every background renderer pinned at 60fps / foreground QoS.

@@ -115,7 +115,7 @@ static BOOL moltskin_reopen(id self, SEL _cmd, NSApplication *app, BOOL hasVisib
     char arg_app[1024];
     snprintf(arg_udd, sizeof(arg_udd), "--user-data-dir=%s", g_user_data_dir);
     snprintf(arg_app, sizeof(arg_app), "--app=%s", g_app_url);
-    char *argv[] = {g_exec_path, arg_udd, "--no-first-run", "--no-default-browser-check", arg_app, NULL};
+    char *argv[] = {g_exec_path, arg_udd, "--no-first-run", "--no-default-browser-check", "--disable-features=OmniboxEverywhere", arg_app, NULL};
     pid_t pid = 0;
     posix_spawn(&pid, g_exec_path, NULL, NULL, argv, environ);
   }

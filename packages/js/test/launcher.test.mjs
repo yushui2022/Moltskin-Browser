@@ -69,6 +69,24 @@ test("buildChromiumArgs aligns cross-OS and stealth flags with Python launcher (
   assert.ok(winArgs.includes("--moltskin-speech-factory-only"));
   assert.ok(winArgs.includes("--moltskin-webrtc-public-ip=203.0.113.5"));
   assert.ok(winArgs.includes("--force-device-scale-factor=2"));
+  assert.deepEqual(
+    winArgs.filter((a) => a.startsWith("--disable-features=")),
+    ["--disable-features=OmniboxEverywhere"],
+  );
+
+  // Caller extraArgs --disable-features merges into a single switch without clobbering OmniboxEverywhere (#400)
+  const mergedFeatArgs = _buildChromiumArgs(
+    build,
+    "/tmp/pf_test",
+    { os_family: "windows", hardware_seed: 42 },
+    { extraArgs: ["--disable-features=Translate,OmniboxEverywhere,CustomFeat", "--mute-audio"] },
+    "",
+  );
+  assert.deepEqual(
+    mergedFeatArgs.filter((a) => a.startsWith("--disable-features=")),
+    ["--disable-features=OmniboxEverywhere,Translate,CustomFeat"],
+  );
+  assert.ok(mergedFeatArgs.includes("--mute-audio"));
   if (process.platform === "win32") {
     assert.ok(winArgs.includes("--moltskin-media-devices=native"));
   } else {

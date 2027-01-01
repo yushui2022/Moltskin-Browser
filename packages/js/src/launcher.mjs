@@ -129,10 +129,27 @@ function resolveProfileDir(profile) {
 function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   const caps = build.capabilities;
   const headless = Boolean(options.headless);
+  const disabledFeatures = ["OmniboxEverywhere"];
+  const passthroughExtraArgs = [];
+  if (Array.isArray(options.extraArgs) && options.extraArgs.length > 0) {
+    for (const rawArg of options.extraArgs.map(String)) {
+      if (rawArg.startsWith("--disable-features=")) {
+        for (const feat of rawArg.slice("--disable-features=".length).split(",")) {
+          const clean = feat.trim();
+          if (clean && !disabledFeatures.includes(clean)) {
+            disabledFeatures.push(clean);
+          }
+        }
+      } else {
+        passthroughExtraArgs.push(rawArg);
+      }
+    }
+  }
   const args = [
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
     "--no-default-browser-check",
+    `--disable-features=${disabledFeatures.join(",")}`,
     "--remote-debugging-port=0",
     "--hide-crash-restore-bubble",
   ];
@@ -352,8 +369,8 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
     const resolvedExts = options.extensions.map((ext) => path.resolve(String(ext)));
     args.push(`--load-extension=${resolvedExts.join(",")}`);
   }
-  if (Array.isArray(options.extraArgs) && options.extraArgs.length > 0) {
-    args.push(...options.extraArgs.map(String));
+  if (passthroughExtraArgs.length > 0) {
+    args.push(...passthroughExtraArgs);
   }
   if (headless) {
     args.push("--headless");

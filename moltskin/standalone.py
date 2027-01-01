@@ -463,7 +463,12 @@ def build_kernel_args(
     args: list[str] = []
     if profile_dir is not None and str(profile_dir).strip():
         args.append(f"--user-data-dir={Path(profile_dir).expanduser().resolve()}")
-    args.extend(["--no-first-run", "--no-default-browser-check", "--" + chromium_native.WEBDRIVER_CAPABILITY])
+    args.extend([
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-features=OmniboxEverywhere",
+        "--" + chromium_native.WEBDRIVER_CAPABILITY,
+    ])
 
     brand_versions = chromium._brand_versions(
         str(fp.get("chromium_user_agent") or "") if fp.get("cross_os_simulated") else "",
