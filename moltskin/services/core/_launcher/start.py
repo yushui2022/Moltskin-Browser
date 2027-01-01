@@ -504,7 +504,9 @@ def _launch_impl(
             speech_factory_only=bool(profile["chromium_speech_factory_only"]) if "chromium_speech_factory_only" in profile.keys() else False,
             do_not_track=str(profile["chromium_do_not_track"] or "default") if "chromium_do_not_track" in profile.keys() else "default",
             gpu_mode=str(profile["chromium_gpu_mode"] or "default") if "chromium_gpu_mode" in profile.keys() else "default",
-            quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]),
+            quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]) and not (
+                sys.platform == "darwin" and bool(team_sync.get_public_config().get("enabled"))
+            ),
             keep_background_active=bool(launch_settings["keep_background_windows_active"]),
             show_bookmark_bar=bool(profile_defaults.get_profile_defaults().get("show_bookmark_bar", True)),
             native_translate_enabled=native_tr_on,

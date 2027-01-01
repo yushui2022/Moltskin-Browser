@@ -113,13 +113,23 @@ def chromium_cookies_path(user_data_dir: str | Path) -> Path:
     return legacy_path
 
 
-def check_snapshot_source(base: Path, state: dict[str, Any]) -> None:
-    """Only confirmed local data may replace another copy of a window."""
-    if state.get("needs_review"):
-        raise CookieSnapshotError(
-            "上次退出未能确认，已暂停发布。请检查本机窗口并从面板关闭，或手动拉取云端版本。",
-            "SYNC_REVIEW_REQUIRED",
-        )
+_STALE_COOKIE_SNAPSHOT_ERRORS = (
+    "未确认的持久化更改",
+    "便携快照与浏览器数据库不一致",
+)
+
+
+def check_snapshot_source(
+    base: Path,
+    state: dict[str, Any],
+    *,
+    allow_unseeded_force: bool = False,
+) -> bool:
+    """Only confirmed local data may replace another copy of a window.
+
+    Returns True when a previously stale cookie-snapshot ``needs_review`` flag was
+    cryptographically reconciled from the local Chromium SQLite Cookie DB.
+    """
     if state.get("had_cookie_db") and not chromium_cookies_path(base).is_file():
         raise CookieSnapshotError("上次同步的 Cookie 数据库已缺失，请检查本地文件或拉取云端版本。")
     if any(base.glob(".sync-*/previous")):
@@ -127,6 +137,20 @@ def check_snapshot_source(base: Path, state: dict[str, Any]) -> None:
             "上次恢复未完成，原件保留在窗口目录的 .sync-*/previous 中。请先核对文件。",
             "SYNC_REVIEW_REQUIRED",
         )
+    if state.get("needs_review"):
+        last_err = str(state.get("last_error") or "")
+        if any(marker in last_err for marker in _STALE_COOKIE_SNAPSHOT_ERRORS):
+            from .sqlite_store import reconcile_portable_snapshot_from_sqlite
+
+            reconcile_fn = _facade("reconcile_portable_snapshot_from_sqlite", reconcile_portable_snapshot_from_sqlite)
+            if reconcile_fn(base):
+                return True
+        if not allow_unseeded_force:
+            raise CookieSnapshotError(
+                "上次退出未能确认，已暂停发布。请检查本机窗口并从面板关闭，或手动拉取云端版本。",
+                "SYNC_REVIEW_REQUIRED",
+            )
+    return False
 
 
 def _chromium_now_utc() -> int:

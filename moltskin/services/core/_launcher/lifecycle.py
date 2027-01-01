@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -158,6 +159,7 @@ def _finish_session(
         _headless_sessions.discard(session_id)
         _native_quit_sessions.discard(session_id)
     blocked = ""
+    reconciled_on_exit = False
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         entry = conn.execute(
@@ -180,7 +182,16 @@ def _finish_session(
         elif clean_exit and entry["state"] == "running" and entry["last_session_id"] == session_id:
             try:
                 directory = config.stored_profile_directory(profile_id, entry["user_data_dir"])
-                cookie_store.confirm_empty_after_exit(directory, entry["started_at"])
+                started_ts = (
+                    datetime.fromisoformat(str(entry["started_at"])).timestamp()
+                    if entry["started_at"]
+                    else None
+                )
+                reconciled_on_exit = cookie_store.reconcile_portable_snapshot_from_sqlite(
+                    directory, allow_empty_after=started_ts
+                )
+                if not reconciled_on_exit:
+                    cookie_store.confirm_empty_after_exit(directory, entry["started_at"])
             except Exception:
                 code = "SNAPSHOT_UNCONFIRMED"
                 message = blocked = "无法确认窗口的最后一次保存，已保留上一版本。请从面板重新打开并关闭窗口。"
@@ -205,7 +216,7 @@ def _finish_session(
         from .. import team_sync
         team_sync.on_after_close(
             profile_id, session_id, lease_hash=entry["lease_hash"], blocked_reason=blocked,
-            confirmed=entry["state"] == "stopping" and entry["snapshot_pending"] == 0,
+            confirmed=(entry["state"] == "stopping" and entry["snapshot_pending"] == 0) or reconciled_on_exit,
         )
     except Exception:  # noqa: BLE001
         pass
@@ -399,6 +410,9 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
             conn.execute("UPDATE session_runtime SET snapshot_pending=1 WHERE session_id=?", (session_id,))
 
     forced = False
+    snapshot_saved = False
+    stop_started_ts = time.time()
+    stop_started_utc = cookie_store._chromium_now_utc()
     if not alive:
         recover_exit(session, "PROCESS_GONE", "进程已退出")
     elif session_alive(session):
@@ -419,6 +433,7 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
             endpoint_timeout=ep_timeout,
             cdp_state=cdp_state,
         ):
+            snapshot_saved = True
             with db.session() as conn:
                 conn.execute("UPDATE session_runtime SET snapshot_pending=0 WHERE session_id=?", (session_id,))
         elif cookie_store.has_pending_session_cookies(profile_dir):
@@ -457,8 +472,23 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
                 time.sleep(0.05)
 
     if alive and not session_alive(session):
+        stopped_dir = Path(session["user_data_dir"])
         if forced:
-            chromium.cleanup_stale_chromium_lock(Path(session["user_data_dir"]))
+            chromium.cleanup_stale_chromium_lock(stopped_dir)
+        else:
+            try:
+                reconciled = cookie_store.reconcile_portable_snapshot_from_sqlite(
+                    stopped_dir, allow_empty_after=stop_started_ts
+                )
+                if reconciled and not snapshot_saved:
+                    with db.session() as conn:
+                        conn.execute("UPDATE session_runtime SET snapshot_pending=0 WHERE session_id=?", (session_id,))
+                elif not reconciled and snapshot_saved:
+                    cookie_store.align_portable_mtime_after_confirmed_stop(
+                        stopped_dir, stop_started_utc=stop_started_utc
+                    )
+            except Exception:  # noqa: BLE001
+                pass
         finish_session(session_id, session["profile_id"], "killed" if forced else "stopped")
     db.log("session.stop", session["profile_id"], {"session_id": session_id}, actor=actor)
     with db.session() as conn:

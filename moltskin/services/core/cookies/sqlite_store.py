@@ -5,13 +5,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import datetime
+import os
 from pathlib import Path
+import shutil
 import sqlite3
+import tempfile
+import time
 from typing import Any
 
 from .formats import _normalize_persisted, normalize_snapshot
+from .os_crypt import decrypt_cookie_encrypted_value, resolve_local_cookie_keys
 from .queues import (
     _read_portable_chromium_cookies,
+    has_pending_session_cookies,
     read_pending_session_cookies,
     read_quarantined_cookies,
     save_pending_session_cookies,
@@ -25,9 +31,11 @@ from .schema import (
     PENDING_SESSION_FILENAME,
     CookieImportError,
     CookieSnapshotError,
+    _chromium_now_utc,
     _chromium_utc_to_unix,
     _facade,
     _unix_to_chromium_utc,
+    pending_lock,
 )
 
 
@@ -109,6 +117,257 @@ def confirm_empty_after_exit(base: Path, started_at: str) -> None:
         snapshot.unlink(missing_ok=True)
 
 
+def _query_cookie_db_version(conn: sqlite3.Connection) -> int:
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key='version'").fetchone()
+        if row is not None:
+            val = row[0] if not isinstance(row, sqlite3.Row) else row["value"]
+            return int(val)
+    except (sqlite3.Error, TypeError, ValueError):
+        pass
+    return 24
+
+
+def _open_cookie_db_readonly(candidate: Path) -> tuple[sqlite3.Connection, tempfile.TemporaryDirectory[str] | None]:
+    """Open a Chromium Cookies SQLite DB without mutating its file or mtime (staging WAL companions if needed)."""
+    companions = [Path(str(candidate) + sfx) for sfx in ("-wal", "-shm", "-journal")]
+    has_wal_or_journal = any(p.is_file() and p.stat().st_size > 0 for p in companions)
+    if not has_wal_or_journal:
+        try:
+            conn = sqlite3.connect(candidate.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            return conn, None
+        except sqlite3.Error:
+            pass
+    tmp = tempfile.TemporaryDirectory(prefix="moltskin-cookies-ro-")
+    try:
+        staged = Path(tmp.name) / candidate.name
+        shutil.copy2(candidate, staged)
+        for sfx in ("-wal", "-journal"):
+            comp = Path(str(candidate) + sfx)
+            if comp.is_file() and not comp.is_symlink():
+                shutil.copy2(comp, Path(str(staged) + sfx))
+        conn = sqlite3.connect(staged, timeout=5)
+        return conn, tmp
+    except Exception:
+        tmp.cleanup()
+        raise
+
+
+def reconcile_portable_snapshot_from_sqlite(
+    user_data_dir: str | Path,
+    *,
+    allow_empty_after: float | None = None,
+) -> bool:
+    """Refresh ``moltskin-portable-cookies.enc`` offline from Chromium's SQLite DB after clean exit.
+
+    Succeeds only when every persistent unpartitioned cookie row in SQLite is either
+    plaintext or cryptographically decrypted & domain-hash verified via local OS keys
+    (Windows DPAPI ``Local State`` ``v10`` / Linux ``--password-store=basic`` ``v10``).
+    Never runs while uninjected pending session cookies exist (Issue #32).
+    """
+    base = Path(user_data_dir)
+    if not base.is_dir() or base.is_symlink() or has_pending_session_cookies(base):
+        return False
+    local_keys = resolve_local_cookie_keys(base)
+    if not local_keys:
+        return False
+
+    candidates: list[Path] = []
+    for rel in CHROMIUM_COOKIE_DATABASES:
+        cand = base / rel
+        companions = [Path(str(cand) + sfx) for sfx in ("-wal", "-shm", "-journal")]
+        if any(p.is_symlink() for p in (base, base / "Default", cand.parent, cand, *companions)):
+            return False
+        if cand.exists():
+            if not cand.is_file() or any(p.exists() and not p.is_file() for p in companions):
+                return False
+            candidates.append(cand)
+    if not candidates:
+        return False
+
+    persistent_by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    saw_valid_table = False
+    newest_db_mtime = 0.0
+
+    for cand in candidates:
+        try:
+            newest_db_mtime = max(newest_db_mtime, cand.stat().st_mtime)
+        except OSError:
+            return False
+
+        last_err: Exception | None = None
+        rows = None
+        db_version = 24
+        for attempt in range(4):
+            conn = None
+            tmp_ctx = None
+            try:
+                conn, tmp_ctx = _open_cookie_db_readonly(cand)
+                conn.row_factory = sqlite3.Row
+                if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                    return False
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cookies'").fetchone() is None:
+                    rows = []
+                    break
+                saw_valid_table = True
+                db_version = _query_cookie_db_version(conn)
+                rows = conn.execute(
+                    "SELECT host_key, top_frame_site_key, has_cross_site_ancestor, name, value, "
+                    "encrypted_value, path, expires_utc, is_secure, is_httponly, has_expires, "
+                    "is_persistent, samesite FROM cookies"
+                ).fetchall()
+                break
+            except (sqlite3.OperationalError, PermissionError) as exc:
+                last_err = exc
+                time.sleep(0.06 * (attempt + 1))
+            except (sqlite3.Error, OSError):
+                return False
+            finally:
+                if conn is not None:
+                    conn.close()
+                if tmp_ctx is not None:
+                    tmp_ctx.cleanup()
+        if rows is None or last_err is not None and not saw_valid_table:
+            return False
+
+        seen_in_db: set[tuple[str, str, str, str]] = set()
+        for row in rows:
+            val = str(row["value"] or "")
+            enc = bytes(row["encrypted_value"] or b"")
+            is_session = not row["has_expires"] or not row["is_persistent"]
+            top_site = str(row["top_frame_site_key"] or "")
+            if enc and not val and top_site:
+                continue
+            key = (str(row["host_key"]), str(row["path"] or "/"), str(row["name"]), top_site)
+            if top_site or (row["has_cross_site_ancestor"] and not enc) or key in seen_in_db:
+                return False
+            seen_in_db.add(key)
+            if is_session:
+                continue
+            if val and enc:
+                return False
+            if enc and not val:
+                decrypted = decrypt_cookie_encrypted_value(
+                    enc,
+                    host_key=str(row["host_key"]),
+                    db_version=db_version,
+                    keys=local_keys,
+                )
+                if decrypted is None:
+                    return False
+                val = decrypted
+            expires = _chromium_utc_to_unix(int(row["expires_utc"] or 0))
+            if expires <= 0:
+                continue
+            raw_cookie = {
+                "name": str(row["name"]),
+                "value": val,
+                "domain": str(row["host_key"]),
+                "path": str(row["path"] or "/"),
+                "expires": expires,
+                "secure": bool(row["is_secure"]),
+                "httpOnly": bool(row["is_httponly"]),
+                "sameSite": CHROMIUM_INT_TO_SAME_SITE.get(row["samesite"], "unspecified"),
+            }
+            if row["has_cross_site_ancestor"]:
+                raw_cookie["isPartitionedAttributeSet"] = True
+            try:
+                persistent_by_key[key] = _normalize_persisted(raw_cookie)
+            except CookieImportError:
+                return False
+
+    if not saw_valid_table:
+        return False
+    if not persistent_by_key:
+        if allow_empty_after is None or newest_db_mtime < allow_empty_after:
+            return False
+
+    save_fn = _facade("save_portable_chromium_cookies", save_portable_chromium_cookies)
+    with pending_lock(base):
+        if has_pending_session_cookies(base):
+            return False
+        save_fn(base, list(persistent_by_key.values()))
+    return True
+
+
+def align_portable_mtime_after_confirmed_stop(
+    user_data_dir: str | Path,
+    *,
+    stop_started_utc: int,
+) -> bool:
+    """Align portable snapshot mtime after a graceful ``stop()`` when OS keychain blocks offline decrypt.
+
+    Succeeds only if every persistent unpartitioned SQLite cookie key was already exported
+    into ``moltskin-portable-cookies.enc`` milliseconds earlier during the same ``stop()``
+    call and its ``last_update_utc`` fell within ``[stop_started_utc, now + 1s]``.
+    """
+    base = Path(user_data_dir)
+    snapshot = base / CHROMIUM_PORTABLE_FILENAME
+    if not snapshot.is_file() or snapshot.is_symlink() or has_pending_session_cookies(base):
+        return False
+    try:
+        exported = {
+            (item["domain"], item["path"], item["name"], ""): item
+            for item in _read_portable_chromium_cookies(base, strict=True)
+            if item.get("expires", -1) != -1
+        }
+    except CookieSnapshotError:
+        return False
+    if not exported:
+        return False
+    portable_time = _unix_to_chromium_utc(snapshot.stat().st_mtime)
+    upper_utc = _chromium_now_utc() + 1_000_000
+    needs_touch = False
+    max_upd_utc = portable_time
+
+    for rel in CHROMIUM_COOKIE_DATABASES:
+        cand = base / rel
+        if not cand.is_file() or cand.is_symlink():
+            continue
+        conn = None
+        tmp_ctx = None
+        try:
+            conn, tmp_ctx = _open_cookie_db_readonly(cand)
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT host_key, top_frame_site_key, name, value, encrypted_value, path, "
+                "has_expires, is_persistent, last_update_utc FROM cookies"
+            ).fetchall()
+            for row in rows:
+                is_session = not row["has_expires"] or not row["is_persistent"]
+                top_site = str(row["top_frame_site_key"] or "")
+                enc = bytes(row["encrypted_value"] or b"")
+                val = str(row["value"] or "")
+                if is_session or (enc and not val and top_site):
+                    continue
+                key = (str(row["host_key"]), str(row["path"] or "/"), str(row["name"]), top_site)
+                if key not in exported:
+                    return False
+                upd = int(row["last_update_utc"] or 0)
+                if upd > portable_time:
+                    if not (stop_started_utc - 1_000_000 <= upd <= upper_utc):
+                        return False
+                    needs_touch = True
+                    max_upd_utc = max(max_upd_utc, upd)
+        except (sqlite3.Error, OSError):
+            return False
+        finally:
+            if conn is not None:
+                conn.close()
+            if tmp_ctx is not None:
+                tmp_ctx.cleanup()
+
+    if needs_touch:
+        try:
+            target_ts = max(time.time(), _chromium_utc_to_unix(max_upd_utc) + 0.002)
+            os.utime(snapshot, (target_ts, target_ts))
+            return True
+        except OSError:
+            return False
+    return False
+
+
 def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict: bool = False) -> list[dict[str, Any]]:
     base = Path(user_data_dir)
     if strict and (not base.is_dir() or base.is_symlink()):
@@ -124,6 +383,7 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
         if not strict:
             merged.setdefault(pkey, item)
     portable_time = _unix_to_chromium_utc((base / CHROMIUM_PORTABLE_FILENAME).stat().st_mtime) if strict and merged else 0
+    local_keys: list[tuple[str, bytes]] | None = None
     seen = set()
     has_db = False
 
@@ -135,11 +395,12 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
         if not candidate.is_file() or candidate.is_symlink():
             continue
         has_db = True
-        uri = candidate.resolve().as_uri() + "?mode=ro"
         conn = None
+        tmp_ctx = None
         try:
-            conn = sqlite3.connect(uri, uri=True, timeout=5)
+            conn, tmp_ctx = _open_cookie_db_readonly(candidate)
             conn.row_factory = sqlite3.Row
+            db_version = _query_cookie_db_version(conn)
             rows = conn.execute(
                 "SELECT host_key, top_frame_site_key, has_cross_site_ancestor, name, value, "
                 "encrypted_value, path, expires_utc, is_secure, is_httponly, has_expires, "
@@ -164,16 +425,42 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
                     if top_site or (row["has_cross_site_ancestor"] and not enc) or key in seen:
                         raise CookieSnapshotError("含有当前格式无法完整表示的 Cookie，已暂停同步")
                     seen.add(key)
-                if enc and not val:
-                    # A name match alone is insufficient: the value may have
-                    # changed after the last successful panel close.
-                    if strict:
-                        if is_session:
-                            merged.pop(key, None)
-                        elif (key not in merged or merged[key]["expires"] == -1
-                              or int(row["last_update_utc"]) > portable_time):
-                            raise CookieSnapshotError("浏览器有未确认的持久化更改，请重新打开窗口并从面板关闭后再同步")
+                elif enc and not val and top_site:
                     continue
+                if enc and not val:
+                    if is_session:
+                        if strict:
+                            merged.pop(key, None)
+                        continue
+                    needs_decrypt = (
+                        not strict
+                        or key not in merged
+                        or merged[key]["expires"] == -1
+                        or int(row["last_update_utc"]) > portable_time
+                    )
+                    if needs_decrypt:
+                        if local_keys is None:
+                            local_keys = resolve_local_cookie_keys(base)
+                        decrypted = (
+                            decrypt_cookie_encrypted_value(
+                                bytes(enc),
+                                host_key=str(row["host_key"]),
+                                db_version=db_version,
+                                keys=local_keys,
+                            )
+                            if local_keys
+                            else None
+                        )
+                        if decrypted is not None:
+                            val = decrypted
+                        else:
+                            if strict:
+                                raise CookieSnapshotError(
+                                    "浏览器有未确认的持久化更改，请重新打开窗口并从面板关闭后再同步"
+                                )
+                            continue
+                    else:
+                        continue
                 item: dict[str, Any] = {
                     "name": row["name"],
                     "value": val,
@@ -197,6 +484,8 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
         finally:
             if conn is not None:
                 conn.close()
+            if tmp_ctx is not None:
+                tmp_ctx.cleanup()
 
     if strict and has_db and any(
         key not in seen and key not in pending_keys and item["expires"] != -1

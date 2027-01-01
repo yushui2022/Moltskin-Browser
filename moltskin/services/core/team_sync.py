@@ -506,7 +506,13 @@ def import_invite_code(invite_code: str, passphrase: str, member_name: str = "")
 
 
 def _build_profile_manifest(
-    profile_id: str, *, revision: int = 1, updated_by: str = "", conn=None, validate_source: bool = True,
+    profile_id: str,
+    *,
+    revision: int = 1,
+    updated_by: str = "",
+    conn=None,
+    validate_source: bool = True,
+    allow_unseeded_force: bool = False,
 ) -> tuple[dict[str, Any], Path]:
     with (db.session() if conn is None else nullcontext(conn)) as conn:
         _ensure_sync_table(conn)
@@ -520,9 +526,18 @@ def _build_profile_manifest(
         directory = config.stored_profile_directory(profile_id, row["user_data_dir"])
         if validate_source:
             try:
-                cookie_store.check_snapshot_source(directory, dict(sync_row) if sync_row else {})
+                healed = cookie_store.check_snapshot_source(
+                    directory,
+                    dict(sync_row) if sync_row else {},
+                    allow_unseeded_force=allow_unseeded_force,
+                )
             except cookie_store.CookieSnapshotError as exc:
                 raise TeamSyncError(exc.code, str(exc), 409) from exc
+            if healed and sync_row is not None:
+                conn.execute(
+                    "UPDATE profile_sync_state SET needs_review=0, last_error='' WHERE profile_id=?",
+                    (profile_id,),
+                )
         origin_os = (sync_row["origin_os"] if sync_row and sync_row["origin_os"] else "") or host_platform.family
 
         group_name = ""
@@ -1520,7 +1535,12 @@ def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, exp
         raise TeamSyncError("SYNC_CONFLICT", msg, 409, {"remote_rev": remote_rev, "local_rev": local_known_rev})
 
     new_rev = max(remote_rev, local_known_rev) + 1
-    manifest, user_data_dir = _build_profile_manifest(profile_id, revision=new_rev, updated_by=cfg["member_name"])
+    manifest, user_data_dir = _build_profile_manifest(
+        profile_id,
+        revision=new_rev,
+        updated_by=cfg["member_name"],
+        allow_unseeded_force=bool(force and remote_rev == 0 and local_known_rev == 0),
+    )
     state_zip, state_hash = _pack_profile_state_zip(user_data_dir)
     content_hash = _compute_content_hash(manifest, state_hash)
 
@@ -1968,13 +1988,21 @@ def on_after_close(
                 if _current_token(profile_id) != expected_token:
                     return
                 with db.session() as conn:
-                    row = conn.execute("SELECT status, last_session_id FROM profiles WHERE id=?", (profile_id,)).fetchone()
+                    row = conn.execute(
+                        "SELECT status, last_session_id, user_data_dir FROM profiles WHERE id=?",
+                        (profile_id,),
+                    ).fetchone()
                 if row and (row["status"] == "running" or (session_id and row["last_session_id"] != session_id)):
                     return
                 try:
                     if blocked_reason:
                         return
                     if row and cfg["auto_push_on_close"]:
+                        try:
+                            pdir = config.stored_profile_directory(profile_id, row["user_data_dir"])
+                            cookie_store.reconcile_portable_snapshot_from_sqlite(pdir)
+                        except Exception:  # noqa: BLE001
+                            pass
                         with _open_storage(cfg) as storage:
                             _push_profile_with_storage(storage, cfg, profile_id, expected_token=expected_token)
                 finally:
