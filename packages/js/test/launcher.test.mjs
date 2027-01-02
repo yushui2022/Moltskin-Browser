@@ -8,7 +8,20 @@ import test from "node:test";
 
 import { EventEmitter } from "node:events";
 
-import { _buildChromiumArgs, _resolveMediaDevicesArg, launchBrowser, MoltskinBrowser } from "../src/launcher.mjs";
+import {
+  _buildChromiumArgs,
+  _classifySingletonLockOwner,
+  _cleanupStaleChromiumLocks,
+  _chromiumOwnsDirectory,
+  _parseSingletonLockTarget,
+  _prepareDevToolsActivePort,
+  _resolveMediaDevicesArg,
+  _syncAutoKernelUserAgent,
+  _webglProfileFamily,
+  _webgpuProfile,
+  launchBrowser,
+  MoltskinBrowser,
+} from "../src/launcher.mjs";
 
 test("restarting a profile waits for the new browser's DevToolsActivePort", async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "moltskin-restart-"));
@@ -540,6 +553,403 @@ test("buildChromiumArgs webrtcPolicy maps five modes to Python standalone flags 
       proxy,
     ).some((a) => a.startsWith("--moltskin-webrtc-public-ip=")),
   );
+});
+
+test("buildChromiumArgs maps Android/iOS explicit WebGL/WebGPU profiles and syncs future-kernel UA (#427)", () => {
+  const caps = new Set([
+    "moltskin-hide-webdriver",
+    "moltskin-port-scan-protection",
+    "moltskin-block-geolocation",
+    "moltskin-brand",
+    "moltskin-platform",
+    "moltskin-screen-metrics",
+    "moltskin-screen-avail",
+    "moltskin-webgl-info",
+    "moltskin-webgl-params",
+    "moltskin-webgl-gpu-families",
+    "moltskin-webgpu",
+    "moltskin-hardware-profile",
+    "moltskin-media-devices",
+    "moltskin-locale",
+    "moltskin-speech-voices",
+    "moltskin-speech-factory-only",
+    "moltskin-font-filter",
+    "moltskin-font-filter-profiles",
+    "moltskin-cross-os-fonts",
+    "moltskin-disable-local-font-access",
+  ]);
+  const build159 = { binary: "/fake/chrome", version: "159.0.8154.113", capabilities: caps };
+  const build160 = { binary: "/fake/chrome", version: "160.0.9000.1", capabilities: caps };
+  const buildArgs = (build, fp, options = {}) =>
+    _buildChromiumArgs(build, "/tmp/pf_427", fp, { headless: true, ...options }, "");
+
+  // Pure helper parity with Python _webgl_profile_family / _webgpu_profile.
+  assert.equal(_webglProfileFamily("android", "ARM Mali-G715|ARM|Mali-G715"), "android-mali");
+  assert.equal(_webglProfileFamily("android", "Qualcomm Adreno 740|Qualcomm|Adreno (TM) 740"), "android-adreno");
+  assert.equal(_webglProfileFamily("ios", "Apple GPU (iOS)|Apple Inc.|Apple GPU"), "ios-apple");
+  assert.equal(_webglProfileFamily("macos", "NVIDIA RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, RTX 3060 Direct3D11)"), "windows-nvidia");
+  assert.equal(_webglProfileFamily("linux", ""), "linux-mesa");
+  assert.deepEqual(_webgpuProfile("ARM Mali-G715|ARM|Mali-G715"), ["arm", "valhall"]);
+  assert.deepEqual(_webgpuProfile("Qualcomm Adreno 740|Qualcomm|Adreno (TM) 740"), ["qualcomm", "adreno-7xx"]);
+  assert.deepEqual(_webgpuProfile("Apple GPU (iOS)|Apple Inc.|Apple GPU"), ["apple", "metal-3"]);
+  assert.deepEqual(
+    _webgpuProfile("Intel UHD 630|Google Inc. (Intel)|ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11)"),
+    ["intel", "gen-9"],
+  );
+
+  // Android Mali: explicit WebGL preset now emits profile + WebGPU identity.
+  const maliArgs = buildArgs(build159, {
+    os_family: "android",
+    chromium_platform: "android:15.0.0:arm64:Pixel 9",
+    chromium_webgl: "ARM Mali-G715|ARM|Mali-G715",
+    webgpu: null,
+    chromium_screen: "412x915x24@2.625",
+    browser_window_size: "412x915",
+    browser_language: "en-US",
+    chromium_user_agent:
+      "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+  });
+  assert.ok(maliArgs.includes("--moltskin-webgl-vendor=ARM"));
+  assert.ok(maliArgs.includes("--moltskin-webgl-renderer=Mali-G715"));
+  assert.ok(maliArgs.includes("--moltskin-webgl-profile=android-mali"));
+  assert.ok(maliArgs.includes("--moltskin-webgpu-vendor=arm"));
+  assert.ok(maliArgs.includes("--moltskin-webgpu-architecture=valhall"));
+  assert.ok(maliArgs.includes("--moltskin-screen-metrics=412x915x24@2.625|412x915"));
+  assert.ok(maliArgs.includes("--window-size=412,915"));
+  assert.ok(maliArgs.includes("--force-device-scale-factor=2.625"));
+  assert.ok(maliArgs.includes("--touch-events=enabled"));
+
+  // Android Adreno.
+  const adrenoArgs = buildArgs(build159, {
+    os_family: "android",
+    chromium_platform: "android:14.0.0:arm64:SM-S921B",
+    chromium_webgl: "Qualcomm Adreno 740|Qualcomm|Adreno (TM) 740",
+    chromium_user_agent: "",
+  });
+  assert.ok(adrenoArgs.includes("--moltskin-webgl-profile=android-adreno"));
+  assert.ok(adrenoArgs.includes("--moltskin-webgpu-vendor=qualcomm"));
+  assert.ok(adrenoArgs.includes("--moltskin-webgpu-architecture=adreno-7xx"));
+
+  // iOS explicit WebGL/WebGPU + future kernel CriOS AU sync preserving the OS token.
+  const iosUa =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 " +
+    "(KHTML, like Gecko) CriOS/158.0.0.0 Mobile/15E148 Safari/604.1";
+  const iosArgs = buildArgs(build160, {
+    os_family: "ios",
+    chromium_platform: "ios:17.6:arm64",
+    chromium_webgl: "Apple GPU (iOS)|Apple Inc.|Apple GPU",
+    chromium_screen: "390x844x24@3",
+    browser_window_size: "390x844",
+    chromium_user_agent: iosUa,
+  });
+  assert.ok(iosArgs.includes("--moltskin-webgl-profile=ios-apple"));
+  assert.ok(iosArgs.includes("--moltskin-webgpu-vendor=apple"));
+  assert.ok(iosArgs.includes("--moltskin-webgpu-architecture=metal-3"));
+  assert.ok(iosArgs.includes("--moltskin-font-filter=ios"));
+  assert.ok(iosArgs.includes("--moltskin-screen-metrics=390x844x24@3|390x844"));
+  assert.ok(iosArgs.some((a) => a.startsWith("--user-agent=") && a.includes("CriOS/160.0.0.0") && a.includes("CPU iPhone OS 17_6")));
+  assert.ok(iosArgs.includes("--moltskin-brand-version=160.0.0.0"));
+  assert.ok(iosArgs.includes("--moltskin-brand-full-version=160.0.9000.1"));
+
+  // Desktop behavior preserved: explicit preset webgpu metadata still wins.
+  const winArgs = buildArgs(build159, {
+    os_family: "windows",
+    chromium_platform: "windows:15.0.0:x86_64",
+    chromium_webgl: "NVIDIA GeForce RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    webgpu: ["nvidia", "ampere"],
+    chromium_user_agent: "",
+  });
+  assert.ok(winArgs.includes("--moltskin-webgl-profile=windows-nvidia"));
+  assert.ok(winArgs.includes("--moltskin-webgpu-vendor=nvidia"));
+  assert.ok(winArgs.includes("--moltskin-webgpu-architecture=ampere"));
+  const macArgs = buildArgs(build159, {
+    os_family: "macos",
+    chromium_platform: "macos:15.5.0:arm64",
+    chromium_webgl: "Apple M1|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)",
+    webgpu: ["apple", "metal-3"],
+    chromium_user_agent: "",
+  });
+  assert.ok(macArgs.includes("--moltskin-webgl-profile=macos-apple"));
+  assert.ok(macArgs.includes("--moltskin-webgpu-vendor=apple"));
+  assert.ok(macArgs.includes("--moltskin-webgpu-architecture=metal-3"));
+
+  // UA sync helper: Chrome/CriOS reduced majors rebase; full pinned versions stay.
+  assert.equal(_syncAutoKernelUserAgent("Chrome/159.0.0.0", "160.0.9000.1"), "Chrome/160.0.0.0");
+  assert.equal(_syncAutoKernelUserAgent("CriOS/159.0.0.0", "160.0.9000.1"), "CriOS/160.0.0.0");
+  assert.equal(_syncAutoKernelUserAgent("Chrome/126.0.6478.126", "160.0.9000.1"), "Chrome/126.0.6478.126");
+  assert.equal(_syncAutoKernelUserAgent("CustomAgent/1.0", "160.0.9000.1"), "CustomAgent/1.0");
+});
+
+test("buildChromiumArgs clamps windowSize to screen avail and honors restrictLocalFonts (#427)", () => {
+  const caps = new Set([
+    "moltskin-block-geolocation",
+    "moltskin-screen-metrics",
+    "moltskin-screen-avail",
+    "moltskin-speech-factory-only",
+    "moltskin-font-filter",
+    "moltskin-font-filter-profiles",
+    "moltskin-disable-local-font-access",
+    "moltskin-webgl-info",
+    "moltskin-webgl-params",
+    "moltskin-webgl-gpu-families",
+  ]);
+  const build = { binary: "/fake/chrome", version: "159.0.8154.113", capabilities: caps };
+  const argsFor = (fp, options = {}) =>
+    _buildChromiumArgs(build, "/tmp/pf_427_clamp", fp, { headless: true, ...options }, "");
+
+  // Windows/Linux screen avail map lookup + window clamping.
+  const clamped = argsFor(
+    {
+      os_family: "windows",
+      chromium_screen: "1366x768x24@1",
+      browser_window_size: "1920x1080",
+      chromium_user_agent: "",
+    },
+    { restrictLocalFonts: true },
+  );
+  assert.ok(clamped.includes("--moltskin-screen-metrics=1366x768x24@1|1366x728"));
+  assert.ok(clamped.includes("--window-size=1366,728"));
+  assert.ok(clamped.includes("--force-device-scale-factor=1"));
+  assert.ok(clamped.includes("--moltskin-disable-local-font-access"));
+  assert.ok(clamped.includes("--moltskin-font-filter=windows"));
+
+  const standardFonts = argsFor(
+    {
+      os_family: "windows",
+      chromium_screen: "1366x768x24@1",
+      browser_window_size: "1920x1080",
+      chromium_user_agent: "",
+    },
+    { restrictLocalFonts: false },
+  );
+  assert.ok(!standardFonts.includes("--moltskin-disable-local-font-access"));
+
+  // macOS map uses menu-bar + Dock work area.
+  const macClamped = argsFor({
+    os_family: "macos",
+    chromium_screen: "1920x1080x24@1.25",
+    browser_window_size: "1920x1080",
+    chromium_user_agent: "",
+  });
+  assert.ok(macClamped.includes("--moltskin-screen-metrics=1920x1080x24@1.25|1920x1000"));
+  assert.ok(macClamped.includes("--window-size=1920,1000"));
+
+  // Embedded avail suffix is respected and not duplicated.
+  const embedded = argsFor({
+    os_family: "windows",
+    chromium_screen: "1920x1080x24@1|1920x1040",
+    browser_window_size: "2560x1440",
+    chromium_user_agent: "",
+  });
+  assert.ok(embedded.includes("--moltskin-screen-metrics=1920x1080x24@1|1920x1040"));
+  assert.ok(embedded.includes("--window-size=1920,1040"));
+
+  // Without a screen metric, window size is emitted unchanged.
+  const noScreen = argsFor({
+    os_family: "windows",
+    browser_window_size: "1920x1080",
+    chromium_user_agent: "",
+  });
+  assert.ok(noScreen.includes("--window-size=1920,1080"));
+});
+
+test("profile lock helpers refuse active instances and only clean stale locks before removing DevToolsActivePort (#427)", async () => {
+  assert.deepEqual(_parseSingletonLockTarget("MyHost.local-1234"), { host: "MyHost.local", pid: 1234 });
+  assert.deepEqual(_parseSingletonLockTarget("my-host-name-4321"), { host: "my-host-name", pid: 4321 });
+  for (const bad of ["", "no-pid", "host-", "host-abc", "host-0", "-1", "host-2147483648"]) {
+    assert.equal(_parseSingletonLockTarget(bad), null, `expected invalid lock target: ${bad}`);
+  }
+
+  const deadSocket = async () => false;
+  const liveSocket = async () => true;
+  // Live PID that genuinely owns the profile.
+  assert.equal(
+    await _classifySingletonLockOwner("host-100", {
+      pidAlive: () => true,
+      pidUsesProfileDir: () => true,
+      socketAlive: deadSocket,
+    }),
+    true,
+  );
+  // Live PID reuse by an unrelated process: stale only if socket is dead.
+  assert.equal(
+    await _classifySingletonLockOwner("host-100", {
+      pidAlive: () => true,
+      pidUsesProfileDir: () => false,
+      socketAlive: deadSocket,
+    }),
+    false,
+  );
+  assert.equal(
+    await _classifySingletonLockOwner("host-100", {
+      pidAlive: () => true,
+      pidUsesProfileDir: () => false,
+      socketAlive: liveSocket,
+    }),
+    true,
+  );
+  // Unverifiable live PID fails closed.
+  assert.equal(
+    await _classifySingletonLockOwner("host-100", {
+      pidAlive: () => true,
+      pidUsesProfileDir: () => null,
+      socketAlive: deadSocket,
+    }),
+    true,
+  );
+  // Dead PID: live socket blocks; local hostname stale; remote hostname scans processes.
+  assert.equal(
+    await _classifySingletonLockOwner("host-999999", {
+      pidAlive: () => false,
+      socketAlive: liveSocket,
+      hostMatchesLocal: () => true,
+      anyProcessUsesProfileDir: () => false,
+    }),
+    true,
+  );
+  assert.equal(
+    await _classifySingletonLockOwner("host-999999", {
+      pidAlive: () => false,
+      socketAlive: deadSocket,
+      hostMatchesLocal: () => true,
+      anyProcessUsesProfileDir: () => true,
+    }),
+    false,
+  );
+  assert.equal(
+    await _classifySingletonLockOwner("old-host-999999", {
+      pidAlive: () => false,
+      socketAlive: deadSocket,
+      hostMatchesLocal: () => false,
+      anyProcessUsesProfileDir: () => true,
+    }),
+    true,
+  );
+  assert.equal(
+    await _classifySingletonLockOwner("old-host-999999", {
+      pidAlive: () => false,
+      socketAlive: deadSocket,
+      hostMatchesLocal: () => false,
+      anyProcessUsesProfileDir: () => false,
+    }),
+    false,
+  );
+
+  // Cross-platform Windows lockfile fallback using temp dirs.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moltskin-lock-427-"));
+  const portFile = path.join(dir, "DevToolsActivePort");
+  const lockfile = path.join(dir, "lockfile");
+  try {
+    // No lockfile: stale port file is removed.
+    fs.writeFileSync(portFile, "11111\n/devtools/browser/stale\n");
+    assert.equal(await _chromiumOwnsDirectory(dir, { platform: "win32" }), false);
+    assert.equal(await _prepareDevToolsActivePort(dir, { platform: "win32" }), true);
+    assert.equal(fs.existsSync(portFile), false);
+
+    // Stale (unheld) lockfile: leftover from a crash; safe to remove port file.
+    fs.writeFileSync(lockfile, "");
+    fs.writeFileSync(portFile, "22222\n/devtools/browser/stale-two\n");
+    assert.equal(await _chromiumOwnsDirectory(dir, { platform: "win32" }), false);
+    assert.equal(await _prepareDevToolsActivePort(dir, { platform: "win32" }), true);
+    assert.equal(fs.existsSync(portFile), false);
+
+    // Actively held lockfile (Windows sharing violation): refuse and keep the live port file.
+    fs.writeFileSync(portFile, "33333\n/devtools/browser/active\n");
+    const busyOpen = () => {
+      const err = new Error("resource busy");
+      err.code = "EBUSY";
+      throw err;
+    };
+    assert.equal(await _chromiumOwnsDirectory(dir, { platform: "win32", openLockfile: busyOpen }), true);
+    await assert.rejects(
+      () => _prepareDevToolsActivePort(dir, { platform: "win32", openLockfile: busyOpen }),
+      /already in use/i,
+    );
+    assert.equal(fs.existsSync(portFile), true);
+    assert.equal(fs.readFileSync(portFile, "utf8"), "33333\n/devtools/browser/active\n");
+
+    // Non-sharing errors (stale read-only / ACL-restricted lockfile) are not treated as held.
+    for (const code of ["EACCES", "EPERM"]) {
+      const deniedOpen = () => {
+        const err = new Error("access denied");
+        err.code = code;
+        throw err;
+      };
+      assert.equal(await _chromiumOwnsDirectory(dir, { platform: "win32", openLockfile: deniedOpen }), false);
+      assert.equal(await _prepareDevToolsActivePort(dir, { platform: "win32", openLockfile: deniedOpen }), true);
+      assert.equal(fs.existsSync(portFile), false);
+      fs.writeFileSync(portFile, "33333\n/devtools/browser/active\n");
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  "POSIX SingletonLock symlinks distinguish active holders from stale PID reuse (#427)",
+  { skip: process.platform === "win32" ? "POSIX SingletonLock symlink test" : false },
+  async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moltskin-posix-lock-427-"));
+    const lockPath = path.join(dir, "SingletonLock");
+    const portFile = path.join(dir, "DevToolsActivePort");
+    const assertLockAbsent = () => {
+      assert.throws(
+        () => fs.lstatSync(lockPath),
+        (err) => err && err.code === "ENOENT",
+      );
+    };
+    let holder = null;
+    try {
+      // PID reuse: current test process is alive but does not own --user-data-dir=dir.
+      fs.symlinkSync(`${os.hostname()}-${process.pid}`, lockPath);
+      assert.equal(await _chromiumOwnsDirectory(dir), false);
+      assert.equal(await _cleanupStaleChromiumLocks(dir), true);
+      assertLockAbsent();
+
+      // Genuine live holder with --user-data-dir=dir, even with drifted hostname.
+      holder = childProcess.spawn(
+        process.execPath,
+        ["-e", "setTimeout(() => {}, 30000)", "--", `--user-data-dir=${dir}`],
+        { stdio: "ignore" },
+      );
+      const driftedTarget = `old-drifted-host-${holder.pid}`;
+      fs.symlinkSync(driftedTarget, lockPath);
+      fs.writeFileSync(portFile, "44444\n/devtools/browser/active\n");
+      assert.equal(await _chromiumOwnsDirectory(dir), true);
+      assert.equal(await _cleanupStaleChromiumLocks(dir), false);
+      // The symlink target does not exist on disk, so existsSync would follow it and
+      // return false; lstat/readlink verify the dangling symlink itself is still intact.
+      assert.equal(fs.lstatSync(lockPath).isSymbolicLink(), true);
+      assert.equal(fs.readlinkSync(lockPath), driftedTarget);
+      await assert.rejects(() => _prepareDevToolsActivePort(dir), /already in use/i);
+      assert.equal(fs.existsSync(portFile), true);
+
+      holder.kill("SIGKILL");
+      await new Promise((resolve) => holder.once("exit", resolve));
+      holder = null;
+      assert.equal(await _chromiumOwnsDirectory(dir), false);
+      assert.equal(await _cleanupStaleChromiumLocks(dir), true);
+      assertLockAbsent();
+      assert.equal(await _prepareDevToolsActivePort(dir), true);
+      assert.equal(fs.existsSync(portFile), false);
+    } finally {
+      if (holder && holder.exitCode === null) {
+        try {
+          holder.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("types declare restrictLocalFonts and related launcher options (#427)", () => {
+  const dts = fs.readFileSync(new URL("../types/index.d.ts", import.meta.url), "utf8");
+  assert.match(dts, /restrictLocalFonts\?: boolean;/);
+  assert.match(dts, /speechFactoryOnly\?: boolean;/);
+  assert.match(dts, /quitOnLastWindowClose\?: boolean;/);
 });
 
 test("MoltskinBrowser.close() sends SIGINT on POSIX and SIGTERM on Windows (#373)", async () => {

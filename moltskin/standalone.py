@@ -470,8 +470,10 @@ def build_kernel_args(
         "--" + chromium_native.WEBDRIVER_CAPABILITY,
     ])
 
+    raw_ua = str(fp.get("chromium_user_agent") or "")
+    auto_ua = chromium.sync_auto_kernel_user_agent(raw_ua, version) if raw_ua else ""
     brand_versions = chromium._brand_versions(
-        str(fp.get("chromium_user_agent") or "") if fp.get("cross_os_simulated") else "",
+        auto_ua if fp.get("cross_os_simulated") else "",
         version,
     )
     if brand_versions and _has_cap(chromium_native.BRAND_CAPABILITY):
@@ -482,8 +484,8 @@ def build_kernel_args(
     if platform_spec and _has_cap(chromium_native.PLATFORM_CAPABILITY):
         args.append("--" + chromium_native.PLATFORM_CAPABILITY + "=" + platform_spec)
 
-    if fp.get("cross_os_simulated") and fp.get("chromium_user_agent"):
-        args.append(f"--user-agent={fp['chromium_user_agent']}")
+    if fp.get("cross_os_simulated") and auto_ua:
+        args.append(f"--user-agent={auto_ua}")
 
     webgl_spec = str(fp.get("chromium_webgl") or "")
     if webgl_spec and "|" in webgl_spec:
@@ -498,11 +500,32 @@ def build_kernel_args(
         gl_profile = chromium._webgl_profile_family(target_family, webgl_spec)
         if gl_profile and _has_cap(chromium_native.WEBGL_GPU_FAMILIES_CAPABILITY):
             args.append("--moltskin-webgl-profile=" + gl_profile)
+    elif cross_os:
+        # Cross-OS profiles without an explicit WebGL preset must still mask the host GPU,
+        # matching chromium.prepare_launch and the Node.js SDK launcher (#427).
+        plat_arch = platform_spec.split(":")[2] if platform_spec.count(":") >= 2 else ""
+        default_gpu = chromium._default_cross_os_gpu(target_family, plat_arch)
+        if default_gpu is not None:
+            vendor, renderer, gpu_vendor, gpu_arch, gl_profile = default_gpu
+            if _has_cap(chromium_native.WEBGL_INFO_CAPABILITY):
+                args.append("--moltskin-webgl-vendor=" + vendor)
+                args.append("--moltskin-webgl-renderer=" + renderer)
+            if _has_cap(chromium_native.WEBGPU_CAPABILITY):
+                args.append("--moltskin-webgpu-vendor=" + gpu_vendor)
+                args.append("--moltskin-webgpu-architecture=" + gpu_arch)
+            if gl_profile:
+                if _has_cap(chromium_native.WEBGL_GPU_FAMILIES_CAPABILITY):
+                    args.append("--moltskin-webgl-profile=" + gl_profile)
+                elif (target_family == "windows"
+                      and _has_cap(chromium_native.WEBGL_PARAMS_CAPABILITY)):
+                    args.append("--moltskin-webgl-profile=windows")
 
     screen_spec = str(fp.get("chromium_screen") or "")
     win_spec = str(fp.get("browser_window_size") or "")
+    effective_win_spec = win_spec
     if screen_spec and _has_cap(chromium_native.SCREEN_METRICS_CAPABILITY):
         screen_val = screen_spec
+        screen_avail: str | None = None
         if "|" not in screen_val and _has_cap(chromium_native.SCREEN_AVAIL_CAPABILITY):
             avail = config.CHROMIUM_SCREEN_AVAIL.get(
                 target_family,
@@ -510,6 +533,20 @@ def build_kernel_args(
             ).get(screen_val)
             if avail:
                 screen_val = f"{screen_val}|{avail}"
+                screen_avail = avail
+        elif "|" in screen_val:
+            screen_avail = screen_val.split("|", 1)[1]
+        if effective_win_spec and "x" in effective_win_spec and screen_avail and "x" in screen_avail:
+            try:
+                win_w, win_h = (int(x) for x in effective_win_spec.split("x", 1))
+                avail_w, avail_h = (int(x) for x in screen_avail.split("x", 1))
+                clamped = f"{min(win_w, avail_w)}x{min(win_h, avail_h)}"
+                if clamped != effective_win_spec:
+                    effective_win_spec = clamped
+            except ValueError:
+                pass
+        if effective_win_spec and "x" in effective_win_spec:
+            args.append("--window-size=" + effective_win_spec.replace("x", ","))
         args.append("--" + chromium_native.SCREEN_METRICS_CAPABILITY + "=" + screen_val)
         if "@" in screen_spec:
             dpr_tok = screen_spec.split("@", 1)[1].split("|", 1)[0].strip()
@@ -518,8 +555,8 @@ def build_kernel_args(
                     args.append(f"--force-device-scale-factor={dpr_tok}")
             except ValueError:
                 pass
-    if win_spec and "x" in win_spec:
-        args.append("--window-size=" + win_spec.replace("x", ","))
+    elif effective_win_spec and "x" in effective_win_spec:
+        args.append("--window-size=" + effective_win_spec.replace("x", ","))
 
     cores = int(fp.get("chromium_hardware_concurrency") or 0)
     mem = int(fp.get("chromium_device_memory") or 0)
@@ -711,15 +748,21 @@ def launch_browser(
         if eff_color == "none":
             eff_label = eff_dock = eff_color = ""
 
+        # Standalone profiles always auto-follow the launched kernel; keep stored
+        # cross-OS reduced UAs aligned after a kernel major upgrade (#427).
+        stored_ua = (
+            str(fp.get("chromium_user_agent") or "") if fp.get("cross_os_simulated") else ""
+        )
+        if stored_ua:
+            stored_ua = chromium.sync_auto_kernel_user_agent(stored_ua, build.version)
+
         args, version = chromium.prepare_launch(
             profile_dir,
             local_fonts="standard" if fp.get("local_fonts") == "standard" else "restricted",
             headless=headless,
             proxy_server=proxy_server or None,
             chromium_version=build.version,
-            chromium_user_agent=(
-                str(fp.get("chromium_user_agent") or "") if fp.get("cross_os_simulated") else ""
-            ),
+            chromium_user_agent=stored_ua,
             block_images=block_images,
             open_dashboard=False,
             media_capture="standard",

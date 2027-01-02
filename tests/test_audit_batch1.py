@@ -122,12 +122,19 @@ def test_auto_kernel_ua_rebase_and_ios_crios_brand(tmp_path, monkeypatch):
     rebased_ios = chromium.sync_auto_kernel_user_agent(old_ios_ua, "159.0.8154.59")
     assert "CriOS/159.0.0.0" in rebased_ios
 
-    # Custom manually pinned Chrome/126 UA stays untouched
+    # Manually pinned UA with a non-reduced Chrome build stays untouched
     custom_ua = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        "(KHTML, like Gecko) Chrome/126.0.6478.126 Safari/537.36"
     )
     assert chromium.sync_auto_kernel_user_agent(custom_ua, "159.0.8154.59") == custom_ua
+
+    # General reduced UA matcher also syncs arbitrary/future kernel majors (#427)
+    reduced_future = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    )
+    assert "Chrome/160.0.0.0" in chromium.sync_auto_kernel_user_agent(reduced_future, "160.0.9000.1")
 
     _stub_build(tmp_path, monkeypatch)
     args, _ = chromium.prepare_launch(

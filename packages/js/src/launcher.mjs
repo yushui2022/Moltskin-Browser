@@ -3,7 +3,7 @@
  * Works directly with Playwright (`connectOverCDP`), Puppeteer (`connect`), Stagehand, or raw CDP.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -48,6 +48,87 @@ const DEFAULT_GEOLOCATION_ACCURACY = 25.0;
 const GEOLOCATION_BLOCK_SWITCH = "--moltskin-block-geolocation";
 const GEOLOCATION_SPOOF_SWITCH = "--moltskin-geolocation";
 const GEO_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+// Keep in sync with moltskin/services/core/config.py CHROMIUM_SCREEN_AVAIL.
+const SCREEN_AVAIL_DESKTOP = {
+  "1280x720x24@1": "1280x680",
+  "1280x800x24@1.5": "1280x760",
+  "1280x800x24@2": "1280x760",
+  "1280x832x24@2": "1280x792",
+  "1352x878x24@2": "1352x838",
+  "1366x768x24@1": "1366x728",
+  "1440x900x24@1": "1440x860",
+  "1440x900x24@2": "1440x860",
+  "1470x956x24@2": "1470x916",
+  "1496x967x24@2": "1496x927",
+  "1512x982x24@2": "1512x942",
+  "1536x864x24@1.25": "1536x824",
+  "1536x960x24@1.25": "1536x920",
+  "1600x900x24@1": "1600x860",
+  "1680x1050x24@2": "1680x1010",
+  "1707x960x24@1.5": "1707x920",
+  "1710x1112x24@2": "1710x1072",
+  "1728x1117x24@2": "1728x1077",
+  "1800x1169x24@2": "1800x1129",
+  "1920x1080x24@1": "1920x1040",
+  "1920x1080x24@1.25": "1920x1040",
+  "1920x1080x24@2": "1920x1040",
+  "2048x1152x24@1.25": "2048x1112",
+  "2048x1280x24@2": "2048x1240",
+  "2304x1296x24@2": "2304x1256",
+  "2560x1440x24@1": "2560x1400",
+  "2560x1440x24@1.25": "2560x1400",
+  "2560x1440x24@2": "2560x1400",
+  "2560x1600x24@1.5": "2560x1560",
+  "3008x1692x24@2": "3008x1652",
+  "3840x2160x24@1.5": "3840x2120",
+};
+const SCREEN_AVAIL_MACOS = {
+  "1280x720x24@1": "1280x640",
+  "1280x800x24@1.5": "1280x720",
+  "1280x800x24@2": "1280x720",
+  "1280x832x24@2": "1280x752",
+  "1352x878x24@2": "1352x798",
+  "1366x768x24@1": "1366x688",
+  "1440x900x24@1": "1440x820",
+  "1440x900x24@2": "1440x820",
+  "1470x956x24@2": "1470x876",
+  "1496x967x24@2": "1496x887",
+  "1512x982x24@2": "1512x902",
+  "1536x864x24@1.25": "1536x784",
+  "1536x960x24@1.25": "1536x880",
+  "1600x900x24@1": "1600x820",
+  "1680x1050x24@2": "1680x970",
+  "1707x960x24@1.5": "1707x880",
+  "1710x1112x24@2": "1710x1032",
+  "1728x1117x24@2": "1728x1037",
+  "1800x1169x24@2": "1800x1089",
+  "1920x1080x24@1": "1920x1000",
+  "1920x1080x24@1.25": "1920x1000",
+  "1920x1080x24@2": "1920x1000",
+  "2048x1152x24@1.25": "2048x1072",
+  "2048x1280x24@2": "2048x1200",
+  "2304x1296x24@2": "2304x1216",
+  "2560x1440x24@1": "2560x1360",
+  "2560x1440x24@1.25": "2560x1360",
+  "2560x1440x24@2": "2560x1360",
+  "2560x1600x24@1.5": "2560x1520",
+  "3008x1692x24@2": "3008x1612",
+  "3840x2160x24@1.5": "3840x2080",
+};
+const SCREEN_AVAIL_MOBILE = {
+  "360x780x24@3": "360x780",
+  "390x844x24@3": "390x844",
+  "393x852x24@3": "393x852",
+  "412x915x24@2.625": "412x915",
+  "430x932x24@3": "430x932",
+};
+const SCREEN_AVAIL_BY_OS = {
+  windows: SCREEN_AVAIL_DESKTOP,
+  linux: SCREEN_AVAIL_DESKTOP,
+  macos: SCREEN_AVAIL_MACOS,
+  android: SCREEN_AVAIL_MOBILE,
+  ios: SCREEN_AVAIL_MOBILE,
+};
 
 function screenDimsToken(chromiumScreen) {
   if (!chromiumScreen) return "";
@@ -190,6 +271,381 @@ function resolveCrossOsFontsDir(binary) {
     }
   }
   return "";
+}
+
+function syncAutoKernelUserAgent(userAgent, launchedVersion) {
+  if (!userAgent || !launchedVersion) return String(userAgent || "");
+  const major = String(launchedVersion).split(".", 1)[0];
+  if (!/^\d+$/.test(major)) return String(userAgent);
+  return String(userAgent).replace(/\b(Chrome|CriOS)\/\d+\.0\.0\.0\b/g, `$1/${major}.0.0.0`);
+}
+
+function webgpuProfile(webglPreset) {
+  if (!webglPreset) return null;
+  const lower = String(webglPreset).toLowerCase();
+  if (lower.includes("nvidia")) {
+    if (/\brtx\s*50\d{2}\b/.test(lower)) return ["nvidia", "blackwell"];
+    if (/\brtx\s*40\d{2}\b/.test(lower)) return ["nvidia", "ada-lovelace"];
+    if (/\b(?:rtx\s*20\d{2}|gtx\s*16\d{2})\b/.test(lower)) return ["nvidia", "turing"];
+    return ["nvidia", "ampere"];
+  }
+  if (lower.includes("amd") || lower.includes("radeon")) {
+    return ["amd", /\b(?:rx\s*7\d{3}|780m)\b/.test(lower) ? "rdna-3" : "rdna-2"];
+  }
+  if (lower.includes("qualcomm") || lower.includes("adreno")) return ["qualcomm", "adreno-7xx"];
+  if (lower.includes("mali") || lower.includes("arm")) return ["arm", "valhall"];
+  if (lower.includes("intel")) {
+    if (lower.includes("arc")) return ["intel", "xe-lpg"];
+    if (/\buhd\s*(?:graphics\s*)?6\d{2}\b/.test(lower)) return ["intel", "gen-9"];
+    return ["intel", "gen-12lp"];
+  }
+  if (lower.includes("apple")) return ["apple", "metal-3"];
+  return ["google", "swiftshader"];
+}
+
+function webglProfileFamily(targetOs, webglPreset) {
+  const lower = String(webglPreset || "").toLowerCase();
+  if (targetOs === "ios") return "ios-apple";
+  if (lower.includes("direct3d11") || lower.includes("d3d11")) {
+    if (["nvidia", "geforce", "rtx", "gtx"].some((token) => lower.includes(token))) return "windows-nvidia";
+    if (lower.includes("amd") || lower.includes("radeon")) return "windows-amd";
+    if (lower.includes("intel")) return "windows-intel";
+    return "windows";
+  }
+  if (lower.includes("angle metal renderer: apple m")) return "macos-apple";
+  if (lower.includes("adreno")) return "android-adreno";
+  if (lower.includes("mali-")) return "android-mali";
+  if (lower.includes("apple gpu") && !lower.includes("angle")) return "ios-apple";
+  if (targetOs === "windows") {
+    if (["nvidia", "geforce", "rtx", "gtx"].some((token) => lower.includes(token))) return "windows-nvidia";
+    if (lower.includes("amd") || lower.includes("radeon")) return "windows-amd";
+    if (lower.includes("intel")) return "windows-intel";
+    return "windows";
+  }
+  if (targetOs === "macos") return "macos-apple";
+  if (targetOs === "linux") return "linux-mesa";
+  if (targetOs === "android") {
+    return lower.includes("mali") || lower.includes("arm") ? "android-mali" : "android-adreno";
+  }
+  if (targetOs === "ios") return "ios-apple";
+  return "";
+}
+
+function screenAvailMapFor(targetOs) {
+  return SCREEN_AVAIL_BY_OS[targetOs] || SCREEN_AVAIL_BY_OS.windows;
+}
+
+function parseSingletonLockTarget(target) {
+  const raw = String(target || "");
+  const idx = raw.lastIndexOf("-");
+  if (idx <= 0) return null;
+  const host = raw.slice(0, idx);
+  const pidRaw = raw.slice(idx + 1);
+  if (!host || !/^\d+$/.test(pidRaw)) return null;
+  const pid = Number.parseInt(pidRaw, 10);
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 2147483647) return null;
+  return { host, pid };
+}
+
+function normalizeHostname(host) {
+  return String(host || "").trim().replace(/\.+$/, "").toLowerCase();
+}
+
+function hostMatchesLocal(host, localHostname = os.hostname()) {
+  const norm = normalizeHostname(host);
+  const local = normalizeHostname(localHostname);
+  if (!norm || !local) return false;
+  return norm === local || norm.split(".", 1)[0] === local.split(".", 1)[0];
+}
+
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists but belongs to another user: fail closed.
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
+function candidateUserDataPaths(profileDir) {
+  const raw = String(profileDir);
+  let resolved = raw;
+  try {
+    resolved = fs.realpathSync(raw);
+  } catch {
+    // keep unresolved path
+  }
+  return resolved === raw ? [raw] : [raw, resolved];
+}
+
+function argvUsesUserData(argv, profileDir) {
+  const candidates = new Set(candidateUserDataPaths(profileDir));
+  for (let i = 0; i < argv.length; i++) {
+    const arg = String(argv[i]);
+    if (arg.startsWith("--user-data-dir=")) {
+      if (candidates.has(arg.slice("--user-data-dir=".length))) return true;
+    } else if (arg === "--user-data-dir" && i + 1 < argv.length && candidates.has(String(argv[i + 1]))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function commandUsesUserData(command, profileDir) {
+  const text = String(command || "");
+  if (!text) return false;
+  for (const cand of candidateUserDataPaths(profileDir)) {
+    const needle = `--user-data-dir=${cand}`;
+    let start = 0;
+    while (true) {
+      const pos = text.indexOf(needle, start);
+      if (pos === -1) break;
+      const beforeOk = pos === 0 || /\s/.test(text[pos - 1]);
+      const afterPos = pos + needle.length;
+      const afterOk = afterPos === text.length || /\s/.test(text[afterPos]);
+      if (beforeOk && afterOk) return true;
+      start = pos + 1;
+    }
+  }
+  return false;
+}
+
+// true: live process owns profile; false: dead/unrelated; null: unverifiable.
+function processUsesProfileDir(pid, profileDir) {
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const closeParen = stat.lastIndexOf(")");
+      if (closeParen >= 0) {
+        const state = stat.slice(closeParen + 1).trim().split(/\s+/, 1)[0];
+        if (state === "Z") return false;
+      }
+    } catch (err) {
+      if (err && err.code === "ENOENT") return false;
+    }
+    try {
+      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const argv = raw.split("\0");
+      if (argv.length > 0 && argv[argv.length - 1] === "") argv.pop();
+      return argvUsesUserData(argv, profileDir);
+    } catch (err) {
+      if (err && err.code === "ENOENT") return false;
+      return null;
+    }
+  }
+  try {
+    const statOut = execFileSync("ps", ["-p", String(pid), "-o", "stat="], {
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const trimmed = String(statOut).trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith("Z")) return false;
+  } catch {
+    return false;
+  }
+  try {
+    const cmd = execFileSync("ps", ["-ww", "-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return commandUsesUserData(cmd, profileDir);
+  } catch {
+    return null;
+  }
+}
+
+function localProcessCommands() {
+  if (process.platform === "linux") {
+    try {
+      const commands = [];
+      for (const entry of fs.readdirSync("/proc")) {
+        if (!/^\d+$/.test(entry)) continue;
+        try {
+          const raw = fs.readFileSync(`/proc/${entry}/cmdline`, "utf8");
+          if (raw) commands.push(raw.split("\0").join(" "));
+        } catch {
+          // process exited or is not readable
+        }
+      }
+      return commands;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const out = execFileSync("ps", ["-ww", "-ax", "-o", "command="], {
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return String(out).split(/\r?\n/);
+  } catch {
+    return null;
+  }
+}
+
+function anyLocalProcessUsesProfileDir(profileDir) {
+  const commands = localProcessCommands();
+  if (commands === null) return true; // unverifiable: fail closed
+  return commands.some((cmd) => commandUsesUserData(cmd, profileDir));
+}
+
+function singletonSocketTarget(profileDir) {
+  const sockLink = path.join(profileDir, "SingletonSocket");
+  try {
+    const lst = fs.lstatSync(sockLink);
+    if (lst.isSymbolicLink()) {
+      const target = fs.readlinkSync(sockLink);
+      return path.isAbsolute(target) ? target : path.join(profileDir, target);
+    }
+    return sockLink;
+  } catch {
+    return "";
+  }
+}
+
+async function isSingletonSocketAlive(profileDir, timeoutMs = 200) {
+  const target = singletonSocketTarget(profileDir);
+  if (!target) return false;
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (alive) => {
+      if (settled) return;
+      settled = true;
+      try {
+        client.destroy();
+      } catch {
+        // ignore
+      }
+      resolve(alive);
+    };
+    let client;
+    try {
+      client = net.connect({ path: target });
+    } catch {
+      resolve(true); // fail closed
+      return;
+    }
+    client.setTimeout(Math.max(50, timeoutMs), () => finish(true));
+    client.once("connect", () => finish(true));
+    client.once("error", (err) => {
+      const dead = new Set(["ENOENT", "ECONNREFUSED", "ENOTDIR", "ENOTSOCK", "EINVAL", "EPROTOTYPE"]);
+      finish(!(err && err.code && dead.has(err.code)));
+    });
+  });
+}
+
+async function classifySingletonLockOwner(target, checks = {}) {
+  const pidAlive = checks.pidAlive || processAlive;
+  const pidUsesProfileDir = checks.pidUsesProfileDir || (() => null);
+  const socketAlive = checks.socketAlive || (async () => false);
+  const hostMatches = checks.hostMatchesLocal || (() => false);
+  const anyUses = checks.anyProcessUsesProfileDir || (() => false);
+  const parsed = parseSingletonLockTarget(target);
+  if (parsed) {
+    const { host, pid } = parsed;
+    if (pidAlive(pid)) {
+      const verdict = pidUsesProfileDir(pid);
+      if (verdict === true) return true;
+      if (verdict === null || verdict === undefined) return true;
+      return Boolean(await socketAlive());
+    }
+    if (await socketAlive()) return true;
+    if (hostMatches(host)) return false;
+    return Boolean(anyUses());
+  }
+  return Boolean((await socketAlive()) || anyUses());
+}
+
+function windowsLockfileHeld(profileDir, options = {}) {
+  const lockfile = path.join(profileDir, "lockfile");
+  try {
+    if (!fs.statSync(lockfile).isFile()) return false;
+  } catch {
+    return false;
+  }
+  const openFn = options.openLockfile || ((p) => fs.openSync(p, "r+"));
+  const closeFn = options.closeLockfile || ((fd) => fs.closeSync(fd));
+  try {
+    const fd = openFn(lockfile);
+    try {
+      closeFn(fd);
+    } catch {
+      // ignore
+    }
+    return false; // opened exclusively: stale leftover from a crash
+  } catch (err) {
+    // Chromium holds lockfile without FILE_SHARE_* access, so Node's Windows
+    // fs.openSync maps ERROR_SHARING_VIOLATION to EBUSY (libuv UV_EBUSY).
+    // Match Python's ERROR_SHARING_VIOLATION-only check: EACCES/EPERM on a
+    // stale read-only or ACL-restricted lockfile must not wedge launch.
+    const code = err && err.code;
+    return code === "EBUSY" || code === "EAGAIN" || code === "EWOULDBLOCK";
+  }
+}
+
+async function chromiumOwnsDirectory(profileDir, options = {}) {
+  const platform = options.platform || process.platform;
+  if (platform === "win32") return windowsLockfileHeld(profileDir, options);
+  const lockPath = path.join(profileDir, "SingletonLock");
+  let lst;
+  try {
+    lst = fs.lstatSync(lockPath);
+  } catch {
+    return false;
+  }
+  if (!lst.isSymbolicLink()) return true;
+  let target;
+  try {
+    target = fs.readlinkSync(lockPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return false;
+    return true;
+  }
+  return await classifySingletonLockOwner(target, {
+    pidAlive: options.pidAlive || processAlive,
+    pidUsesProfileDir: options.pidUsesProfileDir || ((pid) => processUsesProfileDir(pid, profileDir)),
+    socketAlive: options.socketAlive || (() => isSingletonSocketAlive(profileDir)),
+    hostMatchesLocal:
+      options.hostMatchesLocal || ((host) => hostMatchesLocal(host, options.hostname || os.hostname())),
+    anyProcessUsesProfileDir:
+      options.anyProcessUsesProfileDir || (() => anyLocalProcessUsesProfileDir(profileDir)),
+  });
+}
+
+async function cleanupStaleChromiumLocks(profileDir, options = {}) {
+  if (await chromiumOwnsDirectory(profileDir, options)) return false;
+  let removed = false;
+  for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+    const entry = path.join(profileDir, name);
+    try {
+      const lst = fs.lstatSync(entry);
+      if (lst.isSymbolicLink()) {
+        fs.unlinkSync(entry);
+        removed = true;
+      }
+    } catch {
+      // missing or inaccessible
+    }
+  }
+  return removed;
+}
+
+async function assertProfileUnlocked(profileDir, options = {}) {
+  if (await chromiumOwnsDirectory(profileDir, options)) {
+    throw new Error(`Profile is already in use by another browser process: ${profileDir}`);
+  }
+}
+
+async function prepareDevToolsActivePort(profileDir, options = {}) {
+  await assertProfileUnlocked(profileDir, options);
+  fs.rmSync(path.join(profileDir, "DevToolsActivePort"), { force: true });
+  return true;
 }
 
 function defaultCrossOsGpu(targetOs, targetArch = "") {
@@ -375,6 +831,8 @@ function stripWebrtcHandlingExtraArgs(extraArgs) {
 function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   const caps = build.capabilities;
   const headless = Boolean(options.headless);
+  const targetOs = String(fp.os_family || "");
+  const crossOs = Boolean(targetOs && targetOs !== hostOsFamily());
   const disabledFeatures = ["OmniboxEverywhere"];
   let passthroughExtraArgs = [];
   let extraArgsHaveGeolocation = false;
@@ -485,15 +943,35 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   }
 
   if (fp.chromium_user_agent) {
-    const major = build.version.split(".")[0] || "159";
-    const syncedUa = String(fp.chromium_user_agent).replace(/\bChrome\/\d+\.0\.0\.0\b/g, `Chrome/${major}.0.0.0`);
-    args.push(`--user-agent=${syncedUa}`);
+    args.push(`--user-agent=${syncAutoKernelUserAgent(fp.chromium_user_agent, build.version)}`);
   }
   if (fp.chromium_platform && caps.has("moltskin-platform")) {
     args.push(`--moltskin-platform=${fp.chromium_platform}`);
   }
+  let effectiveWindowSize = fp.browser_window_size ? String(fp.browser_window_size) : "";
   if (fp.chromium_screen && caps.has("moltskin-screen-metrics")) {
-    args.push(`--moltskin-screen-metrics=${fp.chromium_screen}`);
+    let screenValue = String(fp.chromium_screen);
+    let screenAvail = "";
+    if (!screenValue.includes("|") && caps.has("moltskin-screen-avail")) {
+      const avail = screenAvailMapFor(targetOs)[screenValue];
+      if (avail) {
+        screenValue = `${screenValue}|${avail}`;
+        screenAvail = avail;
+      }
+    } else if (screenValue.includes("|")) {
+      screenAvail = screenValue.split("|", 2)[1];
+    }
+    if (effectiveWindowSize && screenAvail && effectiveWindowSize.includes("x") && screenAvail.includes("x")) {
+      const [winW, winH] = effectiveWindowSize.split("x").map((part) => Number.parseInt(part, 10));
+      const [availW, availH] = screenAvail.split("x").map((part) => Number.parseInt(part, 10));
+      if ([winW, winH, availW, availH].every(Number.isFinite)) {
+        effectiveWindowSize = `${Math.min(winW, availW)}x${Math.min(winH, availH)}`;
+      }
+    }
+    if (effectiveWindowSize) {
+      args.push(`--window-size=${effectiveWindowSize.replace("x", ",")}`);
+    }
+    args.push(`--moltskin-screen-metrics=${screenValue}`);
     if (caps.has("moltskin-speech-factory-only") && String(fp.chromium_screen).includes("@")) {
       const dprToken = String(fp.chromium_screen).split("@", 2)[1].split("|", 1)[0].trim();
       const dprNum = Number.parseFloat(dprToken);
@@ -501,9 +979,8 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
         args.push(`--force-device-scale-factor=${dprToken}`);
       }
     }
-  }
-  if (fp.browser_window_size) {
-    args.push(`--window-size=${String(fp.browser_window_size).replace("x", ",")}`);
+  } else if (effectiveWindowSize) {
+    args.push(`--window-size=${effectiveWindowSize.replace("x", ",")}`);
   }
   if (fp.browser_language) {
     const lang = String(fp.browser_language);
@@ -514,8 +991,6 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
     }
   }
 
-  const targetOs = String(fp.os_family || "");
-  const crossOs = Boolean(targetOs && targetOs !== hostOsFamily());
   if (
     targetOs === "windows" &&
     (crossOs || fp.browser_language) &&
@@ -566,28 +1041,18 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
       args.push(`--moltskin-webgl-vendor=${parts[1]}`);
       args.push(`--moltskin-webgl-renderer=${parts.slice(2).join("|")}`);
     }
-    if (Array.isArray(fp.webgpu) && fp.webgpu.length === 2 && caps.has("moltskin-webgpu")) {
-      args.push(`--moltskin-webgpu-vendor=${fp.webgpu[0]}`);
-      args.push(`--moltskin-webgpu-architecture=${fp.webgpu[1]}`);
+    // Prefer desktop preset metadata when present; infer Android/iOS and other
+    // explicit WebGL presets with the same rules as Python _webgpu_profile(#427).
+    const webgpu =
+      Array.isArray(fp.webgpu) && fp.webgpu.length === 2
+        ? fp.webgpu
+        : webgpuProfile(fp.chromium_webgl);
+    if (webgpu && caps.has("moltskin-webgpu")) {
+      args.push(`--moltskin-webgpu-vendor=${webgpu[0]}`);
+      args.push(`--moltskin-webgpu-architecture=${webgpu[1]}`);
     }
     if (caps.has("moltskin-webgl-params")) {
-      const lower = String(fp.chromium_webgl).toLowerCase();
-      let webglProfile = "";
-      if (targetOs === "windows") {
-        if (lower.includes("nvidia") || lower.includes("geforce") || lower.includes("rtx") || lower.includes("gtx")) {
-          webglProfile = "windows-nvidia";
-        } else if (lower.includes("amd") || lower.includes("radeon")) {
-          webglProfile = "windows-amd";
-        } else if (lower.includes("intel")) {
-          webglProfile = "windows-intel";
-        } else {
-          webglProfile = "windows";
-        }
-      } else if (targetOs === "macos") {
-        webglProfile = "macos-apple";
-      } else if (targetOs === "linux") {
-        webglProfile = "linux-mesa";
-      }
+      const webglProfile = webglProfileFamily(targetOs, fp.chromium_webgl);
       if (webglProfile) {
         if (caps.has("moltskin-webgl-gpu-families")) {
           args.push(`--moltskin-webgl-profile=${webglProfile}`);
@@ -806,6 +1271,10 @@ export async function launchBrowser(options = {}) {
   let child = null;
 
   try {
+    // Refuse to touch a profile owned by a live Chromium instance; only stale
+    // Singleton* locks are cleaned (mirrors Python chromium_owns_directory).
+    await assertProfileUnlocked(profileDir);
+    await cleanupStaleChromiumLocks(profileDir);
     const resolved = await resolveProxy(options.proxy || "");
     bridge = resolved.bridge;
     const fp = loadOrCreateFingerprint(profileDir, {
@@ -833,7 +1302,8 @@ export async function launchBrowser(options = {}) {
     );
     const env = fp.browser_timezone ? { ...process.env, TZ: fp.browser_timezone } : process.env;
     // A previous run's port file can satisfy the readiness check before Chromium rewrites it.
-    fs.rmSync(path.join(profileDir, "DevToolsActivePort"), { force: true });
+    // Re-check profile ownership first so a concurrent live instance's port file is never removed.
+    await prepareDevToolsActivePort(profileDir);
     child = spawn(build.binary, args, {
       stdio: "ignore",
       env,
@@ -880,4 +1350,12 @@ export {
   buildChromiumArgs as _buildChromiumArgs,
   resolveMediaDevicesArg as _resolveMediaDevicesArg,
   resolveProfileDir as _resolveProfileDir,
+  syncAutoKernelUserAgent as _syncAutoKernelUserAgent,
+  webglProfileFamily as _webglProfileFamily,
+  webgpuProfile as _webgpuProfile,
+  parseSingletonLockTarget as _parseSingletonLockTarget,
+  classifySingletonLockOwner as _classifySingletonLockOwner,
+  chromiumOwnsDirectory as _chromiumOwnsDirectory,
+  cleanupStaleChromiumLocks as _cleanupStaleChromiumLocks,
+  prepareDevToolsActivePort as _prepareDevToolsActivePort,
 };

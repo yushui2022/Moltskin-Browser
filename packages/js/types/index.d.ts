@@ -37,6 +37,26 @@ export interface LaunchBrowserOptions {
   /** Disable image loading. */
   blockImages?: boolean;
   /**
+   * Restrict local font enumeration and apply the target-OS font whitelist,
+   * matching Python standalone `local_fonts="restricted"`. Emits
+   * `--moltskin-disable-local-font-access` when supported and
+   * `--moltskin-font-filter=<osFamily>` for cross-OS profiles or restricted
+   * local fonts. Defaults to false (standard local font access).
+   */
+  restrictLocalFonts?: boolean;
+  /**
+   * Render `speechSynthesis` voices only from the target-OS factory list
+   * (`--moltskin-speech-factory-only`) when the kernel supports it, matching
+   * Python `speech_factory_only`. Defaults to false.
+   */
+  speechFactoryOnly?: boolean;
+  /**
+   * On macOS hosts, pass `--moltskin-quit-on-last-window-close` so closing the
+   * last window quits Chromium cleanly (default: true). Set false to keep the
+   * browser process alive after the last window closes.
+   */
+  quitOnLastWindowClose?: boolean;
+  /**
    * Geolocation behavior. `"blocked"` denies geolocation; `"lat,lon[,accuracy]"`
    * or a coordinate object spoofs coordinates (accuracy in meters, default 25).
    * Omit to keep the default block when the kernel supports it and `extraArgs`
