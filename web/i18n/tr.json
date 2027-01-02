@@ -68,7 +68,16 @@
     "可选：优先保留的要点（如窗口 #1 状态）": "İsteğe bağlı: neyi korusun (örn. Pencere #1 durumu)",
     "发送消息后将展示实时构成": "Mesaj gönderildikten sonra döküm görünür",
     "正在计算当前上下文占用…": "Bağlam kullanımı hesaplanıyor…",
-    "自动压缩已触发保护": "Otomatik sıkıştırma etkin"
+    "自动压缩已触发保护": "Otomatik sıkıştırma etkin",
+    "网页 DOM 与正文": "Web DOM ve içerik",
+    "页面截图与视觉": "Sayfa görselleri ve vizyon",
+    "窗口记忆与标签页": "Pencere belleği ve sekmeler",
+    "页面操控返回": "Sayfa işlemleri ve günlükler",
+    "中控规则与工具集": "Sistem kuralları ve araçlar",
+    "KV 缓存命中": "KV önbellek isabeti",
+    "已自动折叠历史网页快照": "Eski sayfa anlık görüntüleri otomatik katlandı",
+    "发送消息后将展示网页与对话上下文构成": "Mesaj gönderildikten sonra web ve sohbet dökümü görünür",
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "İsteğe bağlı: korunacak sayfa verisi veya pencere durumu (örn. #1 Grok)"
   },
   "static": {
     "! 固定 IP 锁": "! Sabit IP Kilidi",

@@ -68,7 +68,16 @@
     "可选：优先保留的要点（如窗口 #1 状态）": "Tùy chọn: ưu tiên giữ lại gì (vd: trạng thái cửa sổ #1)",
     "发送消息后将展示实时构成": "Phân bổ sẽ hiển thị sau khi gửi tin nhắn",
     "正在计算当前上下文占用…": "Đang tính mức dùng ngữ cảnh…",
-    "自动压缩已触发保护": "Tự động nén đang bảo vệ"
+    "自动压缩已触发保护": "Tự động nén đang bảo vệ",
+    "网页 DOM 与正文": "DOM & nội dung web",
+    "页面截图与视觉": "Ảnh chụp & thị giác trang",
+    "窗口记忆与标签页": "Bộ nhớ cửa sổ & tab",
+    "页面操控返回": "Thao tác trang & nhật ký",
+    "中控规则与工具集": "Quy tắc & bộ công cụ",
+    "KV 缓存命中": "Trúng bộ đệm KV",
+    "已自动折叠历史网页快照": "Đã tự động thu gọn ảnh chụp trang cũ",
+    "发送消息后将展示网页与对话上下文构成": "Chi tiết ngữ cảnh web và hội thoại hiện sau khi gửi tin",
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Tùy chọn: giữ dữ liệu trang hoặc trạng thái cửa sổ (vd. #1 Grok)"
   },
   "static": {
     "! 固定 IP 锁": "! Khóa IP tĩnh",

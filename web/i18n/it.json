@@ -68,7 +68,16 @@
     "可选：优先保留的要点（如窗口 #1 状态）": "Opzionale: cosa preservare (es. stato finestra #1)",
     "发送消息后将展示实时构成": "Il dettaglio appare dopo aver inviato un messaggio",
     "正在计算当前上下文占用…": "Calcolo utilizzo contesto…",
-    "自动压缩已触发保护": "Compattazione automatica attiva"
+    "自动压缩已触发保护": "Compattazione automatica attiva",
+    "网页 DOM 与正文": "DOM web e contenuti",
+    "页面截图与视觉": "Screenshot e visione",
+    "窗口记忆与标签页": "Memoria finestre e schede",
+    "页面操控返回": "Azioni pagina e log",
+    "中控规则与工具集": "Regole e strumenti",
+    "KV 缓存命中": "Cache KV",
+    "已自动折叠历史网页快照": "Snapshot web precedenti compressi automaticamente",
+    "发送消息后将展示网页与对话上下文构成": "Il dettaglio del contesto web apparirà dopo l'invio",
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opzionale: dati web o stato finestra da mantenere (es. #1 Grok)"
   },
   "static": {
     "! 固定 IP 锁": "! Blocco IP statico",
