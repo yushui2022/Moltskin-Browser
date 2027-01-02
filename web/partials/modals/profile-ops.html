@@ -91,20 +91,32 @@
 
 <!-- 快捷修改窗口代理弹窗（对标比特浏览器行内修改代理） -->
 <dialog class="mask" id="quickProxyMask" aria-labelledby="quickProxyTitle">
-  <div class="modal" style="width:560px">
-    <div class="head"><span id="quickProxyTitle">修改代理</span><button class="x" data-close="quickProxyMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></div>
-    <div class="body single" style="display:grid;grid-template-columns:1fr;gap:12px">
-      <div class="field">
-        <label>代理方式</label>
-        <div class="proxy-mode-tabs" role="radiogroup" aria-label="代理方式">
-          <label><input type="radio" name="qpSource" value="custom" id="qpSourceCustom" checked>自定义代理</label>
-          <label><input type="radio" name="qpSource" value="pool" id="qpSourcePool">代理IP管理（从代理库选择）</label>
+  <div class="modal qp-modal">
+    <div class="head qp-head">
+      <span class="qp-head-ico" aria-hidden="true"><svg class="i"><use href="#i-globe"/></svg></span>
+      <span class="qp-head-title" id="quickProxyTitle">修改代理</span>
+      <button class="x" data-close="quickProxyMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single qp-body">
+      <div class="field qp-field">
+        <label class="qp-lbl">代理方式</label>
+        <div class="proxy-mode-tabs qp-seg" role="radiogroup" aria-label="代理方式">
+          <label class="qp-seg-item">
+            <input type="radio" name="qpSource" value="custom" id="qpSourceCustom" checked>
+            <svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>
+            <span>自定义代理</span>
+          </label>
+          <label class="qp-seg-item">
+            <input type="radio" name="qpSource" value="pool" id="qpSourcePool">
+            <svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>
+            <span>代理IP管理（从代理库选择）</span>
+          </label>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px" id="qpTypeRow">
-        <div class="field" id="qpTypeField">
-          <label for="qpType">代理类型</label>
+      <div class="qp-two-col" id="qpTypeRow">
+        <div class="field qp-field" id="qpTypeField">
+          <label class="qp-lbl" for="qpType">代理类型</label>
           <select class="select" id="qpType">
             <option value="direct">直连模式（不设置代理 / 跟随本机 IP）</option>
             <option value="http">HTTP 代理</option>
@@ -114,17 +126,17 @@
             <option value="ssh">SSH 动态转发</option>
           </select>
         </div>
-        <div class="field" id="qpPoolField" hidden>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <label for="qpPoolSelect" style="margin:0">已保存代理</label>
-            <select class="select" id="qpPoolGroupFilter" aria-label="按代理分组筛选" style="height:26px;font-size:12px;width:auto;min-width:104px;padding-inline:8px 24px">
+        <div class="field qp-field" id="qpPoolField" hidden>
+          <div class="qp-lbl-row">
+            <label class="qp-lbl" for="qpPoolSelect">已保存代理</label>
+            <select class="select qp-mini-sel" id="qpPoolGroupFilter" aria-label="按代理分组筛选">
               <option value="all">全部分组</option>
             </select>
           </div>
           <select class="select" id="qpPoolSelect"><option value="">不使用代理（直连模式）</option></select>
         </div>
-        <div class="field">
-          <label for="qpChannel">IP查询渠道</label>
+        <div class="field qp-field">
+          <label class="qp-lbl" for="qpChannel">IP查询渠道</label>
           <select class="select" id="qpChannel">
             <option value="ipinfo">IPinfo（推荐）</option>
             <option value="google">Google 视角（归属地 + 送中检测）</option>
@@ -135,48 +147,51 @@
         </div>
       </div>
 
-      <div id="qpDirectCard" class="direct-ip-card">
-        <div style="display:flex;align-items:center"><span class="direct-tag" id="qpDirectFlag"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></span><span id="qpDirectInfo">系统网络：跟随当前出口国家与公网 IP</span></div>
-        <button class="btn small" type="button" id="qpRefreshDirectBtn">刷新本机 IP</button>
+      <div id="qpDirectCard" class="direct-ip-card qp-direct-card">
+        <div class="qp-direct-left">
+          <span class="direct-tag" id="qpDirectFlag"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></span>
+          <span class="qp-direct-info" id="qpDirectInfo">系统网络：跟随当前出口国家与公网 IP</span>
+        </div>
+        <button class="btn small qp-inline-btn" type="button" id="qpRefreshDirectBtn"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>刷新本机 IP</span></button>
       </div>
 
-      <div id="qpSmartWrap" class="proxy-smart-box">
-        <div class="field">
-          <label for="qpPasteText">智能粘贴识别（粘贴购买的代理自动切换并填充，支持 curl 命令）</label>
-          <div style="display:flex;gap:8px;align-items:flex-start">
-            <textarea class="input" id="qpPasteText" style="flex:1;min-width:0" rows="3" dir="ltr" spellcheck="false" placeholder='粘贴购买的 IP 内容，例如：&#10;美国&#10;curl -U "user-region-us-ip-48.45.79.140:YourProxyPass" -x "isp.decodo.com:10001" "https://ip.decodo.com/json?provider=IPinfo"'></textarea>
-            <button class="btn small" type="button" id="qpParseBtn" style="white-space:nowrap;height:34px">识别填入</button>
+      <div id="qpSmartWrap" class="proxy-smart-box qp-smart-box">
+        <div class="field qp-field">
+          <div class="qp-smart-head">
+            <label class="qp-smart-lbl" for="qpPasteText">智能粘贴识别（粘贴购买的代理自动切换并填充，支持 curl 命令）</label>
+            <button class="btn small qp-parse-btn" type="button" id="qpParseBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg><span>识别填入</span></button>
           </div>
+          <textarea class="input qp-paste-input" id="qpPasteText" rows="4" dir="ltr" spellcheck="false" placeholder='粘贴购买的 IP 内容，例如：&#10;美国&#10;curl -U "user-region-us-ip-48.45.79.140:YourProxyPass" -x "isp.decodo.com:10001" "https://ip.decodo.com/json?provider=IPinfo"'></textarea>
         </div>
 
-        <div id="qpCustomInputs" style="display:grid;gap:10px" hidden>
-          <div style="display:grid;grid-template-columns:1fr 120px;gap:10px">
-            <div class="field"><label for="qpHost">代理主机 *</label><input class="input" id="qpHost" dir="ltr" spellcheck="false" placeholder="如 isp.decodo.com"></div>
-            <div class="field"><label for="qpPort">端口 *</label><input class="input" id="qpPort" type="number" min="1" max="65535" placeholder="10001"></div>
+        <div id="qpCustomInputs" class="qp-custom-grid" hidden>
+          <div class="qp-host-row">
+            <div class="field qp-field"><label class="qp-lbl" for="qpHost">代理主机 *</label><input class="input" id="qpHost" dir="ltr" spellcheck="false" placeholder="如 isp.decodo.com"></div>
+            <div class="field qp-field"><label class="qp-lbl" for="qpPort">端口 *</label><input class="input mono" id="qpPort" type="number" min="1" max="65535" placeholder="10001"></div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <div class="field"><label for="qpUser">代理账号</label><input class="input" id="qpUser" dir="ltr" spellcheck="false" placeholder="可选"></div>
-            <div class="field"><label for="qpPass">代理密码</label><input class="input" id="qpPass" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="可选"></div>
+          <div class="qp-two-col">
+            <div class="field qp-field"><label class="qp-lbl" for="qpUser">代理账号</label><input class="input" id="qpUser" dir="ltr" spellcheck="false" placeholder="可选"></div>
+            <div class="field qp-field"><label class="qp-lbl" for="qpPass">代理密码</label><input class="input" id="qpPass" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="可选"></div>
           </div>
-          <div class="field" id="qpSshKeyBox" hidden>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-              <label for="qpSshPrivateKey" style="margin:0">SSH 私钥（可选 · 与密码二选一）</label>
-              <div style="display:flex;align-items:center;gap:6px">
+          <div class="field qp-field" id="qpSshKeyBox" hidden>
+            <div class="qp-lbl-row">
+              <label class="qp-lbl" for="qpSshPrivateKey">SSH 私钥（可选 · 与密码二选一）</label>
+              <div class="qp-ssh-acts">
                 <button class="btn small" type="button" id="qpSshKeyFileBtn">从文件导入私钥</button>
                 <button class="btn small ghost" type="button" id="qpSshKeyClearBtn" hidden>清空</button>
                 <input type="file" id="qpSshKeyFile" aria-label="选择 SSH 私钥文件" hidden>
               </div>
             </div>
-            <textarea class="input mono" id="qpSshPrivateKey" rows="3" dir="ltr" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;粘贴 PEM / OpenSSH / PPK 私钥原文"></textarea>
-            <input class="input" id="qpSshPassphrase" type="password" dir="ltr" autocomplete="new-password" style="margin-top:6px" placeholder="私钥口令（Passphrase，未加密可留空）">
+            <textarea class="input mono qp-paste-input" id="qpSshPrivateKey" rows="3" dir="ltr" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;粘贴 PEM / OpenSSH / PPK 私钥原文"></textarea>
+            <input class="input" id="qpSshPassphrase" type="password" dir="ltr" autocomplete="new-password" placeholder="私钥口令（Passphrase，未加密可留空）">
           </div>
-          <div class="field"><label for="qpName">备注名称（地区标签）</label><input class="input" id="qpName" placeholder="如 美国 · 48.45.79.140"></div>
+          <div class="field qp-field"><label class="qp-lbl" for="qpName">备注名称（地区标签）</label><input class="input" id="qpName" placeholder="如 美国 · 48.45.79.140"></div>
         </div>
       </div>
 
-      <div class="field" id="qpRelayRow" hidden>
-        <label for="qpRelayMode">单条代理前置中转（可独立指定或跳过全局前置）</label>
-        <div style="display:grid;grid-template-columns:minmax(170px,220px) 1fr;gap:8px;align-items:center">
+      <div class="field qp-aux-card" id="qpRelayRow" hidden>
+        <label class="qp-lbl" for="qpRelayMode">单条代理前置中转（可独立指定或跳过全局前置）</label>
+        <div class="qp-relay-row">
           <select class="select" id="qpRelayMode">
             <option value="inherit">跟随全局前置设置</option>
             <option value="off">强制直连（跳过全局前置）</option>
@@ -185,29 +200,29 @@
           </select>
           <input class="input mono" id="qpRelayUrl" dir="ltr" spellcheck="false" placeholder="专属前置地址（如 http://127.0.0.1:7898 或 ssh://user:pass@host:22）" hidden>
         </div>
-        <select class="select" id="qpRelayNodeSelect" style="margin-top:6px" hidden>
+        <select class="select" id="qpRelayNodeSelect" hidden>
           <option value="">— 或选代理池其他节点作为前置 —</option>
         </select>
       </div>
 
-      <div class="field" id="qpRefreshUrlRow">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <label for="qpRefreshUrl" style="margin:0">刷新 URL（动态代理一键换 IP，可选）</label>
-          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;cursor:pointer">
+      <div class="field qp-aux-card" id="qpRefreshUrlRow">
+        <div class="qp-lbl-row">
+          <label class="qp-lbl" for="qpRefreshUrl">刷新 URL（动态代理一键换 IP，可选）</label>
+          <label class="qp-check-lbl">
             <input type="checkbox" id="qpAutoRefresh">
             <span>开窗前自动刷新 IP</span>
           </label>
         </div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input class="input mono" id="qpRefreshUrl" style="flex:1;min-width:0" dir="ltr" spellcheck="false" placeholder="https://api.proxy-provider.com/rotate?key=...">
-          <button class="btn small" type="button" id="qpTriggerRefreshBtn" style="white-space:nowrap">刷新 IP</button>
+        <div class="qp-refresh-row">
+          <input class="input mono" id="qpRefreshUrl" dir="ltr" spellcheck="false" placeholder="https://api.proxy-provider.com/rotate?key=...">
+          <button class="btn small qp-inline-btn" type="button" id="qpTriggerRefreshBtn">刷新 IP</button>
         </div>
       </div>
 
-      <div class="proxy-check-pill" id="qpCheckStatus" hidden></div>
+      <div class="proxy-check-pill qp-check-pill" id="qpCheckStatus" hidden></div>
     </div>
-    <div class="foot">
-      <button class="btn" type="button" id="qpTestBtn" style="margin-right:auto"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg><span>检测代理</span></button>
+    <div class="foot qp-foot">
+      <button class="btn qp-test-btn" type="button" id="qpTestBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg><span>检测代理</span></button>
       <button class="btn" data-close="quickProxyMask">取消</button>
       <button class="btn primary" id="qpConfirmBtn">确定</button>
     </div>
