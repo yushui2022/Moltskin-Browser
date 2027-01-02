@@ -1129,9 +1129,48 @@ if ($("agentInputModeSelect")) {
       }
     }
 
-    // 2) AUTO: Leica Rangefinder Dual-Phase Morph (Left organic curves <-> Right express tracks)
+    // 2) AUTO: Leica Rangefinder Dual-Phase Morph (Left: Braun Bio Halftone Dot-Field | Right: Hypersonic Express Tracks + Reticle)
     if (autoW > 0.01) {
       const splitX = Math.round(w * 0.50) + 0.5;
+      const rawCyc = (t * 0.42) % 1;
+      const inLeftPhase = rawCyc < 0.62;
+      const leftWaveNc = inLeftPhase ? _ecLerp(-0.18, 1.06, rawCyc / 0.62) : 1.35;
+
+      // Left half: exact Braun monochrome halftone biometric dot-field feeding into the center caliper
+      const lCols = 14;
+      const lRows = 6;
+      const lPadX = 14;
+      const lPadY = 9;
+      const lEndX = splitX - 7.5;
+      for (let ri = 0; ri < lRows; ri++) {
+        const nr = ri / (lRows - 1);
+        const nrEnv = 0.48 + 0.52 * Math.sin(nr * Math.PI);
+        for (let ci = 0; ci < lCols; ci++) {
+          const nc = ci / (lCols - 1);
+          const arch = Math.exp(-Math.pow((nc - 0.50) * 2.5, 2)) * (1.0 - Math.abs(nr - 0.5) * 1.4) * 8.2;
+          const drift = Math.sin(nc * 6.2 - t * 1.35 + nr * 2.4) * 2.8;
+          const baseY = _ecLerp(lPadY, h - lPadY, nr) - arch * 0.62 + drift;
+          // Gently focus trailing edge toward the 3 caliper lanes as dots meet the optical split
+          const funnel = Math.pow(nc, 2.6) * 0.24;
+          const x = _ecLerp(lPadX, lEndX, nc);
+          const y = _ecLerp(baseY, midY + (nr - 0.5) * 20, funnel);
+
+          const dWave = nc - leftWaveNc;
+          const surge = Math.exp(-dWave * dWave * 11.5);
+          const localRidge = 0.5 + 0.5 * Math.sin(nc * 7.2 + nr * 4.8 - t * 1.8);
+          const edgeEnv = Math.sin(_ecLerp(0.10, 0.94, nc) * Math.PI) * nrEnv;
+
+          const radius = 0.62 + (localRidge * 0.68 + surge * 1.38) * (0.55 + 0.45 * edgeEnv);
+          const alpha = (0.14 + localRidge * 0.26 + surge * 0.60) * (0.42 + 0.58 * edgeEnv) * autoW;
+
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = rgba(alpha);
+          ctx.fill();
+        }
+      }
+
+      // Leica rangefinder center optical caliper line + precision top/bottom graduation ticks
       ctx.strokeStyle = rgba(0.24 * autoW);
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1139,7 +1178,7 @@ if ($("agentInputModeSelect")) {
       ctx.lineTo(splitX, h - 6);
       ctx.stroke();
 
-      ctx.strokeStyle = rgba(0.45 * autoW);
+      ctx.strokeStyle = rgba(0.46 * autoW);
       ctx.beginPath();
       ctx.moveTo(splitX - 3.5, 6.5);
       ctx.lineTo(splitX + 3.5, 6.5);
@@ -1147,46 +1186,27 @@ if ($("agentInputModeSelect")) {
       ctx.lineTo(splitX + 3.5, h - 6.5);
       ctx.stroke();
 
-      const smartY = (nx, lane) => {
-        const base = midY + lane * 7.2;
-        if (nx >= 0.50) return base;
-        const distLeft = (0.50 - nx) * 2.0;
-        const env = Math.sin(distLeft * Math.PI * 0.85);
-        const wave = Math.sin(nx * 10.5 - t * 1.45 + lane * 0.75) * 7.5 * env
-          + Math.cos(nx * 5.0 + t * 0.8) * 2.2 * distLeft;
-        return base + wave;
-      };
-
+      // Right half: taut laser-straight horizontal express tracks + hypersonic monochrome velocity streaks
       for (let lane = -1; lane <= 1; lane++) {
         const isMain = lane === 0;
-        ctx.beginPath();
-        for (let x = 0; x <= splitX; x += 2) {
-          const y = smartY(x / w, lane);
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = rgba((isMain ? 0.82 : 0.24) * autoW);
-        ctx.lineWidth = isMain ? 1.7 : 1.05;
-        ctx.stroke();
-
         const ry = midY + lane * 7.2;
-        ctx.strokeStyle = rgba((isMain ? 0.26 : 0.12) * autoW);
-        ctx.lineWidth = isMain ? 1.2 : 0.95;
+        ctx.strokeStyle = rgba((isMain ? 0.24 : 0.11) * autoW);
+        ctx.lineWidth = isMain ? 1.15 : 0.95;
         ctx.beginPath();
         ctx.moveTo(splitX, ry);
         ctx.lineTo(w, ry);
         ctx.stroke();
 
-        const spd = 1.15 + Math.abs(lane) * 0.35;
+        const spd = 1.25 + Math.abs(lane) * 0.42;
         const p = (t * spd + (lane + 1) * 0.34) % 1;
         const sx1 = _ecLerp(splitX, w + 28, p);
-        const sx0 = Math.max(splitX, sx1 - (isMain ? 38 : 24));
+        const sx0 = Math.max(splitX, sx1 - (isMain ? 40 : 24));
         if (sx1 > splitX && sx0 < w) {
           const gr = ctx.createLinearGradient(sx0, ry, Math.min(w, sx1), ry);
           gr.addColorStop(0, rgba(0));
-          gr.addColorStop(1, rgba((isMain ? 0.90 : 0.45) * autoW));
+          gr.addColorStop(1, rgba((isMain ? 0.90 : 0.46) * autoW));
           ctx.strokeStyle = gr;
-          ctx.lineWidth = isMain ? 1.9 : 1.2;
+          ctx.lineWidth = isMain ? 1.95 : 1.2;
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.moveTo(sx0, ry);
@@ -1195,42 +1215,27 @@ if ($("agentInputModeSelect")) {
         }
       }
 
-      const rawCyc = (t * 0.38) % 1;
-      let nx;
-      if (rawCyc < 0.72) {
-        nx = _ecLerp(0.04, 0.50, rawCyc / 0.72);
-      } else {
-        const s = (rawCyc - 0.72) / 0.28;
-        nx = _ecLerp(0.50, 0.98, Math.pow(s, 0.72));
-      }
-      const px = nx * w;
-      const py = smartY(nx, 0);
-
-      const crossFlash = Math.exp(-Math.pow((nx - 0.50) * 28, 2));
+      // Crisp optical caliper flash right when the biometric dot surge crosses into hypersonic DOM mode
+      const crossFlash = Math.exp(-Math.pow((rawCyc - 0.62) * 18, 2));
       if (crossFlash > 0.05) {
-        ctx.strokeStyle = rgba(crossFlash * 0.75 * autoW);
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = rgba(crossFlash * 0.78 * autoW);
+        ctx.lineWidth = 1.7;
         ctx.beginPath();
-        ctx.moveTo(splitX, midY - 12);
-        ctx.lineTo(splitX, midY + 12);
+        ctx.moveTo(splitX, midY - 13);
+        ctx.lineTo(splitX, midY + 13);
         ctx.stroke();
       }
 
-      if (nx < 0.50) {
-        ctx.beginPath();
-        ctx.arc(px, py, 5.0, 0, Math.PI * 2);
-        ctx.fillStyle = rgba(0.12 * autoW);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = rgba(0.95 * autoW);
-        ctx.fill();
-      } else {
-        ctx.strokeStyle = rgba(0.88 * autoW);
+      // Phase 2: razor-sharp square targeting reticle launching out of the caliper across the right express lane
+      if (!inLeftPhase) {
+        const s = (rawCyc - 0.62) / 0.38;
+        const rx = _ecLerp(splitX + 8, w - 14, Math.pow(s, 0.74));
+        const rAlpha = Math.sin(Math.min(1, s * 1.15) * Math.PI) * 0.25 + 0.75;
+        ctx.strokeStyle = rgba(0.88 * rAlpha * autoW);
         ctx.lineWidth = 1.3;
-        ctx.strokeRect(px - 4.5, py - 4.5, 9, 9);
-        ctx.fillStyle = rgba(0.95 * autoW);
-        ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+        ctx.strokeRect(rx - 4.5, midY - 4.5, 9, 9);
+        ctx.fillStyle = rgba(0.95 * rAlpha * autoW);
+        ctx.fillRect(rx - 1.5, midY - 1.5, 3, 3);
       }
     }
 
