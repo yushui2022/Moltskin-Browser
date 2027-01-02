@@ -11,7 +11,7 @@ This document consolidates Moltskin's self-verification commands, commercial ris
 Verify your own installed `Moltskin.app` / `Moltskin.exe` in ~60 seconds using only Python 3.10+ stdlib (no Playwright or `pip install` required):
 
 ```bash
-# Auto-detect installed Moltskin Chromium, probe 42/42 C++ capabilities, run dual-profile
+# Auto-detect installed Moltskin Chromium, probe native C++ capabilities, run dual-profile
 # isolation + live Bot.SannySoft / CreepJS / BrowserScan + local API boundary checks,
 # and emit verify-report.md + verify-report.json + raw screenshots:
 python3 scripts/verify_moltskin.py
@@ -32,7 +32,7 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 | **Full Benchmark Suite** | Speedometer 3.1 (`32.90`), MotionMark 1.3.1 (`6,081.51`), JetStream 3.0 (`438.83`), 20-surface fingerprint isolation (`20/20`), 6-signal behavioral biometrics (`6/6`), CDP latency & security self-check (`12/12`) | `uv run python chromium/benchmark_fingerprint.py` | [docs/BENCHMARKS.md](BENCHMARKS.md) |
 | **External Agent Control vs. `ego-lite`** | 25-round form pipeline (`119 ms` headless / `152 ms` headed; `284 ms` / `328 ms` with `140 ms` async wait vs `~455 ms`), 4-window parallel snapshot (`12 ms`), and 10-task adversarial cross-origin & open-web CLI suite (`2–6×` smaller snapshots, intact `26,000 px` PNG, `25 ms` OOPIF click) | `python -m scripts.agent_form_bench --profile bench-eval --rounds 25` · [`scripts/agent_bench_fixture.py`](../scripts/agent_bench_fixture.py) | [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) |
 | **Public Detector Observations** | BrowserScan (`100%` Authenticity, `Bot Detection: No`), CreepJS (`0% Headless / 0% Stealth`, Worker parity), Rebrowser (`0` red / `0` yellow), Sannysoft (`31/0`), BotD (`false`), AreYouABot (`22/22` false), BrowserLeaks WebRTC (`No Leak`) | `python3 scripts/verify_moltskin.py` | [docs/fingerprint-verification-report.md](fingerprint-verification-report.md) |
-| **Chromium `159` C++ Patch Coverage** | 10 orthogonal C++ patches (`0001`–`0010`) + V8 Inspector console-preview suppression, `43/43` declared native capability probes (`42/42` on macOS & Windows), and upstream rebase pipeline | `uv run python chromium/verify_upstream.py` | [chromium/README.md](../chromium/README.md) · [chromium/fingerprint-coverage.md](../chromium/fingerprint-coverage.md) · [chromium/UPSTREAM_SLA.md](../chromium/UPSTREAM_SLA.md) |
+| **Chromium `159` C++ Patch Coverage** | 10 orthogonal C++ patches (`0001`–`0010`) + V8 Inspector console-preview suppression, 43 declared native capability probes (`42/42` on macOS, `42/42` on Windows, `40/40` on Linux), and upstream rebase pipeline | `uv run python chromium/verify_upstream.py` | [chromium/README.md](../chromium/README.md) · [chromium/fingerprint-coverage.md](../chromium/fingerprint-coverage.md) · [chromium/UPSTREAM_SLA.md](../chromium/UPSTREAM_SLA.md) |
 | **Architecture & Security Boundaries** | 3-layer separation (Core / Agent / Plugins), 23 modular FastAPI domain APIRouters, Open-Core extension loader, fail-closed OS Keychain/DPAPI secrets, and least-privilege MCP/CLI scoped token isolation | `uv run pytest -q tests/test_docs_consistency.py tests/test_ai_mcp_cli_security_hardening.py` | [docs/ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY.md](../SECURITY.md) |
 
 ---

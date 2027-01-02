@@ -2,7 +2,7 @@
 
 # Moltskin Chromium Developer Guide
 
-> **Don't want to compile Chromium from source?** If you just want the prebuilt patched Moltskin Chromium `159.0.8154.59` kernel (macOS `arm64` / Windows `x64`, SHA-256 verified), run `pip install moltskin && moltskin install` or download a desktop installer from [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases). Read on for per-profile privacy flags, local panel workflows, upstream verification, and building from source.
+> **Don't want to compile Chromium from source?** If you just want the prebuilt patched Moltskin Chromium `159.0.8154.113` kernel (macOS `arm64` / Windows `x64`, SHA-256 verified), run `pip install moltskin && moltskin install` or download a desktop installer from [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases). Read on for per-profile privacy flags, local panel workflows, upstream verification, and building from source.
 
 Both the local desktop control panel and the CLI can launch patched Moltskin Chromium builds. Every profile receives an isolated user-data directory and can independently configure Canvas 2D readback, WebGL debug renderer info, Canvas/WebGL pixel noise, AudioContext fingerprint noise, local font access, camera/microphone capture, and geolocation permissions. See [Fingerprint Coverage](fingerprint-coverage.md) for the full surface-by-surface matrix and platform caveats.
 
@@ -117,7 +117,7 @@ Authenticated proxy credentials are never written to Chromium's command line. Ea
 
 ### Native Profile Badges
 
-To prevent operating in the wrong account when many profile windows are open simultaneously, Moltskin `159.0.8154.59` provides native browser-chrome identification (`moltskin-profile-badge` capability):
+To prevent operating in the wrong account when many profile windows are open simultaneously, Moltskin `159.0.8154.113` provides native browser-chrome identification (`moltskin-profile-badge` capability):
 
 - `--moltskin-profile-label=<label>`: renders a native `MoltskinProfileChipButton` pill between the reload button and the omnibox (clicking jumps to the profile workspace);
 - `--moltskin-dock-badge=<short-label>`: overlays a high-contrast Retina pill on the macOS Dock icon (512×512) and Windows Taskbar (`ITaskbarList3::SetOverlayIcon`);

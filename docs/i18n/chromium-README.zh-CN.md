@@ -2,7 +2,7 @@
 
 # Moltskin Chromium 开发指南
 
-> **不想从源码编译？** 如果只需要预编译好的 Moltskin Chromium `159.0.8154.59` 内核（macOS `arm64` / Windows `x64`，带 SHA-256 校验），可直接运行 `pip install moltskin && moltskin install` 或从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases) 下载桌面安装包。下文介绍各指纹能力开关、本地预览、上游校验以及三端源码构建流程。
+> **不想从源码编译？** 如果只需要预编译好的 Moltskin Chromium `159.0.8154.113` 内核（macOS `arm64` / Windows `x64`，带 SHA-256 校验），可直接运行 `pip install moltskin && moltskin install` 或从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases) 下载桌面安装包。下文介绍各指纹能力开关、本地预览、上游校验以及三端源码构建流程。
 
 本地控制面板和命令行都可以启动 Chromium 开发包。每个环境都有独立的数据目录，可单独设置 Canvas 2D 读取、WebGL 显卡调试信息、Canvas/WebGL 像素噪声、AudioContext 指纹噪声、本机字体、摄像头与麦克风采集及定位权限。各项指纹面的支持状态、实测范围与平台差异见[指纹能力对照](fingerprint-coverage.zh-CN.md)。
 
@@ -117,7 +117,7 @@ Moltskin Chromium 启动时固定传入 `--moltskin-hide-webdriver`，因此即�
 
 ### 原生窗口环境标识
 
-为了在同时打开多个环境窗口时避免误操作，Moltskin `159.0.8154.59` 内核在浏览器原生 UI 中提供工具栏标签与 Dock / 任务栏徽章（能力标识 `moltskin-profile-badge`）：
+为了在同时打开多个环境窗口时避免误操作，Moltskin `159.0.8154.113` 内核在浏览器原生 UI 中提供工具栏标签与 Dock / 任务栏徽章（能力标识 `moltskin-profile-badge`）：
 
 - `--moltskin-profile-label=<名称>`：在刷新按钮与地址栏之间渲染原生 `MoltskinProfileChipButton` 胶囊，点击可切回当前环境工作台；
 - `--moltskin-dock-badge=<短标签>`：在 macOS Dock 图标（Retina 512×512 彩色药丸）与 Windows 任务栏（`ITaskbarList3::SetOverlayIcon`）叠加短标签；

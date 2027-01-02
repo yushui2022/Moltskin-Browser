@@ -8,7 +8,7 @@
 
 ## 1. 一键独立公开验证脚本（零额外依赖）
 
-无需轻信仓库截图，安装 `Moltskin.app` / `Moltskin.exe` 后，仅用 Python 3.10+ 标准库即可在 1 分钟内独立验证本机二进制、`42/42` 项 C++ 补丁、双窗口指纹/存储隔离、第三方检测站实时结果与本地 API 安全边界，并导出 `verify-report.md`、`verify-report.json` 与现场截图：
+无需轻信仓库截图，安装 `Moltskin.app` / `Moltskin.exe` 后，仅用 Python 3.10+ 标准库即可在 1 分钟内独立验证本机二进制、原生 C++ 能力探针、双窗口指纹/存储隔离、第三方检测站实时结果与本地 API 安全边界，并导出 `verify-report.md`、`verify-report.json` 与现场截图：
 
 ```bash
 # 全量独立验证（自动发现本机已安装的 Moltskin Chromium，含 SannySoft / CreepJS / BrowserScan）：
@@ -30,7 +30,7 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 | **综合基准跑分套件** | Speedometer 3.1（`32.90`）、MotionMark 1.3.1（`6,081.51`）、JetStream 3.0（`438.83`）、20 项指纹表面与主线程/Worker 一致性（`20/20`）、6 项拟人行为遥测（`6/6`）、CDP 延迟与安全自检（`12/12`） | `uv run python chromium/benchmark_fingerprint.py` | [docs/BENCHMARKS.md](../BENCHMARKS.md) |
 | **外部 Agent 操控对比（vs `ego-lite`）** | 25 轮表单链路（无头 `119 ms` / 可视 `152 ms`，含 `140 ms` 异步等待 `284 ms` / `328 ms` vs `~455 ms`）、4 窗口并发快照 `12 ms`，以及 10 题对抗式跨域与公网盲测（快照体积省 `2–6×`、`26,000 px` 整页完整拼接、跨域 OOPIF 点击 `25 ms`） | `python -m scripts.agent_form_bench --profile bench-eval --rounds 25` · [`scripts/agent_bench_fixture.py`](../../scripts/agent_bench_fixture.py) | [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](../AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) |
 | **公开指纹检测站观测** | BrowserScan（真实度 `100%`、`Bot Detection: No`）、CreepJS（`0% Headless / 0% Stealth`、Worker 一致）、Rebrowser（0 红 0 黄）、Sannysoft（`31/0`）、BotD（`false`）、AreYouABot（`22/22` 全假）、BrowserLeaks WebRTC（`No Leak`） | `python3 scripts/verify_moltskin.py` | [docs/fingerprint-verification-report.md](../fingerprint-verification-report.md) |
-| **Chromium `159` 内核补丁覆盖** | 10 组正交 C++ 子系统补丁（`0001`–`0010`）+ V8 控制台预览抑制、`43/43` 项声明原生探针（macOS 与 Windows 均达 `42/42`）与上游自动化跟进 SLA | `uv run python chromium/verify_upstream.py` | [chromium/README.md](chromium-README.zh-CN.md) · [fingerprint-coverage.zh-CN.md](fingerprint-coverage.zh-CN.md) · [UPSTREAM_SLA.md](../../chromium/UPSTREAM_SLA.md) |
+| **Chromium `159` 内核补丁覆盖** | 10 组正交 C++ 子系统补丁（`0001`–`0010`）+ V8 控制台预览抑制、声明 43 项原生探针（macOS 实装 `42/42`、Windows 实装 `42/42`、Linux 实装 `40/40`）与上游自动化跟进 SLA | `uv run python chromium/verify_upstream.py` | [chromium/README.md](chromium-README.zh-CN.md) · [fingerprint-coverage.zh-CN.md](fingerprint-coverage.zh-CN.md) · [UPSTREAM_SLA.md](../../chromium/UPSTREAM_SLA.md) |
 | **架构与安全边界** | 三层架构解耦（内核 / Agent / 插件）、23 个模块化业务域 FastAPI APIRouter、Open-Core 插件加载、Fail-Closed Keychain/DPAPI 与外部 MCP/CLI 最小权限受限令牌隔离 | `uv run pytest -q tests/test_docs_consistency.py tests/test_ai_mcp_cli_security_hardening.py` | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) · [SECURITY.md](../../SECURITY.md) |
 
 ---

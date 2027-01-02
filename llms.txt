@@ -1,6 +1,6 @@
 # Moltskin Browser
 
-> Open-source anti-detect fingerprint browser built on patched Chromium `159.0.8154.113` (`10` orthogonal C++ patches, `41/41` native capability probes) with per-profile HTTP/SOCKS5 proxy bridging, encrypted credential/2FA vault, `moltskin-browser` batch CLI, and `moltskin-mcp` server (`75` structured MCP tools) for Antigravity, Claude Code, OpenAI Codex, Cursor, and Playwright.
+> Open-source anti-detect fingerprint browser built on patched Chromium `159.0.8154.113` (`10` orthogonal C++ patches, 43 declared native capability probes; `42/42` on macOS, `42/42` on Windows, `40/40` on Linux) with per-profile HTTP/SOCKS5 proxy bridging, encrypted credential/2FA vault, `moltskin-browser` batch CLI, and `moltskin-mcp` server (`75` structured MCP tools) for Antigravity, Claude Code, OpenAI Codex, Cursor, and Playwright.
 
 ## Quick Routing for AI Coding Agents
 

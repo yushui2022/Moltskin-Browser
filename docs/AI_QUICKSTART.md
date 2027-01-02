@@ -8,7 +8,7 @@
 
 ## 0. Four Golden Rules for AI Agents
 
-1. **NEVER compile Chromium from C++ source**: Prebuilt, SHA-256-verified patched Chromium `159.0.8154.113` (`v118`, `40/40` native anti-association probes) installs in ~20 seconds via `moltskin install` (or comes bundled inside the desktop `.dmg` / `.exe`). Only kernel maintainers modifying `chromium/patches/*.patch` ever compile C++.
+1. **NEVER compile Chromium from C++ source**: Prebuilt, SHA-256-verified patched Chromium `159.0.8154.113` (`v120`, 43 declared native capability probes; `42/42` on macOS, `42/42` on Windows, `40/40` on Linux) installs in ~20 seconds via `moltskin install` (or comes bundled inside the desktop `.dmg` / `.exe`). Only kernel maintainers modifying `chromium/patches/*.patch` ever compile C++.
 2. **NEVER hijack the user's physical mouse or screen**: Do not use OS-level screenshot Computer Use for web tasks. Drive isolated Moltskin Chromium windows silently in the background via `moltskin-browser` CLI heredocs or `moltskin-mcp`.
 3. **Zero-GUI Provisioning**: Create groups, parse/bind proxies (`socks5://`, `http://`, or vendor `curl -U ... -x ...` commands), import cookies, store 2FA TOTP keys (`Base32` or `otpauth://`), and launch profiles programmatically via `moltskin-browser run`. Only call `wait_for_human(...)` when a site requires a one-time QR scan or human CAPTCHA.
 4. **Safety & Publish Redlines**:

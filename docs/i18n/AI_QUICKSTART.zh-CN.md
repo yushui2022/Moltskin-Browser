@@ -8,7 +8,7 @@
 
 ## 0. AI Agent 四条执行铁律
 
-1. **严禁从源码编译 Chromium C++ 内核**：`100 GB` 级 C++ 编译仅供修改 `chromium/patches/*.patch` 的内核维护者使用。终端用户只需执行一行 `moltskin install`，20 秒即可自动下载并校验 SHA-256 预编译好的 `159.0.8154.113`（`v118`，`40/40` 原生防关联探针）内核（若已装桌面版 `.dmg` / `.exe` 则已自带内核）。
+1. **严禁从源码编译 Chromium C++ 内核**：`100 GB` 级 C++ 编译仅供修改 `chromium/patches/*.patch` 的内核维护者使用。终端用户只需执行一行 `moltskin install`，20 秒即可自动下载并校验 SHA-256 预编译好的 `159.0.8154.113`（`v120`，声明 43 项原生能力探针；macOS 实装 `42/42`、Windows 实装 `42/42`、Linux 实装 `40/40`）内核（若已装桌面版 `.dmg` / `.exe` 则已自带内核）。
 2. **严禁抢占用户物理鼠标与屏幕**：所有网页任务一律通过 `moltskin-browser` 批处理 CLI 或 `moltskin-mcp` 在后台独立进程静默执行，禁止使用全屏截图模拟鼠标的桌面级 Computer Use。
 3. **全程零面板（Zero-GUI）自动化配置**：新建分组、解析并绑定代理（`socks5://`、`http://` 或代理商 `curl -U ... -x ...` 命令）、导入 Cookie、托管账密与 `2FA` 密钥（`Base32` 或 `otpauth://`）均可直接通过 `moltskin-browser run` 代码一步完成，不要让用户去手点面板表单。仅在遇到首次必须扫码或人工验证码时调用 `wait_for_human(...)`。
 4. **安全与发布红线**：
