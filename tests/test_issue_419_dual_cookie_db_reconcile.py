@@ -136,3 +136,61 @@ def test_reconcile_keeps_newer_legacy_cookie_and_drops_downgraded_session_cookie
 
     portable = {c["name"]: c["value"] for c in cookies._read_portable_chromium_cookies(pdir, strict=True)}
     assert portable == {"sid": "newer_legacy"}
+
+
+def test_reconcile_does_not_unlink_portable_snapshot_when_sqlite_only_has_session_rows_or_older_mtime(
+    data_dir: Path, monkeypatch
+):
+    """Issue #420: empty persistent_by_key must not wipe a valid portable snapshot unless a single
+    completely-empty SQLite DB is strictly newer than both allow_empty_after and snapshot mtime.
+    """
+    import os
+
+    monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
+    pdir = data_dir / "profile_420"
+    aes_key = _seed_dpapi_profile_key(monkeypatch, pdir)
+    now_ts = time.time()
+    now_utc = cookies._chromium_now_utc()
+
+    cookies.save_portable_chromium_cookies(
+        pdir,
+        [
+            {
+                "domain": ".example.com",
+                "path": "/",
+                "name": "auth_token",
+                "value": "keep_me_alive",
+                "expires": int(now_ts) + 86400,
+                "secure": True,
+                "httpOnly": True,
+                "sameSite": "lax",
+            }
+        ],
+    )
+    snap_path = pdir / cookies.CHROMIUM_PORTABLE_FILENAME
+    assert snap_path.is_file()
+
+    # 1. SQLite has only a session cookie (0 persistent rows) written AFTER started_ts -> must NOT delete snapshot.
+    db_path = pdir / "Default" / "Network" / "Cookies"
+    _write_cookie_db(
+        db_path,
+        aes_key,
+        [(".example.com", "tmp_sess", "s1", now_utc + 1_000_000, False)],
+    )
+    os.utime(db_path, (now_ts + 10.0, now_ts + 10.0))
+    assert cookies.reconcile_portable_snapshot_from_sqlite(pdir, allow_empty_after=now_ts - 5.0) is False
+    assert snap_path.is_file()
+    assert [c["value"] for c in cookies._read_portable_chromium_cookies(pdir, strict=True)] == ["keep_me_alive"]
+
+    # 2. Completely empty SQLite DB whose mtime is OLDER than portable snapshot -> must NOT delete snapshot.
+    _write_cookie_db(db_path, aes_key, [])
+    os.utime(snap_path, (now_ts + 20.0, now_ts + 20.0))
+    os.utime(db_path, (now_ts + 15.0, now_ts + 15.0))
+    assert cookies.reconcile_portable_snapshot_from_sqlite(pdir, allow_empty_after=now_ts - 5.0) is False
+    assert snap_path.is_file()
+
+    # 3. Single completely-empty SQLite DB strictly NEWER than both snapshot and allow_empty_after -> confirms clear.
+    os.utime(db_path, (now_ts + 30.0, now_ts + 30.0))
+    assert cookies.reconcile_portable_snapshot_from_sqlite(pdir, allow_empty_after=now_ts + 25.0) is True
+    assert not snap_path.exists()
+

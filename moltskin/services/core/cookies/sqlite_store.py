@@ -189,6 +189,7 @@ def reconcile_portable_snapshot_from_sqlite(
     persistent_by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     latest_rank_by_key: dict[tuple[str, str, str, str], tuple[int, int]] = {}
     saw_valid_table = False
+    total_sqlite_rows = 0
     newest_db_mtime = 0.0
 
     for cand in candidates:
@@ -241,6 +242,7 @@ def reconcile_portable_snapshot_from_sqlite(
                     tmp_ctx.cleanup()
         if rows is None or last_err is not None and not saw_valid_table:
             return False
+        total_sqlite_rows += len(rows)
 
         seen_in_db: set[tuple[str, str, str, str]] = set()
         for row in rows:
@@ -303,7 +305,20 @@ def reconcile_portable_snapshot_from_sqlite(
     if not saw_valid_table:
         return False
     if not persistent_by_key:
-        if allow_empty_after is None or newest_db_mtime < allow_empty_after:
+        # Never unlink an existing portable cookie snapshot merely because SQLite
+        # contains only session/CHIPS rows, has dual DB files, or predates the
+        # portable snapshot (Issue #420). Require the same strict clear invariants
+        # as confirm_empty_after_exit(): single DB, 0 total rows, and DB mtime
+        # strictly newer than both the portable snapshot and allow_empty_after.
+        snapshot = base / CHROMIUM_PORTABLE_FILENAME
+        if allow_empty_after is None or len(candidates) != 1 or total_sqlite_rows > 0:
+            return False
+        if not snapshot.is_file() or snapshot.is_symlink():
+            return False
+        try:
+            if newest_db_mtime <= max(snapshot.stat().st_mtime, allow_empty_after):
+                return False
+        except OSError:
             return False
 
     save_fn = _facade("save_portable_chromium_cookies", save_portable_chromium_cookies)
