@@ -392,6 +392,11 @@ async function loadSavedAgentThread(threadId) {
     agentState.sessionId = data.id;
     agentState.title = data.title || "新对话";
     agentState.pinnedIds = Array.isArray(data.scope_profiles) ? data.scope_profiles : [];
+    agentState.contextUsage = null;
+    if (typeof renderAgentContextRing === "function") renderAgentContextRing();
+    if (typeof window.refreshAgentContextUsage === "function") {
+      window.refreshAgentContextUsage({ silent: true });
+    }
     syncAgentModeUI();
     renderPinnedWindowChips();
     const timeline = $("agentTimeline");
@@ -537,6 +542,9 @@ function toggleSideAgent(forceOpen, opts = {}) {
     agentState.monitorHiddenByUser = false;
     renderPinnedWindowChips();
     syncRunningWindowsToMonitor();
+    if (typeof window.refreshAgentContextUsage === "function") {
+      window.refreshAgentContextUsage({ silent: true });
+    }
     if (!opts.boot && !phoneLayout.matches) setTimeout(() => $("agentInput")?.focus(), 120);
   } else {
     for (const pid of [...agentMonitorStreams.keys()]) {
@@ -1531,6 +1539,218 @@ if ($("agentInputModeSelect")) {
       </div>`;
   }
 
+  let _ctxCompactDrawerOpen = false;
+  let _ctxHoveredCat = "";
+  let _ctxFetchSeq = 0;
+
+  async function refreshAgentContextUsage({ silent = false } = {}) {
+    const seq = ++_ctxFetchSeq;
+    agentState.contextRefreshing = true;
+    if (openKind === "context" && !pop.hidden) _renderContextPopBody();
+    try {
+      const qs = new URLSearchParams();
+      if (agentState.sessionId) qs.set("session_id", agentState.sessionId);
+      if (agentState.provider && agentState.model) qs.set("model", `${agentState.provider}::${agentState.model}`);
+      const ws = typeof currentWorkspaceKey === "function" ? currentWorkspaceKey() : "";
+      if (ws) qs.set("workspace", ws);
+      const snap = await api(`/agent/context?${qs.toString()}`);
+      if (seq !== _ctxFetchSeq) return snap;
+      if (snap && typeof snap === "object") {
+        agentState.contextUsage = snap;
+        if (typeof renderAgentContextRing === "function") renderAgentContextRing();
+      }
+      return snap;
+    } catch (err) {
+      if (!silent) toast(err?.message || "刷新上下文占用失败", true);
+      return null;
+    } finally {
+      if (seq === _ctxFetchSeq) {
+        agentState.contextRefreshing = false;
+        if (openKind === "context" && !pop.hidden) _renderContextPopBody();
+      }
+    }
+  }
+  window.refreshAgentContextUsage = refreshAgentContextUsage;
+
+  async function runManualAgentCompact(instructions = "") {
+    if (agentState.contextCompacting) return;
+    if (agentState.streaming) {
+      toast("请先等待当前回复完成或停止后，再压缩上下文。", true);
+      return;
+    }
+    if (!agentState.sessionId) {
+      toast("当前尚未开始对话，暂无需压缩。");
+      return;
+    }
+    agentState.contextCompacting = true;
+    if (openKind === "context" && !pop.hidden) _renderContextPopBody();
+    try {
+      const modelVal = agentState.provider && agentState.model ? `${agentState.provider}::${agentState.model}` : "";
+      const res = await api("/agent/compact", {
+        method: "POST",
+        body: JSON.stringify({
+          session_id: agentState.sessionId,
+          instructions: String(instructions || "").trim(),
+          model: modelVal,
+        }),
+      });
+      if (res?.context_usage) {
+        agentState.contextUsage = res.context_usage;
+        if (typeof renderAgentContextRing === "function") renderAgentContextRing();
+      }
+      if (res?.compacted) {
+        _ctxCompactDrawerOpen = false;
+        const saved = Number(res.saved_tokens) || 0;
+        const pct = Number(res.saved_percent) || 0;
+        toast(saved > 0 ? `上下文已压缩：释放 ${formatAgentTokenCount(saved)} tokens（-${pct}%）` : "上下文已完成整理与压缩");
+      } else {
+        toast(res?.reason || "当前对话内容较少，暂无需压缩");
+      }
+    } catch (err) {
+      toast(err?.message || "上下文压缩失败", true);
+    } finally {
+      agentState.contextCompacting = false;
+      if (openKind === "context" && !pop.hidden) _renderContextPopBody();
+    }
+  }
+
+  function buildContextPopoverHtml() {
+    const snap = agentState.contextUsage;
+    const used = Math.max(0, Number(snap?.used_tokens) || 0);
+    const maxTok = Math.max(1, Number(snap?.max_tokens) || 128000);
+    const pct = typeof snap?.percent_used === "number" ? snap.percent_used : (used / maxTok) * 100;
+    const rem = Math.max(0, Number(snap?.remaining_tokens ?? (maxTok - used)));
+    const sections = Array.isArray(snap?.sections) ? snap.sections.filter((s) => Number(s.tokens) > 0) : [];
+    const cmp = snap?.compaction || {};
+    const cacheRead = Math.max(0, Number(snap?.cache_read_tokens) || 0);
+    const cacheHitPct = Math.round(Math.max(0, Number(snap?.cache_hit_rate) || 0) * 100);
+    const tone = used <= 0 ? "unused" : (pct >= 95 ? "critical" : (pct >= 80 ? "warning" : "normal"));
+
+    let statusPill = "";
+    if (cmp.rolled_up_groups > 0) {
+      statusPill = `<span class="ag-ctx-pill is-compacted">已自动归档 ${esc(cmp.rolled_up_groups)} 轮</span>`;
+    } else if (cmp.folded_tool_outputs > 0) {
+      statusPill = `<span class="ag-ctx-pill is-compacted">已折叠 ${esc(cmp.folded_tool_outputs)} 处快照</span>`;
+    } else if (cmp.manual_compact_count > 0) {
+      statusPill = `<span class="ag-ctx-pill is-compacted">已压缩 ${esc(cmp.manual_compact_count)} 次</span>`;
+    } else if (snap && snap.source === "estimated") {
+      statusPill = `<span class="ag-ctx-pill">实时估算</span>`;
+    }
+
+    const barHtml = sections.length > 0
+      ? sections.map((s) => {
+          const wPct = Math.min(100, Math.max(1.2, (Number(s.tokens) / maxTok) * 100));
+          const dimmed = _ctxHoveredCat && _ctxHoveredCat !== s.key ? " is-dim" : "";
+          const tip = `${s.label}：${formatAgentTokenCount(s.tokens)} tokens（占已用 ${s.percent}%）`;
+          return `<span class="ag-ctx-seg${dimmed}" data-cat="${esc(s.key)}" style="width:${wPct.toFixed(2)}%" title="${esc(tip)}"></span>`;
+        }).join("")
+      : `<span class="ag-ctx-seg is-empty" style="width:${Math.min(100, pct).toFixed(2)}%"></span>`;
+
+    const rowsHtml = sections.length > 0
+      ? sections.map((s) => {
+          const hoverCls = _ctxHoveredCat === s.key ? " is-hover" : "";
+          const detailHtml = s.detail ? `<span class="ag-ctx-row-det">${esc(s.detail)}</span>` : "";
+          return `
+            <div class="ag-ctx-row${hoverCls}" data-cat="${esc(s.key)}">
+              <span class="ag-ctx-swatch" data-cat="${esc(s.key)}" aria-hidden="true"></span>
+              <span class="ag-ctx-row-lbl">${esc(s.label)}</span>
+              ${detailHtml}
+              <span class="ag-ctx-row-pct">${esc(s.percent)}%</span>
+              <span class="ag-ctx-row-tok">${esc(formatAgentTokenCount(s.tokens))}</span>
+            </div>`;
+        }).join("")
+      : `<div class="ag-ctx-empty">${agentState.contextRefreshing ? "正在计算当前上下文占用…" : "发送消息后将展示实时构成"}</div>`;
+
+    const cacheHtml = cacheRead > 0 && cacheHitPct >= 5
+      ? `<div class="ag-ctx-cache">
+           <span class="ag-ctx-cache-k">KV 缓存命中 ${esc(cacheHitPct)}%</span>
+           <span class="ag-ctx-cache-v">复用 ${esc(formatAgentTokenCount(cacheRead))} tokens</span>
+         </div>`
+      : "";
+
+    const compactHint = cmp.last_saved_tokens > 0
+      ? `上次压缩释放 ${formatAgentTokenCount(cmp.last_saved_tokens)}`
+      : (cmp.auto_compacted ? "自动压缩已触发保护" : `自动压缩 · 软上限 ${formatAgentTokenCount(cmp.soft_budget_tokens || 40000)}`);
+
+    const canCompact = Boolean(agentState.sessionId) && Number(snap?.message_count || 0) >= 3 && !agentState.streaming && !agentState.contextCompacting;
+
+    return `
+      <div class="ag-ctx-card" id="agentContextCard" data-tone="${esc(tone)}">
+        <div class="ag-rs-head">
+          <div class="ag-rs-readout">
+            <strong class="ag-rs-title">上下文占用</strong>
+            ${statusPill}
+          </div>
+          <div class="ag-ctx-head-r">
+            <button type="button" class="ag-ctx-ico-btn${agentState.contextRefreshing ? " is-spin" : ""}" data-ctx-refresh="1" title="刷新上下文占用" aria-label="刷新上下文占用" ${agentState.contextRefreshing ? "disabled" : ""}>
+              <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>
+            </button>
+            <span class="ag-ctx-pct-badge" data-tone="${esc(tone)}">${pct.toFixed(1)}%</span>
+          </div>
+        </div>
+
+        <div class="ag-ctx-summary">
+          <span class="ag-ctx-tok-main">${esc(formatAgentTokenCount(used))} / ${esc(formatAgentTokenCount(maxTok))} tokens</span>
+          <span class="ag-ctx-tok-rem">剩余 ${esc(formatAgentTokenCount(rem))}</span>
+        </div>
+
+        ${cacheHtml}
+
+        <div class="ag-ctx-bar" id="agentCtxBar">${barHtml}</div>
+
+        <div class="ag-ctx-list" id="agentCtxList">${rowsHtml}</div>
+
+        <div class="ag-ec-div" aria-hidden="true"></div>
+
+        <div class="ag-ctx-compact">
+          <div class="ag-ctx-compact-row">
+            <span class="ag-ctx-compact-hint">${esc(compactHint)}</span>
+            <div class="ag-ctx-compact-acts">
+              <button type="button" class="ag-ctx-ico-btn" data-ctx-compact-toggle="1" title="填写压缩保留要点" aria-label="展开压缩选项" aria-expanded="${_ctxCompactDrawerOpen}">
+                <svg class="i ag-ctx-toggle-chev${_ctxCompactDrawerOpen ? " is-open" : ""}" aria-hidden="true"><use href="#i-chev"/></svg>
+              </button>
+              <button type="button" class="ag-ctx-compact-btn" data-ctx-compact-run="1" ${canCompact ? "" : "disabled"}>
+                ${agentState.contextCompacting ? "压缩中…" : "压缩上下文"}
+              </button>
+            </div>
+          </div>
+          <div class="ag-ctx-compact-extra"${_ctxCompactDrawerOpen ? "" : " hidden"}>
+            <input type="text" class="ag-ctx-compact-input" id="agentCtxCompactInput" placeholder="可选：优先保留的要点（如窗口 #1 状态）" maxlength="300" autocomplete="off">
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function _renderContextPopBody() {
+    if (pop.hidden || openKind !== "context") return;
+    const prevVal = $("agentCtxCompactInput")?.value || "";
+    const wasFocused = document.activeElement && document.activeElement.id === "agentCtxCompactInput";
+    pop.innerHTML = buildContextPopoverHtml();
+    const inp = $("agentCtxCompactInput");
+    if (inp && prevVal) inp.value = prevVal;
+    if (inp && wasFocused) inp.focus();
+  }
+
+  function _applyContextHover(cat) {
+    _ctxHoveredCat = cat || "";
+    const bar = $("agentCtxBar");
+    const list = $("agentCtxList");
+    if (bar) {
+      bar.querySelectorAll(".ag-ctx-seg[data-cat]").forEach((el) => {
+        el.classList.toggle("is-dim", Boolean(_ctxHoveredCat) && el.dataset.cat !== _ctxHoveredCat);
+      });
+    }
+    if (list) {
+      list.querySelectorAll(".ag-ctx-row[data-cat]").forEach((el) => {
+        el.classList.toggle("is-hover", Boolean(_ctxHoveredCat) && el.dataset.cat === _ctxHoveredCat);
+      });
+    }
+  }
+
+  window._syncAgentContextPop = () => {
+    if (!pop.hidden && openKind === "context") _renderContextPopBody();
+  };
+
   function openComposerPop(kind, triggerBtn) {
     if (kind === "inputMode" || kind === "execMode") kind = "execControl";
     if (openKind === kind && !pop.hidden) {
@@ -1539,11 +1759,15 @@ if ($("agentInputModeSelect")) {
     }
     _stopReasoningAnim();
     _stopExecControlAnim();
+    _ctxHoveredCat = "";
     openKind = kind;
     box.querySelectorAll("[data-cpop]").forEach((b) => b.setAttribute("aria-expanded", String(b === triggerBtn)));
     pop.dataset.kind = kind;
     if (kind === "model") {
       pop.innerHTML = buildModelMenuHtml();
+    } else if (kind === "context") {
+      pop.innerHTML = buildContextPopoverHtml();
+      refreshAgentContextUsage({ silent: true });
     } else if (kind === "execControl") {
       pop.innerHTML = buildExecControlHtml();
     } else if (kind === "reasoning") {
@@ -1560,7 +1784,7 @@ if ($("agentInputModeSelect")) {
     const boxRect = box.getBoundingClientRect();
     const btnRect = triggerBtn.getBoundingClientRect();
     const popW = pop.offsetWidth || 274;
-    if (kind === "model") {
+    if (kind === "model" || kind === "context") {
       pop.style.left = "8px";
       pop.style.right = "auto";
     } else {
@@ -1639,6 +1863,44 @@ if ($("agentInputModeSelect")) {
       updateReasoningPopoverVisual("auto");
       window.saveAgentReasoningEffort?.("auto", { silent: true });
       return;
+    }
+    const ctxRefreshBtn = e.target.closest("[data-ctx-refresh]");
+    if (ctxRefreshBtn) {
+      e.stopPropagation();
+      refreshAgentContextUsage({ silent: false });
+      return;
+    }
+    const ctxToggleBtn = e.target.closest("[data-ctx-compact-toggle]");
+    if (ctxToggleBtn) {
+      e.stopPropagation();
+      _ctxCompactDrawerOpen = !_ctxCompactDrawerOpen;
+      _renderContextPopBody();
+      if (_ctxCompactDrawerOpen) setTimeout(() => $("agentCtxCompactInput")?.focus(), 20);
+      return;
+    }
+    const ctxCompactBtn = e.target.closest("[data-ctx-compact-run]");
+    if (ctxCompactBtn) {
+      e.stopPropagation();
+      const instr = $("agentCtxCompactInput")?.value || "";
+      runManualAgentCompact(instr);
+      return;
+    }
+  });
+
+  pop.addEventListener("pointerover", (e) => {
+    if (openKind !== "context") return;
+    const item = e.target.closest("[data-cat]");
+    if (item && item.dataset.cat !== _ctxHoveredCat) {
+      _applyContextHover(item.dataset.cat);
+    }
+  });
+  pop.addEventListener("pointerleave", () => {
+    if (openKind === "context" && _ctxHoveredCat) _applyContextHover("");
+  });
+  pop.addEventListener("keydown", (e) => {
+    if (e.target && e.target.id === "agentCtxCompactInput" && e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      runManualAgentCompact(e.target.value || "");
     }
   });
 
@@ -1915,6 +2177,9 @@ $("agentModelSelect").onchange = async (e) => {
   try {
     const cfg = await api("/agent/config", { method: "PUT", body: JSON.stringify({ model: rawVal }) });
     applyAgentConfigPayload(cfg);
+    if (typeof window.refreshAgentContextUsage === "function") {
+      window.refreshAgentContextUsage({ silent: true });
+    }
   } catch (err) {
     agentState.provider = prevProvider;
     agentState.model = prevModel;
@@ -2144,6 +2409,11 @@ $("agentResetBtn").onclick = async () => {
   agentState.pinnedIds = [];
   agentState.attachedEndpoints = [];
   agentState.attachedMedia = [];
+  agentState.contextUsage = null;
+  if (typeof renderAgentContextRing === "function") renderAgentContextRing();
+  if (typeof window.refreshAgentContextUsage === "function") {
+    window.refreshAgentContextUsage({ silent: true });
+  }
   if (typeof renderPinnedWindowChips === "function") renderPinnedWindowChips();
   agentState.windowFrames.clear();
   agentState.activeMonitorPid = "";

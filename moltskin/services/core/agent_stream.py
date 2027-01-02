@@ -694,10 +694,12 @@ def _stream_anthropic_messages(
     seeded_tool_args: set[int] = set()
     usage_in = 0
     usage_out = 0
+    cache_read = 0
+    cache_write = 0
     non_sse_lines: list[str] = []
 
     def _consume_anthropic_json(body_obj: Any) -> Iterator[dict[str, Any]]:
-        nonlocal usage_in, usage_out
+        nonlocal usage_in, usage_out, cache_read, cache_write
         err_msg = _extract_api_error_message(body_obj)
         if err_msg:
             raise AgentError(f"{provider_name} API 错误：{err_msg}")
@@ -709,6 +711,10 @@ def _stream_anthropic_messages(
                 usage_in = int(u["input_tokens"])
             if u.get("output_tokens"):
                 usage_out = int(u["output_tokens"])
+            if u.get("cache_read_input_tokens"):
+                cache_read = _safe_int(u["cache_read_input_tokens"], cache_read)
+            if u.get("cache_creation_input_tokens"):
+                cache_write = _safe_int(u["cache_creation_input_tokens"], cache_write)
         for idx, cb in enumerate(body_obj.get("content") or []):
             if not isinstance(cb, dict):
                 continue
@@ -739,6 +745,8 @@ def _stream_anthropic_messages(
         seeded_tool_args.clear()
         usage_in = 0
         usage_out = 0
+        cache_read = 0
+        cache_write = 0
         non_sse_lines.clear()
         last_status = 0
         retry_after_sec = 0.0
@@ -810,6 +818,10 @@ def _stream_anthropic_messages(
                                         u = (chunk.get("message") or {}).get("usage") or {}
                                         if u.get("input_tokens"):
                                             usage_in = _safe_int(u["input_tokens"], usage_in)
+                                        if u.get("cache_read_input_tokens"):
+                                            cache_read = _safe_int(u["cache_read_input_tokens"], cache_read)
+                                        if u.get("cache_creation_input_tokens"):
+                                            cache_write = _safe_int(u["cache_creation_input_tokens"], cache_write)
                                     elif ev_type == "message_delta":
                                         u = chunk.get("usage") or {}
                                         if u.get("output_tokens"):
@@ -928,15 +940,25 @@ def _stream_anthropic_messages(
     }
     if tool_calls_out:
         assistant_msg["tool_calls"] = tool_calls_out
+    anth_total_in = usage_in + cache_read + cache_write
     record_token_usage(
         provider_name,
         model,
-        usage_in or _estimate_tokens(payload["messages"]),
+        anth_total_in or _estimate_tokens(payload["messages"]),
         usage_out or _estimate_tokens(assistant_msg),
     )
     if tool_calls_out:
         context.attach(assistant_msg, source, tool_map)
-    yield {"type": "_assistant_done", "message": assistant_msg}
+    yield {
+        "type": "_assistant_done",
+        "message": assistant_msg,
+        "usage": {
+            "input_tokens": anth_total_in,
+            "output_tokens": usage_out,
+            "cache_read_tokens": cache_read,
+            "cache_write_tokens": cache_write,
+        },
+    }
 
 
 def stream_deepseek_completion(
@@ -1009,11 +1031,13 @@ def stream_deepseek_completion(
     last_tool_slot: int | None = None
     usage_in = 0
     usage_out = 0
+    cache_read = 0
+    cache_write = 0
     finish_reason = ""
     non_sse_lines: list[str] = []
 
     def _consume_openai_chunk(chunk: Any) -> Iterator[dict[str, Any]]:
-        nonlocal usage_in, usage_out, last_tool_slot, finish_reason
+        nonlocal usage_in, usage_out, cache_read, cache_write, last_tool_slot, finish_reason
         err_msg = _extract_api_error_message(chunk)
         if err_msg:
             raise AgentError(f"{prov_name} 接口返回错误：{err_msg}")
@@ -1025,6 +1049,16 @@ def stream_deepseek_completion(
                 usage_in = _safe_int(u["prompt_tokens"], usage_in)
             if u.get("completion_tokens") is not None:
                 usage_out = _safe_int(u["completion_tokens"], usage_out)
+            if u.get("prompt_cache_hit_tokens") is not None:
+                cache_read = _safe_int(u["prompt_cache_hit_tokens"], cache_read)
+            pdet = u.get("prompt_tokens_details")
+            if isinstance(pdet, dict):
+                if pdet.get("cached_tokens") is not None:
+                    cache_read = _safe_int(pdet["cached_tokens"], cache_read)
+                if pdet.get("cache_creation_tokens") is not None:
+                    cache_write = _safe_int(pdet["cache_creation_tokens"], cache_write)
+            if u.get("cache_creation_input_tokens") is not None:
+                cache_write = _safe_int(u["cache_creation_input_tokens"], cache_write)
         choices = chunk.get("choices") or []
         if not choices or not isinstance(choices[0], dict):
             return
@@ -1161,6 +1195,8 @@ def stream_deepseek_completion(
         last_tool_slot = None
         usage_in = 0
         usage_out = 0
+        cache_read = 0
+        cache_write = 0
         finish_reason = ""
         non_sse_lines.clear()
         last_status = 0
@@ -1459,5 +1495,14 @@ def stream_deepseek_completion(
         reasoning_parts,
         thinking_enabled=deepseek_thinking_enabled,
     )
-    yield {"type": "_assistant_done", "message": assistant_msg}
+    yield {
+        "type": "_assistant_done",
+        "message": assistant_msg,
+        "usage": {
+            "input_tokens": usage_in,
+            "output_tokens": usage_out,
+            "cache_read_tokens": cache_read,
+            "cache_write_tokens": cache_write,
+        },
+    }
 

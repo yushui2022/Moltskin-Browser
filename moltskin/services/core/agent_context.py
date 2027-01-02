@@ -14,12 +14,46 @@ from .agent_memory import (
 )
 from .agent_tool_context import LIVE_FIELDS
 from .agent_tools.common import _hook
+from .agent_usage import _estimate_tokens, _strip_base64_for_estimate
 
 _MAX_LIVE_REPLAY_TAIL_MSGS = 16
 _MAX_SCOPED_MSGS_BEFORE_ROLLUP = 56
 _ROLLUP_KEEP_TAIL_MSGS = 28
 _SOFT_CHAR_BUDGET = 120_000
 _HARD_CHAR_TARGET = 92_000
+
+
+def resolve_model_context_window(provider: str = "", model: str = "") -> int:
+    """Return known context window size (tokens) for common LLM models, defaulting to 128K."""
+    leaf = (model or "").strip().lower().rsplit("/", 1)[-1]
+    prov = (provider or "").strip().lower()
+    if not leaf:
+        return 200_000 if prov == "anthropic" else (1_000_000 if prov == "gemini" else 128_000)
+    if leaf.startswith(("gemini-1.5", "gemini-2", "gemini-3")):
+        return 1_000_000
+    if leaf.startswith("gpt-4.1"):
+        return 1_000_000
+    if leaf.startswith(("gpt-5", "gpt-6")):
+        return 400_000
+    if leaf.startswith(("o1", "o3", "o4")):
+        return 200_000
+    if leaf.startswith("claude-"):
+        return 200_000
+    if leaf.startswith(("kimi-k2.5", "kimi-k2-5", "kimi-k3", "moonshot-v1-256k")):
+        return 256_000
+    if leaf.startswith(("doubao-seed", "doubao-1-5", "doubao-1.5")):
+        return 256_000
+    if leaf.startswith("grok-4"):
+        return 256_000
+    if leaf.startswith(("glm-5", "glm-4.5", "glm-4.6", "glm-4.7")):
+        return 200_000
+    if leaf.startswith(("deepseek-", "gpt-4o", "qwen", "kimi", "moonshot", "grok-3", "glm-")):
+        return 128_000
+    if prov == "anthropic":
+        return 200_000
+    if prov == "gemini":
+        return 1_000_000
+    return 128_000
 
 
 def _estimate_message_chars(msg: dict[str, Any]) -> int:
@@ -97,7 +131,10 @@ def _append_summary_to_user_msg(user_msg: dict[str, Any], summary: str) -> dict[
     return out
 
 
-def _rollup_long_conversation(compacted: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _rollup_long_conversation(
+    compacted: list[dict[str, Any]],
+    meta: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """Keep system + anchor user prompt + recent atomic groups within safe message & char budgets."""
     if len(compacted) <= 2:
         return compacted
@@ -126,6 +163,10 @@ def _rollup_long_conversation(compacted: list[dict[str, Any]]) -> list[dict[str,
     drop_count = len(groups) - len(kept_tail_groups)
     if drop_count <= 0:
         return compacted
+
+    if meta is not None:
+        meta["rolled_up_groups"] = int(meta.get("rolled_up_groups") or 0) + drop_count
+        meta["auto_compacted"] = True
 
     dropped_groups = groups[:drop_count]
     tail_starts_with_user = bool(kept_tail_groups and kept_tail_groups[0][0].get("role") == "user")
@@ -200,10 +241,21 @@ def build_scoped_llm_messages(
     workspace: str = "",
     attached_endpoints: list[dict[str, Any]] | None = None,
     cached_system_msg: dict[str, Any] | None = None,
+    compaction_meta: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Construct LLM messages with dynamic per-window memory injection, stale snapshot compaction & token budgeting."""
+    meta = compaction_meta if compaction_meta is not None else {}
+    meta.setdefault("folded_tool_outputs", 0)
+    meta.setdefault("rolled_up_groups", 0)
+    meta.setdefault("auto_compacted", False)
+
     if cached_system_msg is not None:
         system_msg = cached_system_msg
+        if "system_base_chars" not in meta and "memory_chars" not in meta:
+            sys_txt = str(system_msg.get("content") or "")
+            base_len = min(len(sys_txt), len(BASE_SYSTEM_PROMPT) + 600)
+            meta["system_base_chars"] = base_len
+            meta["memory_chars"] = max(0, len(sys_txt) - base_len)
     else:
         relevant_ids: list[str] = []
         for pid in [*pinned_profile_ids, *sorted(touched_profile_ids)]:
@@ -231,16 +283,20 @@ def build_scoped_llm_messages(
                         break
 
         ctx_blocks: list[str] = [BASE_SYSTEM_PROMPT]
+        base_chars = len(BASE_SYSTEM_PROMPT)
+        memory_chars = 0
         try:
             from . import agent_skills
 
             skill_index = agent_skills.index_prompt()
             if skill_index:
                 ctx_blocks.append(skill_index)
+                memory_chars += len(skill_index)
             ws_hint = agent_skills.workspace_hint(workspace)
             if ws_hint:
                 ctx_blocks.append(ws_hint)
-            ctx_blocks.append(
+                memory_chars += len(ws_hint)
+            global_block = (
                 "## 全局能力说明\n"
                 "- 你默认掌握 Moltskin 全部业务模块（基础指纹窗口、社媒运营、跨境电商、AI 网页）的能力，无需用户手动切换或拖入模块即可直接调度。\n"
                 "- 如果是通过 `run_browser_steps` 手动读取或自行整理的数据，且用户需要表格 / Excel / CSV / JSON 导出，**务必调用 `export_data_table(title, rows)` 生成一键导出卡片**，绝不要回复「无法生成 .xlsx」。\n"
@@ -248,6 +304,8 @@ def build_scoped_llm_messages(
                 "- 当需要直接查看浏览器页面上的图片、海报、图表、二维码或视觉排版时，可调用 `screenshot_page`；在支持视觉的模型下，截取的窗口实时画面会自动以多模态图片送达模型供你直接看图分析。\n"
                 "- 当用户要求排查定时任务失败原因、窗口启动/代理报错或近期操作记录时，可调用 `read_activity_logs` 读取脱敏后的完整操作日志；创建或修改定时任务时可通过 `retry_max_attempts` 与 `retry_delay_minutes` 配置失败自动重试。"
             )
+            ctx_blocks.append(global_block)
+            base_chars += len(global_block)
         except Exception:  # noqa: BLE001 - skill catalog must never break chat
             pass
 
@@ -274,7 +332,9 @@ def build_scoped_llm_messages(
                         f"- 序号 #{p['seq']} `{p['id']}` 「{p['name']}」 ({p['social_platform'] or 'web'} {p['account_username']} · 状态:{p['status']}{_format_tabs_suffix(pid)})"
                     )
             if pinned_labels:
-                ctx_blocks.append("## 当前用户在输入框显式绑定（@Pin）的目标窗口\n" + "\n".join(pinned_labels))
+                blk = "## 当前用户在输入框显式绑定（@Pin）的目标窗口\n" + "\n".join(pinned_labels)
+                ctx_blocks.append(blk)
+                memory_chars += len(blk)
         else:
             running_lines: list[str] = []
             stopped_lines: list[str] = []
@@ -298,15 +358,19 @@ def build_scoped_llm_messages(
                     acct = f" {p['account_username']}" if p.get("account_username") else ""
                     stopped_lines.append(f"- #{p['seq']} `{pid}` 「{p['name']}」 ({plat_desc}{acct} · 未启动)")
             if running_lines:
-                ctx_blocks.append(
+                blk = (
                     "## 当前已在运行中的浏览器窗口（操作对应平台时优先直接复用，严禁重复新建或再开第二个窗口）\n"
                     + "\n".join(running_lines)
                 )
+                ctx_blocks.append(blk)
+                memory_chars += len(blk)
             if stopped_lines:
-                ctx_blocks.append(
+                blk = (
                     "## 已有浏览器窗口速览（复用已有窗口优先于新建；详细搜索可调用 list_profiles）\n"
                     + "\n".join(stopped_lines)
                 )
+                ctx_blocks.append(blk)
+                memory_chars += len(blk)
 
         mem_lines: list[str] = []
         for pid in relevant_ids:
@@ -339,13 +403,19 @@ def build_scoped_llm_messages(
             mem_lines.append("\n".join(parts))
 
         if mem_lines:
-            ctx_blocks.append("## 各浏览器窗口独立记忆上下文（严格按窗口隔离，请勿跨窗口混用人设）\n" + "\n\n".join(mem_lines))
+            blk = "## 各浏览器窗口独立记忆上下文（严格按窗口隔离，请勿跨窗口混用人设）\n" + "\n\n".join(mem_lines)
+            ctx_blocks.append(blk)
+            memory_chars += len(blk)
 
         # Last, so the minute-level value never invalidates the cached prefix above it.
         now = datetime.now().astimezone()
-        ctx_blocks.append(f"## 当前本机时间\n{now:%Y-%m-%d %H:%M}（周{'一二三四五六日'[now.weekday()]}）")
+        time_blk = f"## 当前本机时间\n{now:%Y-%m-%d %H:%M}（周{'一二三四五六日'[now.weekday()]}）"
+        ctx_blocks.append(time_blk)
+        base_chars += len(time_blk)
 
         system_msg = {"role": "system", "content": "\n\n".join(ctx_blocks)}
+        meta["system_base_chars"] = base_chars
+        meta["memory_chars"] = memory_chars
 
     # Ensure strict OpenAI/DeepSeek invariant: every assistant `tool_calls` is immediately
     # followed by 1-to-1 matching `role: "tool"` messages (self-healing races, aborts, or restarts).
@@ -401,11 +471,15 @@ def build_scoped_llm_messages(
                                 page["text_excerpt"] = str(excerpt)[:260]
                             modified = True
                         if modified:
+                            meta["folded_tool_outputs"] += 1
+                            meta["auto_compacted"] = True
                             compacted.append({**base_msg, "content": json.dumps(data, ensure_ascii=False)})
                             continue
                 except Exception:  # noqa: BLE001
                     pass
             elif len(content_raw) > 4000:
+                meta["folded_tool_outputs"] += 1
+                meta["auto_compacted"] = True
                 compacted.append({**base_msg, "content": content_raw[:1600] + f"\n…(历史工具输出已折叠，原长 {len(content_raw)} 字符)"})
                 continue
         compacted.append(base_msg)
@@ -423,14 +497,240 @@ def build_scoped_llm_messages(
             if m.get("role") == "tool" and isinstance(c, str) and len(c) > 1200:
                 trimmed = c[:900] + f"\n…(按上下文预算折叠，原长 {len(c)} 字符)"
                 total_chars -= len(c) - len(trimmed)
+                meta["folded_tool_outputs"] += 1
+                meta["auto_compacted"] = True
                 compacted[i] = {**m, "content": trimmed}
 
     # Hard rolling-window compaction for 50–1000+ round turns: guarantees both message count and
     # serialized request size remain strictly bounded so neither local models nor WebViews OOM.
     if len(compacted) > _MAX_SCOPED_MSGS_BEFORE_ROLLUP or total_chars > _SOFT_CHAR_BUDGET:
-        compacted = _rollup_long_conversation(compacted)
+        compacted = _rollup_long_conversation(compacted, meta=meta)
 
     return compacted
+
+
+def _allocate_largest_remainder(weights: list[int], total: int) -> list[int]:
+    """Scale non-negative integer weights proportionally so they sum cleanly to *total*."""
+    n = len(weights)
+    if n == 0 or total <= 0:
+        return [0] * n
+    w_sum = sum(weights)
+    if w_sum <= 0:
+        return [0] * n
+    exact = [(w / w_sum) * total for w in weights]
+    floors = [int(v) for v in exact]
+    rem = total - sum(floors)
+    order = sorted(range(n), key=lambda i: (-(exact[i] - floors[i]), i))
+    for i in order[: max(0, rem)]:
+        floors[i] += 1
+    return floors
+
+
+def compute_context_usage_snapshot(
+    scoped_messages: list[dict[str, Any]],
+    *,
+    tools: list[dict[str, Any]] | None = None,
+    provider: str = "",
+    model: str = "",
+    provider_usage: dict[str, Any] | None = None,
+    compaction_meta: dict[str, Any] | None = None,
+    manual_compact_count: int = 0,
+    last_compact_saved_tokens: int = 0,
+) -> dict[str, Any]:
+    """Compute real-time context window utilization and per-category token breakdown."""
+    meta = compaction_meta or {}
+    tool_list = list(tools or [])
+    max_tokens = resolve_model_context_window(provider, model)
+
+    # 1) Split system prompt accurately into base system instructions vs window directory/memory/skills.
+    sys_msg = next((m for m in scoped_messages if m.get("role") == "system"), None)
+    sys_total_toks = _estimate_tokens(sys_msg.get("content", "")) if sys_msg else 0
+    base_chars = int(meta.get("system_base_chars") or 0)
+    mem_chars = int(meta.get("memory_chars") or 0)
+    if sys_total_toks > 0 and (base_chars + mem_chars) > 0:
+        sys_parts = _allocate_largest_remainder([base_chars, mem_chars], sys_total_toks)
+        sys_base_toks, mem_skills_toks = sys_parts[0], sys_parts[1]
+    else:
+        sys_base_toks, mem_skills_toks = sys_total_toks, 0
+
+    # 2) Tool schema definitions
+    tools_toks = _estimate_tokens(tool_list) if tool_list else 0
+
+    # 3) Walk conversation messages: separate loaded skill playbooks, tool results, user/assistant text, and images.
+    tool_result_toks = 0
+    convo_toks = 0
+    attachment_toks = 0
+    tool_msg_count = 0
+    image_count = 0
+
+    for msg in scoped_messages:
+        role = msg.get("role")
+        if role == "system":
+            continue
+        cleaned, img_toks = _strip_base64_for_estimate(msg)
+        if img_toks > 0:
+            attachment_toks += img_toks
+            image_count += max(1, img_toks // 800)
+        # Estimate text/JSON tokens excluding already-counted base64 image payloads.
+        raw_content = cleaned.get("content") if isinstance(cleaned, dict) else ""
+        msg_toks = _estimate_tokens(cleaned) - img_toks
+        msg_toks = max(0, msg_toks)
+        if role == "tool":
+            tool_msg_count += 1
+            if isinstance(raw_content, str) and '"playbook"' in raw_content and '"found": true' in raw_content:
+                mem_skills_toks += msg_toks
+            else:
+                tool_result_toks += msg_toks
+        else:
+            convo_toks += msg_toks
+            if isinstance(msg.get("attachments"), list) and img_toks == 0:
+                img_att = sum(1 for a in msg["attachments"] if isinstance(a, dict) and a.get("kind") == "image")
+                if img_att > 0:
+                    attachment_toks += img_att * 800
+                    image_count += img_att
+
+    folded_count = int(meta.get("folded_tool_outputs") or 0)
+    rolled_up = int(meta.get("rolled_up_groups") or 0)
+    auto_compacted = bool(meta.get("auto_compacted") or folded_count > 0 or rolled_up > 0)
+
+    raw_cats = [
+        {
+            "key": "system_prompt",
+            "label": "系统指令",
+            "tokens": sys_base_toks,
+            "detail": "",
+        },
+        {
+            "key": "tools",
+            "label": "工具定义",
+            "tokens": tools_toks,
+            "detail": f"{len(tool_list)} 个工具" if tool_list else "",
+        },
+        {
+            "key": "memory_skills",
+            "label": "窗口记忆与技能",
+            "tokens": mem_skills_toks,
+            "detail": "",
+        },
+        {
+            "key": "tool_results",
+            "label": "网页快照与工具输出",
+            "tokens": tool_result_toks,
+            "detail": f"已折叠 {folded_count} 处" if folded_count > 0 else (f"{tool_msg_count} 条输出" if tool_msg_count > 0 else ""),
+        },
+        {
+            "key": "conversation",
+            "label": "对话消息",
+            "tokens": convo_toks,
+            "detail": "",
+        },
+        {
+            "key": "attachments",
+            "label": "图片与视觉附件",
+            "tokens": attachment_toks,
+            "detail": f"{image_count} 张" if image_count > 0 else "",
+        },
+    ]
+    active_cats = [c for c in raw_cats if c["tokens"] > 0]
+
+    u = provider_usage if isinstance(provider_usage, dict) else {}
+    prov_in = max(0, int(u.get("input_tokens") or 0))
+    cache_read = max(0, int(u.get("cache_read_tokens") or 0))
+    cache_write = max(0, int(u.get("cache_write_tokens") or 0))
+    est_total = sum(c["tokens"] for c in active_cats)
+
+    if prov_in > 0:
+        used_tokens = prov_in
+        source = "provider"
+        if active_cats:
+            scaled = _allocate_largest_remainder([c["tokens"] for c in active_cats], used_tokens)
+            for c, tok in zip(active_cats, scaled):
+                c["tokens"] = tok
+            active_cats = [c for c in active_cats if c["tokens"] > 0]
+        else:
+            active_cats = [{"key": "conversation", "label": "对话消息", "tokens": used_tokens, "detail": ""}]
+    else:
+        used_tokens = est_total
+        source = "estimated"
+
+    pcts = _allocate_largest_remainder([c["tokens"] for c in active_cats], 100) if used_tokens > 0 else [0] * len(active_cats)
+    sections = []
+    for c, share_pct in zip(active_cats, pcts):
+        win_pct = round((c["tokens"] / max_tokens) * 100.0, 1) if max_tokens > 0 else 0.0
+        sections.append(
+            {
+                "key": c["key"],
+                "label": c["label"],
+                "tokens": int(c["tokens"]),
+                "percent": int(share_pct),
+                "window_percent": win_pct,
+                "detail": c["detail"],
+            }
+        )
+
+    percent_used = round((used_tokens / max_tokens) * 100.0, 1) if max_tokens > 0 else 0.0
+    cache_hit_rate = round(min(1.0, cache_read / used_tokens), 3) if (used_tokens > 0 and cache_read > 0) else 0.0
+
+    return {
+        "used_tokens": int(used_tokens),
+        "max_tokens": int(max_tokens),
+        "percent_used": percent_used,
+        "remaining_tokens": max(0, int(max_tokens - used_tokens)),
+        "source": source,
+        "provider": provider,
+        "model": model,
+        "cache_read_tokens": int(cache_read),
+        "cache_write_tokens": int(cache_write),
+        "cache_hit_rate": cache_hit_rate,
+        "sections": sections,
+        "compaction": {
+            "auto_enabled": True,
+            "auto_compacted": auto_compacted,
+            "folded_tool_outputs": folded_count,
+            "rolled_up_groups": rolled_up,
+            "manual_compact_count": max(0, int(manual_compact_count or 0)),
+            "last_saved_tokens": max(0, int(last_compact_saved_tokens or 0)),
+            "soft_budget_tokens": _SOFT_CHAR_BUDGET // 3,
+        },
+        "message_count": len([m for m in scoped_messages if m.get("role") != "system"]),
+    }
+
+
+def _build_manual_compact_digest(groups: list[list[dict[str, Any]]], instructions: str = "") -> str:
+    """Build a concise deterministic fallback digest of older conversation groups."""
+    user_goals: list[str] = []
+    assistant_points: list[str] = []
+    tool_counts: dict[str, int] = {}
+    for grp in groups:
+        for msg in grp:
+            role = msg.get("role")
+            raw = msg.get("content")
+            text = raw if isinstance(raw, str) else ""
+            if role == "user" and text.strip() and not msg.get("_synthetic_resume"):
+                line = " ".join(text.strip().split())[:140]
+                if line not in user_goals:
+                    user_goals.append(line)
+            elif role == "assistant":
+                for tc in msg.get("tool_calls") or ():
+                    if isinstance(tc, dict):
+                        tname = str((tc.get("function") or {}).get("name") or "tool")
+                        tool_counts[tname] = tool_counts.get(tname, 0) + 1
+                if text.strip():
+                    snippet = " ".join(text.strip().split())[:180]
+                    assistant_points.append(snippet)
+
+    parts = ["[历史上下文已压缩摘要]"]
+    if instructions.strip():
+        parts.append(f"- 压缩侧重要求：{instructions.strip()[:200]}")
+    if user_goals:
+        parts.append("- 历史用户目标：" + "；".join(user_goals[-4:]))
+    if tool_counts:
+        top = "、".join(f"{k}×{v}" for k, v in sorted(tool_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8])
+        parts.append(f"- 已执行工具操作：{top}")
+    if assistant_points:
+        parts.append("- 阶段性结论：" + " / ".join(assistant_points[-3:]))
+    parts.append("请基于以上已确认的历史状态继续处理后续任务，不要重复已完成的动作。")
+    return "\n".join(parts)
 
 
 def _merge_user_messages(prev: dict[str, Any], cur: dict[str, Any]) -> dict[str, Any]:

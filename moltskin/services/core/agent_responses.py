@@ -267,12 +267,25 @@ def stream_response(
     if calls:
         message["tool_calls"] = calls
     usage = result.get("usage") or {}
+    in_tok = int(usage.get("input_tokens") or 0) if isinstance(usage, dict) else 0
+    out_tok = int(usage.get("output_tokens") or 0) if isinstance(usage, dict) else 0
+    in_det = usage.get("input_tokens_details") if isinstance(usage, dict) else None
+    cached_tok = int(in_det.get("cached_tokens") or 0) if isinstance(in_det, dict) else 0
     record_token_usage(
         provider,
         target["model"],
-        usage.get("input_tokens") or _estimate_tokens(messages),
-        usage.get("output_tokens") or _estimate_tokens(message),
+        in_tok or _estimate_tokens(messages),
+        out_tok or _estimate_tokens(message),
     )
     if calls:
         message["_responses"] = {"source": source_key(target), "url": str(resp.url), "output": output}
-    yield {"type": "_assistant_done", "message": message}
+    yield {
+        "type": "_assistant_done",
+        "message": message,
+        "usage": {
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "cache_read_tokens": cached_tok,
+            "cache_write_tokens": 0,
+        },
+    }
