@@ -385,6 +385,16 @@ async function stopAgentStream() {
 }
 $("agentStopBtn").onclick = stopAgentStream;
 $("agentVoiceBtn").onclick = toggleVoiceDictation;
+window.addEventListener("pagehide", () => {
+  if (!agentState.streaming || !agentState.sessionId || typeof authedFetch !== "function") return;
+  try {
+    authedFetch("/agent/stop", {
+      method: "POST",
+      body: JSON.stringify({ session_id: agentState.sessionId }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch (_) {}
+});
 
 /* ---------------- Streaming-Safe GFM Markdown Renderer & Clean Cards ---------------- */
 function findProfileBySeq(seqNum) {

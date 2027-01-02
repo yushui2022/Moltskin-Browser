@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from typing import Any, Iterator
 import uuid
 
+import httpcore
 import httpx
 
 from . import agent_responses
@@ -23,6 +25,138 @@ from .agent_tool_context import AnthropicToolContext, ChatToolContext, chat_mess
 from .agent_tools.common import _hook
 from .agent_tools_schema import get_active_agent_tools
 from .agent_usage import _estimate_tokens, record_token_usage
+
+_CANCEL_READ_SLICE_SEC = 0.2
+
+
+class _CancelableNetworkStream(httpcore.NetworkStream):
+    """Wraps an httpcore NetworkStream so blocking reads wake up promptly on cancel_event."""
+
+    def __init__(
+        self,
+        inner: httpcore.NetworkStream,
+        cancel_event: threading.Event,
+        slice_sec: float = _CANCEL_READ_SLICE_SEC,
+    ) -> None:
+        self._inner = inner
+        self._cancel = cancel_event
+        self._slice = max(0.05, float(slice_sec))
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        if self._cancel.is_set():
+            self.close()
+            raise httpcore.ReadError("cancelled")
+        if timeout == 0:
+            return self._inner.read(max_bytes, timeout=0)
+        deadline = None if timeout is None else (time.monotonic() + max(0.0, float(timeout)))
+        while True:
+            if self._cancel.is_set():
+                self.close()
+                raise httpcore.ReadError("cancelled")
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise httpcore.ReadTimeout("read timed out")
+                step = min(self._slice, rem)
+            else:
+                step = self._slice
+            try:
+                return self._inner.read(max_bytes, timeout=step)
+            except httpcore.ReadTimeout:
+                if self._cancel.is_set():
+                    self.close()
+                    raise httpcore.ReadError("cancelled")
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        if self._cancel.is_set():
+            self.close()
+            raise httpcore.WriteError("cancelled")
+        return self._inner.write(buffer, timeout=timeout)
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        if self._cancel.is_set():
+            self.close()
+            raise httpcore.ConnectError("cancelled")
+        tls_stream = self._inner.start_tls(
+            ssl_context,
+            server_hostname=server_hostname,
+            timeout=timeout,
+        )
+        return _CancelableNetworkStream(tls_stream, self._cancel, self._slice)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+
+class _CancelableSyncBackend(httpcore.SyncBackend):
+    """SyncBackend whose TCP/Unix/TLS streams check cancel_event every slice_sec."""
+
+    def __init__(self, cancel_event: threading.Event, slice_sec: float = _CANCEL_READ_SLICE_SEC) -> None:
+        self._cancel = cancel_event
+        self._slice = slice_sec
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        if self._cancel.is_set():
+            raise httpcore.ConnectError("cancelled")
+        stream = super().connect_tcp(
+            host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+        return _CancelableNetworkStream(stream, self._cancel, self._slice)
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        if self._cancel.is_set():
+            raise httpcore.ConnectError("cancelled")
+        stream = super().connect_unix_socket(path, timeout=timeout, socket_options=socket_options)
+        return _CancelableNetworkStream(stream, self._cancel, self._slice)
+
+    def sleep(self, seconds: float) -> None:
+        if self._cancel.wait(seconds):
+            raise httpcore.ReadError("cancelled")
+
+
+def _attach_cancelable_backend(client: Any, cancel_event: threading.Event) -> None:
+    """Install _CancelableSyncBackend on real httpcore sync pools (direct + proxy mounts)."""
+    backend = _CancelableSyncBackend(cancel_event)
+    seen: set[int] = set()
+    transports = [getattr(client, "_transport", None)]
+    mounts = getattr(client, "_mounts", None)
+    if isinstance(mounts, dict):
+        transports.extend(mounts.values())
+    for tr in transports:
+        pool = getattr(tr, "_pool", None)
+        if pool is None or id(pool) in seen:
+            continue
+        seen.add(id(pool))
+        cur_backend = getattr(pool, "_network_backend", None)
+        if isinstance(cur_backend, httpcore.SyncBackend):
+            pool._network_backend = backend
+
 
 def _to_anthropic_user_blocks(raw_content: Any) -> list[dict[str, Any]]:
     if isinstance(raw_content, list):
@@ -616,6 +750,7 @@ def _stream_anthropic_messages(
                     timeout=httpx.Timeout(240.0, connect=15.0, write=30.0, pool=15.0),
                     trust_env=_should_trust_env(base_url),
                 ) as client:
+                    _attach_cancelable_backend(client, cancel_event)
                     with client.stream(
                         "POST",
                         _anthropic_messages_url(base_url),
@@ -732,6 +867,8 @@ def _stream_anthropic_messages(
                     continue
             break
         except httpx.HTTPError as exc:
+            if cancel_event.is_set():
+                raise AgentError("已手动停止当前 Agent 任务") from exc
             delays = _hook("_TRANSIENT_RETRY_DELAYS", _TRANSIENT_RETRY_DELAYS)
             can_retry = (
                 attempt < len(delays)
@@ -1033,6 +1170,7 @@ def stream_deepseek_completion(
                 timeout=httpx.Timeout(240.0, connect=15.0, write=30.0, pool=15.0),
                 trust_env=_should_trust_env(target["base_url"]),
             ) as client:
+                _attach_cancelable_backend(client, cancel_event)
                 urls = list(responses_urls) if responses_urls else list(chat_urls)
                 while urls:
                     if cancel_event.is_set():
@@ -1241,6 +1379,8 @@ def stream_deepseek_completion(
                     continue
             break
         except httpx.HTTPError as exc:
+            if cancel_event.is_set():
+                raise AgentError("已手动停止当前 Agent 任务") from exc
             delays = _hook("_TRANSIENT_RETRY_DELAYS", _TRANSIENT_RETRY_DELAYS)
             can_retry = (
                 attempt < len(delays)
