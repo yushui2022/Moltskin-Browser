@@ -400,7 +400,7 @@ function matchBareBrandSpec(input) {
   return null;
 }
 
-const _DARK_MONO_COLORS = new Set(["#000", "#000000", "#09090b", "#0f172a", "#111", "#111111", "#111827", "#18181b", "#1f2937", "#27272a"]);
+const _DARK_MONO_COLORS = new Set(["#000", "#000000", "#09090b", "#0d0d0d", "#0f172a", "#111", "#111111", "#111827", "#181717", "#18181b", "#1f2937", "#27272a"]);
 
 window.bareBrandMarkHtml = function bareBrandMarkHtml(input, cls = "mem-row-ico is-bare", fallbackNeutral = true) {
   const hit = matchBareBrandSpec(input);

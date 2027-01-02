@@ -748,10 +748,10 @@ if ($("agentInputModeSelect")) {
   ];
 
   const REASONING_DECK_STOPS = [
-    { value: "low", label: "低", title: "轻量思考", desc: "简短审题 · 快速响应", barH: 9 },
-    { value: "medium", label: "中", title: "均衡思考", desc: "常规多步 · 速度兼顾", barH: 15 },
-    { value: "high", label: "高", title: "深度推演", desc: "复杂页面与异常排错", barH: 22 },
-    { value: "xhigh", label: "极高", title: "极限推理", desc: "满血预算 · 长链攻坚", barH: 29 },
+    { value: "low", label: "低", title: "轻量思考", desc: "简短审题 · 快速响应", barH: 8 },
+    { value: "medium", label: "中", title: "均衡思考", desc: "常规多步 · 速度兼顾", barH: 13 },
+    { value: "high", label: "高", title: "深度推演", desc: "复杂页面与异常排错", barH: 19 },
+    { value: "xhigh", label: "极高", title: "极限推理", desc: "满血预算 · 长链攻坚", barH: 25 },
   ];
 
   const REASONING_ALL_STOPS = [
@@ -875,7 +875,6 @@ if ($("agentInputModeSelect")) {
           <span class="ag-rs-kicker">思考深度</span>
           <div class="ag-rs-mode-seg" role="group" aria-label="思考开关">
             <button type="button" class="ag-rs-seg-btn${isAuto ? " is-on" : ""}" data-rs-reset="1" aria-pressed="${isAuto}" title="跟随当前模型原生默认思考深度">
-              <i class="ag-rs-auto-dot" aria-hidden="true"></i>
               <span>自动</span>
             </button>
             <button type="button" class="ag-rs-seg-btn is-off-btn${isOff ? " is-on" : ""}" data-rs-stop="off" aria-pressed="${isOff}" title="关闭深度思考，直出最快">

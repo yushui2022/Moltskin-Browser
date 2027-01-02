@@ -146,30 +146,38 @@ function renderTrash() {
         const pending = trashPending?.id === p.id ? trashPending.action : null;
         const disabled = busy ? "disabled" : "";
         const error = trashErrors.get(p.id);
-        const subParts = [];
-        if (p.social_platform) subParts.push(p.social_platform);
-        if (p.account_username) subParts.push(`@${p.account_username.replace(/^@/, "")}`);
-        if (p.remark) subParts.push(p.remark);
-        const dotStyle = p.badge_color
-          ? `display:inline-block;width:8px;height:8px;border-radius:50%;background:${esc(p.badge_color)};margin-right:7px;flex-shrink:0`
+        const platRaw = String(p.social_platform || "").trim();
+        const platLabel = platRaw && typeof SOCIAL_META !== "undefined" && SOCIAL_META[platRaw.toLowerCase()]
+          ? SOCIAL_META[platRaw.toLowerCase()].label
+          : platRaw;
+        const metaChips = [];
+        if (platLabel) metaChips.push(`<span class="trash-meta-chip">${esc(platLabel)}</span>`);
+        if (p.account_username) metaChips.push(`<span class="trash-meta-chip mono">@${esc(String(p.account_username).replace(/^@/, ""))}</span>`);
+        const iconHtml = typeof window.bareBrandMarkHtml === "function"
+          ? window.bareBrandMarkHtml(p, "profile-row-ico", true)
           : "";
+        const remarkText = String(p.remark || "").trim();
         return `<tr data-id="${esc(p.id)}">
           <td style="text-align:center"><input type="checkbox" data-trash-check="${esc(p.id)}" ${checked ? "checked" : ""} ${disabled} aria-label="选择 ${esc(p.name)}"></td>
           <td>
-            <div style="display:flex;align-items:center;min-width:0">
-              ${dotStyle ? `<span style="${dotStyle}" aria-hidden="true"></span>` : ""}
-              <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</strong>
+            <div class="profile-row trash-row-id">
+              ${iconHtml}
+              <div class="trash-id-copy">
+                <div class="trash-name-line">
+                  <strong class="trash-name" title="${esc(p.name)}">${esc(p.name)}</strong>
+                  ${metaChips.join("")}
+                </div>
+                ${p.purge_started ? '<div class="trash-err-line">删除中断，请重试永久删除。</div>' : ""}
+                ${error ? `<div class="trash-err-line" role="alert">${esc(error)}</div>` : ""}
+              </div>
             </div>
-            ${subParts.length ? `<div class="muted" style="font-size:12px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(subParts.join(" · "))}</div>` : ""}
-            ${p.purge_started ? '<div class="muted" style="font-size:12px;margin-top:2px;color:var(--danger,#ef4444)">删除中断，请重试永久删除。</div>' : ""}
-            ${error ? `<div class="trash-error" role="alert" style="font-size:12px;margin-top:2px">${esc(error)}</div>` : ""}
           </td>
-          <td><span class="muted" style="font-size:12.5px">${esc(engineName(p))}</span></td>
-          <td><span class="muted" style="font-size:12.5px">${esc(fmtTime(p.trashed_at))}</span></td>
+          <td>${remarkText ? `<span class="trash-remark" title="${esc(remarkText)}">${esc(remarkText)}</span>` : '<span class="log-target-id">—</span>'}</td>
+          <td class="trash-time">${esc(fmtTime(p.trashed_at))}</td>
           <td style="text-align:right;white-space:nowrap">
-            <div style="display:inline-flex;gap:6px;align-items:center">
-              <button class="btn small" type="button" data-trash-action="restore" ${disabled || (p.purge_started ? "disabled" : "")}>${pending === "restore" ? "恢复中…" : "恢复"}</button>
-              <button class="btn small danger" type="button" data-trash-action="purge" ${disabled}>${pending === "purge" ? "删除中…" : "永久删除"}</button>
+            <div class="trash-row-acts">
+              <button class="btn small trash-restore-btn" type="button" data-trash-action="restore" ${disabled || (p.purge_started ? "disabled" : "")}><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg>${pending === "restore" ? "恢复中…" : "恢复"}</button>
+              <button class="btn icon small trash-purge-btn" type="button" data-trash-action="purge" ${disabled} title="${pending === "purge" ? "删除中…" : "永久删除"}" aria-label="${pending === "purge" ? "删除中…" : "永久删除"}"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
             </div>
           </td>
         </tr>`;
