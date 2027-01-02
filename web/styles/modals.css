@@ -227,12 +227,19 @@
 .editor-note { grid-column: 1 / -1; margin: 0; color: var(--muted); line-height: 1.6; }
 .editor-switch { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 12px; background: var(--panel-2); border-radius: var(--r-sm); cursor: pointer; }
-.editor-switch input[type="checkbox"] { appearance: none; position: relative; width: 32px; height: 19px;
-  border: 1px solid transparent; border-radius: 12px; margin: 0; background: #69778a; cursor: pointer; }
-.editor-switch input::before { content: ""; position: absolute; width: 13px; height: 13px; top: 2px; left: 2px;
-  background: white; border-radius: 50%; }
-.editor-switch input:checked { background: var(--accent); }
-.editor-switch input:checked::before { transform: translateX(13px); }
+.editor-switch input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; width: 30px; height: 17px;
+  border: 0; border-radius: 999px; margin: 0; background: var(--switch-off);
+  box-shadow: inset 0 0 0 1px var(--switch-off-ring), inset 0 1px 1.5px rgb(15 23 42 / 6%);
+  cursor: pointer; flex: none; transition: background .18s ease, box-shadow .18s ease; }
+.editor-switch input[type="checkbox"]:hover { background: var(--switch-off-hover); }
+.editor-switch input::before { content: ""; position: absolute; width: 11px; height: 11px; top: 3px; left: 3px;
+  background: var(--switch-thumb); border-radius: 999px; box-shadow: var(--switch-thumb-shadow);
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), background .18s ease; }
+.editor-switch input:checked { background: var(--switch-on);
+  box-shadow: inset 0 0 0 1px var(--switch-on-ring), inset 0 1px 1px rgb(0 0 0 / 16%); }
+.editor-switch input:checked:hover { background: var(--switch-on-hover); }
+.editor-switch input:checked::before { transform: translateX(13px); background: var(--switch-thumb-on); }
+.editor-switch input:focus-visible { outline: 2px solid color-mix(in srgb, var(--text) 32%, transparent); outline-offset: 2px; }
 .profile-editor .foot { padding: 12px 20px; flex-wrap: wrap; }
 .profile-editor .foot .btn { min-width: 66px; height: 35px; justify-content: center; }
 #previewPreset { margin-inline-end: auto; color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); }
@@ -929,14 +936,22 @@
   border: 1px solid var(--border); border-radius: var(--r-sm); font-size: 12.5px; cursor: pointer; }
 .weekdays label:has(input:checked) { border-color: var(--accent); color: var(--accent-strong);
   background: var(--accent-soft); }
-.switch { position: relative; display: inline-flex; width: 32px; height: 18px; flex: none; }
+.switch { position: relative; display: inline-flex; width: 30px; height: 17px; flex: none; }
 .switch input { opacity: 0; width: 0; height: 0; }
-.switch span { position: absolute; inset: 0; background: #dcdcdc; border-radius: 999px;
-  cursor: pointer; transition: background .15s; }
-.switch span::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%;
-  background: #fff; top: 2px; left: 2px; transition: transform .15s; }
-.switch input:checked + span { background: #18181b; }
-.switch input:checked + span::after { transform: translateX(14px); }
+.switch span { position: absolute; inset: 0; background: var(--switch-off); border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--switch-off-ring), inset 0 1px 1.5px rgb(15 23 42 / 6%);
+  cursor: pointer; transition: background .18s ease, box-shadow .18s ease; }
+.switch:hover span { background: var(--switch-off-hover); }
+.switch span::after { content: ""; position: absolute; width: 11px; height: 11px; border-radius: 999px;
+  background: var(--switch-thumb); box-shadow: var(--switch-thumb-shadow); top: 3px; left: 3px;
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), width .14s ease, background .18s ease; }
+.switch:active span::after { width: 13px; }
+.switch input:checked + span { background: var(--switch-on);
+  box-shadow: inset 0 0 0 1px var(--switch-on-ring), inset 0 1px 1px rgb(0 0 0 / 16%); }
+.switch:hover input:checked + span { background: var(--switch-on-hover); }
+.switch input:checked + span::after { transform: translateX(13px); background: var(--switch-thumb-on); }
+.switch:active input:checked + span::after { transform: translateX(11px); }
+.switch input:focus-visible + span { outline: 2px solid color-mix(in srgb, var(--text) 32%, transparent); outline-offset: 2px; }
 
 /* job progress */
 .launch-dialog { width: 420px; }

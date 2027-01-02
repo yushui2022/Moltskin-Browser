@@ -74,12 +74,15 @@
 :root[dir="rtl"] .editor-switch input::before,
 :root[dir="rtl"] .switch span::after {
   left: auto;
-  right: 2px;
+  right: 3px;
 }
-:root[dir="rtl"] .st-switch[aria-checked="true"]::after { transform: translateX(-16px); }
-:root[dir="rtl"] input[type="checkbox"].mem-switch:checked::after { transform: translateX(-15px); }
-:root[dir="rtl"] .editor-switch input:checked::before { transform: translateX(-13px); }
-:root[dir="rtl"] .switch input:checked + span::after { transform: translateX(-14px); }
+:root[dir="rtl"] .st-switch[aria-checked="true"]::after,
+:root[dir="rtl"] input[type="checkbox"].mem-switch:checked::after { transform: translateX(-16px); }
+:root[dir="rtl"] .st-switch[aria-checked="true"]:active::after,
+:root[dir="rtl"] input[type="checkbox"].mem-switch:checked:active::after { transform: translateX(-14px); }
+:root[dir="rtl"] .editor-switch input:checked::before,
+:root[dir="rtl"] .switch input:checked + span::after { transform: translateX(-13px); }
+:root[dir="rtl"] .switch:active input:checked + span::after { transform: translateX(-11px); }
 :root[dir="rtl"] .grid .col-actions {
   right: auto;
   left: 0;

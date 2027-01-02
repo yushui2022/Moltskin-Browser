@@ -86,16 +86,10 @@ function renderAppPlugins() {
     entry_point: "Python 包",
   };
   const pluginIconName = {
-    ai_accounts: "layers",
-    ai_web: "nav-shield",
-    ecommerce: "nav-store",
-    social: "nav-post-cal",
-  };
-  const pluginTint = {
-    ai_accounts: "#7c3aed",
-    ai_web: "#2563eb",
-    ecommerce: "#ea580c",
-    social: "#db2777",
+    ai_accounts: "plg-ai-accounts",
+    ai_web: "plg-ai-web",
+    ecommerce: "plg-ecommerce",
+    social: "plg-social",
   };
   grid.innerHTML = list.map((p) => {
     const firstMode = (p.workspace_modes || [])[0];
@@ -113,9 +107,9 @@ function renderAppPlugins() {
     } else if (!p.enabled) {
       action = `<span class="apc-hint">未启用</span>`;
     }
-    return `<article class="app-plugin-card ${p.enabled ? "is-on" : "is-off"}" style="--plg:${pluginTint[p.id] || "var(--accent)"}">
+    return `<article class="app-plugin-card ${p.enabled ? "is-on" : "is-off"}">
       <div class="apc-head">
-        <div class="apc-ico" aria-hidden="true">${icon(pluginIconName[p.id] || "layers")}</div>
+        <div class="apc-ico" aria-hidden="true">${icon(pluginIconName[p.id] || "plg-default")}</div>
         <div class="apc-title">
           <div class="apc-name" title="${esc(p.name)} · ${esc(p.id)}">${esc(p.name)}</div>
           <div class="apc-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join("")}</div>

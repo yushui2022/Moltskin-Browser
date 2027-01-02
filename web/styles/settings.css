@@ -128,20 +128,25 @@
 
 /* ---------- Switch ---------- */
 #page-settings .st-switch {
-  width: 42px; height: 24px; border: 0;
-  background: color-mix(in srgb, var(--text) 16%, var(--panel));
-  box-shadow: inset 0 1px 2px rgb(15 23 42 / 14%);
-  transition: background .2s ease, box-shadow .2s ease;
+  width: 34px; height: 18px; border: 0;
+  background: var(--switch-off);
+  box-shadow: inset 0 0 0 1px var(--switch-off-ring), inset 0 1px 1.5px rgb(15 23 42 / 6%);
+  transition: background .18s ease, box-shadow .18s ease;
 }
+#page-settings .st-switch:hover { background: var(--switch-off-hover); }
 #page-settings .st-switch::after {
-  top: 3px; left: 3px; width: 18px; height: 18px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 18%), 0 2px 6px rgb(0 0 0 / 12%);
-  transition: transform .22s cubic-bezier(.3, 1.4, .5, 1);
+  top: 3px; left: 3px; width: 12px; height: 12px;
+  background: var(--switch-thumb); box-shadow: var(--switch-thumb-shadow);
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), width .14s ease, background .18s ease;
 }
-#page-settings .st-switch[aria-checked="true"] { background: var(--accent); box-shadow: inset 0 1px 2px rgb(0 0 0 / 14%); }
-#page-settings .st-switch[aria-checked="true"]::after { transform: translateX(18px); }
-#page-settings .st-switch:active::after { width: 21px; }
-#page-settings .st-switch[aria-checked="true"]:active::after { transform: translateX(15px); }
+#page-settings .st-switch[aria-checked="true"] {
+  background: var(--switch-on);
+  box-shadow: inset 0 0 0 1px var(--switch-on-ring), inset 0 1px 1px rgb(0 0 0 / 16%);
+}
+#page-settings .st-switch[aria-checked="true"]:hover { background: var(--switch-on-hover); }
+#page-settings .st-switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--switch-thumb-on); }
+#page-settings .st-switch:active::after { width: 14px; }
+#page-settings .st-switch[aria-checked="true"]:active::after { transform: translateX(14px); }
 
 /* ---------- Fields: filled, borderless, soft focus ring ---------- */
 #page-settings .panel .input,
