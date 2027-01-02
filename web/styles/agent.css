@@ -1025,7 +1025,17 @@
   width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none;
   filter: brightness(0) invert(1); opacity: .94;
 }
-.tk-hud-ico .mem-row-ico { width: 13px; height: 13px; }
+.tk-hud-ico .mem-row-ico,
+.tk-hud-ico .agent-avatar {
+  width: 14px; height: 14px; min-width: 14px; border-radius: 0;
+  display: inline-grid; place-items: center; background: transparent; border: 0; overflow: visible;
+}
+.tk-hud-ico .mem-row-ico svg.brand-ico,
+.tk-hud-ico .mem-row-ico svg.i,
+.tk-hud-ico .mem-row-ico img.brand-ico-img,
+.tk-hud-ico .agent-avatar svg {
+  width: 13px; height: 13px; display: block; object-fit: contain;
+}
 .tk-hud-ctx { max-width: 50%; flex: none; color: #e2e8f0; }
 .tk-hud-ctx.is-cf {
   border-color: rgba(244, 129, 32, 0.36);
