@@ -144,12 +144,38 @@ function resolveLogTarget(targetId, parsed = null) {
   return `<span class="log-target-id" title="${esc(targetId)}">${esc(targetId)}</span>`;
 }
 
-function logDotClass(action, parsed) {
-  if (parsed && (parsed.ok === false || Number(parsed.failed || 0) > 0 || parsed.error || parsed.status === "failed" || parsed.level === "error")) return "err";
-  if (/(delete|purge|trash|crashed|error|fail)/i.test(action)) return "err";
-  if (/(create|launch|start|restore|install|warmup|run)/i.test(action)) return "ok";
-  if (/(reveal|assign|reset|stop|reap|warn|pause|hibernate)/i.test(action)) return "warn";
-  return "";
+function logActionMeta(action, parsed) {
+  const act = String(action || "");
+  const isErr = Boolean(
+    (parsed && (parsed.ok === false || Number(parsed.failed || 0) > 0 || parsed.error || parsed.status === "failed" || parsed.level === "error"))
+    || /(crashed|error|fail)/i.test(act)
+  );
+  if (isErr) return { icon: "x", cls: "is-err" };
+  if (/(delete|purge|trash|cleaned|remove|clear)/i.test(act)) return { icon: "trash", cls: "" };
+  if (/schedule\.run/i.test(act)) return { icon: "bolt", cls: "" };
+  if (/schedule\./i.test(act)) return { icon: "clock", cls: "" };
+  if (/(hibernate)/i.test(act)) return { icon: "clock", cls: "" };
+  if (/(stop|reap|pause)/i.test(act)) return { icon: "stop-o", cls: "" };
+  if (/(launch|start|open|resumed)/i.test(act)) return { icon: "play-o", cls: "" };
+  if (/(restore|reset)/i.test(act)) return { icon: "undo", cls: "" };
+  if (/(import|backup)/i.test(act)) return { icon: "import", cls: "" };
+  if (/(export)/i.test(act)) return { icon: "export", cls: "" };
+  if (/(cookie)/i.test(act)) return { icon: "cookie", cls: "" };
+  if (/(proxy)/i.test(act)) return { icon: "globe", cls: "" };
+  if (/(vault|autofill|otp|oauth)/i.test(act)) return { icon: "key", cls: "" };
+  if (/(agent)/i.test(act)) return { icon: "spark", cls: "" };
+  if (/(plugin|extension)/i.test(act)) return { icon: "puzzle", cls: "" };
+  if (/(social|calendar)/i.test(act)) return { icon: "calendar", cls: "" };
+  if (/(sync)/i.test(act)) return { icon: "refresh", cls: "" };
+  if (/(window|arrange|synchronizer)/i.test(act)) return { icon: "window", cls: "" };
+  if (/(create|duplicate|install|enroll)/i.test(act)) return { icon: "plus", cls: "" };
+  if (/(update|config|assign|align|reorder|toggle|batch)/i.test(act)) return { icon: "sliders", cls: "" };
+  if (/(guard|security|selftest)/i.test(act)) return { icon: "shield", cls: "" };
+  return { icon: "log", cls: "" };
+}
+
+function _chipIco(name) {
+  return `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
 function formatLogDetailChips(rawDetail, targetId = "") {
@@ -164,31 +190,32 @@ function formatLogDetailChips(rawDetail, targetId = "") {
 
   // Result / numeric outcome chips (suppress noisy zero counters)
   if (typeof parsed.ok === "boolean") {
-    chips.push(`<span class="log-chip ${parsed.ok ? "ok" : "err"}">${parsed.ok ? "成功" : "失败"}</span>`);
+    chips.push(`<span class="log-chip ${parsed.ok ? "ok" : "err"}">${_chipIco(parsed.ok ? "check" : "x")}${parsed.ok ? "成功" : "失败"}</span>`);
   } else if (typeof parsed.ok === "number" || typeof parsed.failed === "number") {
     const okN = Number(parsed.ok || 0);
     const failN = Number(parsed.failed || 0);
     const waitN = Number(parsed.awaiting_approval || 0);
     const skipN = Number(parsed.skipped || 0);
-    if (okN > 0 && failN === 0) chips.push(`<span class="log-chip ok">成功 ${okN}</span>`);
+    if (okN > 0 && failN === 0) chips.push(`<span class="log-chip ok">${_chipIco("check")}成功 ${okN}</span>`);
     else if (okN > 0) chips.push(`<span class="log-chip">成功 ${okN}</span>`);
-    if (failN > 0) chips.push(`<span class="log-chip err">失败 ${failN}</span>`);
-    if (waitN > 0) chips.push(`<span class="log-chip warn">待审批 ${waitN}</span>`);
+    if (failN > 0) chips.push(`<span class="log-chip err">${_chipIco("x")}失败 ${failN}</span>`);
+    if (waitN > 0) chips.push(`<span class="log-chip warn">${_chipIco("clock")}待审批 ${waitN}</span>`);
     if (skipN > 0) chips.push(`<span class="log-chip">跳过 ${skipN}</span>`);
   }
 
   if (parsed.status) {
     const stKey = String(parsed.status).toLowerCase();
     const stCls = stKey === "ok" ? "ok" : (stKey === "slow" ? "warn" : (stKey === "failed" || stKey === "error" || stKey === "timeout" ? "err" : ""));
-    chips.push(`<span class="log-chip ${stCls}">${esc(LOG_STATUS_LABELS[stKey] || parsed.status)}</span>`);
+    const stIco = stCls === "ok" ? _chipIco("check") : (stCls === "err" ? _chipIco("x") : (stCls === "warn" ? _chipIco("clock") : ""));
+    chips.push(`<span class="log-chip ${stCls}">${stIco}${esc(LOG_STATUS_LABELS[stKey] || parsed.status)}</span>`);
   }
   if (parsed.level) {
     const lv = String(parsed.level).toLowerCase();
-    if (lv === "error") chips.push('<span class="log-chip err">异常</span>');
-    else if (lv === "warn" || lv === "warning") chips.push('<span class="log-chip warn">预警</span>');
+    if (lv === "error") chips.push(`<span class="log-chip err">${_chipIco("x")}异常</span>`);
+    else if (lv === "warn" || lv === "warning") chips.push(`<span class="log-chip warn">${_chipIco("info")}预警</span>`);
   }
   if (typeof parsed.enabled === "boolean") {
-    chips.push(`<span class="log-chip ${parsed.enabled ? "ok" : ""}">${parsed.enabled ? "已启用" : "已停用"}</span>`);
+    chips.push(`<span class="log-chip ${parsed.enabled ? "ok" : ""}">${parsed.enabled ? _chipIco("check") : ""}${parsed.enabled ? "已启用" : "已停用"}</span>`);
   }
   if (parsed.action && LOG_SCHEDULE_ACTION_LABELS[parsed.action]) {
     chips.push(`<span class="log-chip strong">${esc(LOG_SCHEDULE_ACTION_LABELS[parsed.action])}</span>`);
@@ -228,7 +255,7 @@ function formatLogDetailChips(rawDetail, targetId = "") {
     chips.push(`<span class="log-chip mono" title="${esc(parsed.session_id)}">会话 #${esc(String(parsed.session_id).slice(3, 9))}</span>`);
   }
   if (parsed.error) {
-    chips.push(`<span class="log-chip err" title="${esc(parsed.error)}">${esc(String(parsed.error).slice(0, 80))}</span>`);
+    chips.push(`<span class="log-chip err" title="${esc(parsed.error)}">${_chipIco("x")}${esc(String(parsed.error).slice(0, 80))}</span>`);
   }
 
   // Primary summary text (avoid duplicating target name already resolved in 对象 column)
@@ -282,10 +309,10 @@ async function loadLogs() {
     $("logEmpty").style.display = rows.length ? "none" : "block";
     $("logRows").innerHTML = rows.map((l) => {
       const parsed = _parseLogDetail(l.detail);
-      const dotCls = logDotClass(l.action || "", parsed);
+      const actMeta = logActionMeta(l.action || "", parsed);
       return `<tr>
         <td class="log-time">${fmtTime(l.created_at)}</td>
-        <td><span class="log-act" title="${esc(l.action)}"><span class="log-dot ${dotCls}" aria-hidden="true"></span><span class="log-act-txt">${esc(actionLabel(l.action))}</span></span></td>
+        <td><span class="log-act" title="${esc(l.action)}"><span class="log-ico ${actMeta.cls}" aria-hidden="true"><svg class="i"><use href="#i-${actMeta.icon}"/></svg></span><span class="log-act-txt">${esc(actionLabel(l.action))}</span></span></td>
         <td>${resolveLogTarget(l.target_id, parsed)}</td>
         <td>${formatLogDetailChips(l.detail, l.target_id)}</td>
       </tr>`;

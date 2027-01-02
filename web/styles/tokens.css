@@ -1166,15 +1166,29 @@
   white-space: nowrap;
 }
 .log-act {
-  display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%;
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%;
 }
-.log-dot {
-  width: 5.5px; height: 5.5px; border-radius: 999px; flex: none;
-  background: #94a3b8;
+.log-ico {
+  width: 22px; height: 22px; border-radius: 6px; flex: none;
+  display: inline-grid; place-items: center;
+  background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), 0 1px 1.5px rgb(15 23 42 / 3.5%);
 }
-.log-dot.ok { background: #10b981; }
-.log-dot.warn { background: #d97706; }
-.log-dot.err { background: #dc2626; }
+.log-ico .i { width: 12px; height: 12px; }
+.log-ico.is-err {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 30%, var(--border));
+  background: color-mix(in srgb, var(--err) 5%, var(--panel));
+}
+:root[data-mode="dark"] .log-ico {
+  background: linear-gradient(180deg, var(--raised) 0%, var(--panel-2) 100%);
+  box-shadow: none;
+}
+:root[data-mode="dark"] .log-ico.is-err {
+  background: color-mix(in srgb, var(--err) 11%, var(--panel-2));
+}
 .log-act-txt {
   font-weight: 560; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1202,30 +1216,32 @@
   display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0;
 }
 .log-chip {
-  display: inline-flex; align-items: center; gap: 4.5px;
-  height: 20px; padding: 0 7px; border-radius: 5px; font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 21px; padding: 0 7px; border-radius: 5.5px; font-size: 11px; line-height: 1;
   background: var(--panel-2); border: 1px solid var(--border);
   color: var(--muted); max-width: 240px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.log-chip .i { width: 10.5px; height: 10.5px; flex: none; opacity: .82; }
 .log-chip.strong {
   color: var(--text); font-weight: 540;
 }
 .log-chip.ok {
   background: var(--panel); border-color: var(--border); color: var(--text); font-weight: 540;
 }
-.log-chip.ok::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #10b981; flex: none; }
 .log-chip.warn {
   background: var(--panel); border-color: var(--border); color: var(--text); font-weight: 540;
 }
-.log-chip.warn::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #d97706; flex: none; }
 .log-chip.err {
-  background: var(--panel); border-color: color-mix(in srgb, var(--err) 32%, var(--border)); color: var(--err); font-weight: 540;
+  background: color-mix(in srgb, var(--err) 4%, var(--panel));
+  border-color: color-mix(in srgb, var(--err) 30%, var(--border));
+  color: var(--err); font-weight: 540;
 }
-.log-chip.err::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #dc2626; flex: none; }
 :root[data-mode="dark"] .log-chip.ok,
-:root[data-mode="dark"] .log-chip.warn,
-:root[data-mode="dark"] .log-chip.err { background: var(--panel-2); }
+:root[data-mode="dark"] .log-chip.warn { background: var(--panel-2); }
+:root[data-mode="dark"] .log-chip.err {
+  background: color-mix(in srgb, var(--err) 10%, var(--panel-2));
+}
 .log-chip.mono {
   font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 10.5px;
 }
