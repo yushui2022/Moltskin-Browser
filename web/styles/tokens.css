@@ -618,7 +618,7 @@
   font-size: 11px; color: var(--dim); margin-top: 4px;
 }
 .cell-name-top {
-  display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; flex-wrap: nowrap;
 }
 .ag-ctrl-tag {
   display: inline-flex; align-items: center; gap: 5px;

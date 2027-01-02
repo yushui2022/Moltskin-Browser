@@ -1183,19 +1183,31 @@ p, .empty p, .agent-bot-text, .panel-empty span { text-wrap: pretty; }
 
 /* Social media operations, 2FA pills, and multi-window modals */
 .social-pill {
-  display: inline-flex; align-items: center; gap: 4px; padding: 1.5px 6px; border-radius: 4px;
-  border: 0; font-family: inherit; cursor: pointer;
-  font-size: 10.5px; font-weight: 560; color: #fff; line-height: 1.35; letter-spacing: .01em;
-  vertical-align: middle; white-space: nowrap; flex: none; transition: opacity .12s;
+  display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 5.5px; border-radius: 4.5px;
+  border: 1px solid var(--border); background: var(--panel); font-family: inherit; cursor: pointer;
+  font-size: 10.5px; font-weight: 540; color: var(--text); line-height: 1; letter-spacing: .01em;
+  vertical-align: middle; white-space: nowrap; flex: none; max-width: 124px;
+  transition: border-color .12s, background .12s, color .12s;
 }
-.social-pill:hover { opacity: .88; }
+.social-pill:hover {
+  background: var(--panel-2);
+  border-color: color-mix(in srgb, var(--plat-c, var(--accent)) 45%, var(--border));
+}
+.social-pill svg.brand-ico { width: 10.5px; height: 10.5px; color: var(--plat-c, var(--muted)); }
+.social-pill img.brand-ico-img { width: 11px; height: 11px; border-radius: 3px; }
+.social-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+:root[data-mode="dark"] .social-pill {
+  background: var(--panel-2); border-color: var(--border); color: var(--text);
+}
+:root[data-mode="dark"] .social-pill:hover { background: var(--raised); }
+:root[data-mode="dark"] .social-pill.is-dark-mono svg.brand-ico { color: #e2e8f0; }
 svg.brand-ico { width: 12px; height: 12px; fill: currentColor; stroke: none; flex: none; display: block; }
 img.brand-ico-img { width: 13px; height: 13px; border-radius: 50%; object-fit: cover; flex: none; display: block; }
 .agent-avatar svg.brand-ico { width: 13px; height: 13px; }
 .agent-avatar img.brand-ico-img { width: 15px; height: 15px; }
 .agent-avatar.sm svg.brand-ico { width: 10px; height: 10px; }
 .agent-avatar.sm img.brand-ico-img { width: 12px; height: 12px; }
-.profile-row-ico img.brand-ico-img { width: 16px; height: 16px; }
+.profile-row-ico img.brand-ico-img { width: 17px; height: 17px; border-radius: 4px; }
 .mem-row-ico.is-bare img.brand-ico-img, .vault-brand-ico.aiw-bare-mark img.brand-ico-img { width: 19px; height: 19px; }
 .aiw-plat-ico.aiw-bare-mark img.brand-ico-img { width: 17px; height: 17px; }
 .social-pill-group { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; vertical-align: middle; }
@@ -1242,31 +1254,31 @@ img.brand-ico-img { width: 13px; height: 13px; border-radius: 50%; object-fit: c
   white-space: nowrap; flex: none;
 }
 .mini-act {
-  display: inline-flex; align-items: center; height: 19px; padding: 0 5.5px; border-radius: 4px;
+  display: inline-flex; align-items: center; height: 18px; padding: 0 5.5px; border-radius: 4.5px;
   border: 1px solid var(--border); background: var(--panel); color: var(--muted);
-  font-size: 10.5px; font-weight: 600; cursor: pointer; white-space: nowrap; flex: none;
+  font-size: 10.5px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; flex: none;
   transition: border-color .15s, color .15s, background .15s;
 }
 :root[data-mode="dark"] .mini-act {
   background: var(--panel-2);
   border-color: var(--border);
-  color: var(--text);
+  color: var(--muted);
 }
 :root[data-mode="dark"] .mini-act:hover {
   border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  background: var(--raised);
+  color: var(--text);
 }
 .cred-pending-pill {
-  display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px;
-  border: 1px dashed #cbd5e1; background: var(--panel-2); color: var(--muted);
+  display: inline-flex; align-items: center; height: 18px; padding: 0 5.5px; border-radius: 4.5px;
+  border: 1px dashed color-mix(in srgb, var(--border) 95%, var(--dim)); background: transparent; color: var(--dim);
   font-size: 10.5px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; flex: none;
   transition: border-color .14s, color .14s, background .14s;
 }
 .cred-pending-pill:hover {
-  border-style: solid; border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-strong);
+  border-style: solid; border-color: var(--border); background: var(--panel-2); color: var(--text);
 }
-:root[data-mode="dark"] .cred-pending-pill { border-color: #3f3f46; }
+:root[data-mode="dark"] .cred-pending-pill { border-color: var(--border); }
 .social-cred-tabs-box {
   border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
   padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;

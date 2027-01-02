@@ -419,7 +419,7 @@ window.bareBrandMarkHtml = function bareBrandMarkHtml(input, cls = "mem-row-ico 
 };
 
 function profileRowIconHtml(p) {
-  return window.bareBrandMarkHtml(p, "profile-row-ico", false);
+  return window.bareBrandMarkHtml(p, "profile-row-ico", true);
 }
 
 function lastOpenedHtml(value) {
@@ -456,13 +456,15 @@ function rowHtml(p, index) {
     ${c.sequence ? `<td class="dim seq-cell" title="点击数字修改序号，或拖动行调整顺序"><button type="button" class="seq-num-btn" data-action="edit-seq" data-id="${p.id}" title="点击输入目标序号">${profileSeq(p.id)}</button></td>` : ""}
     ${c.daily_task ? dailyTaskCellHtml(p) : ""}
     <td class="profile-identity">
-      <div class="cell-name">
-        <div class="cell-name-top">
-          ${profileRowIconHtml(p)}
-          <button type="button" class="txt" data-action="detail" data-id="${p.id}" aria-haspopup="dialog" title="${esc(p.name)}">${esc(p.name)}</button>
-          ${agentControlBadge(p)}
+      <div class="profile-row">
+        ${profileRowIconHtml(p)}
+        <div class="cell-name">
+          <div class="cell-name-top">
+            <button type="button" class="txt" data-action="detail" data-id="${p.id}" aria-haspopup="dialog" title="${esc(p.name)}">${esc(p.name)}</button>
+            ${agentControlBadge(p)}
+          </div>
+          <span class="profile-meta">${statusHtml(p)}<span class="profile-engine" title="${esc(cfg)}" translate="no">Chromium</span>${socialRowBadges(p)}${typeof window.teamSyncRowBadge === "function" ? window.teamSyncRowBadge(p) : ""}</span>
         </div>
-        <span class="profile-meta">${statusHtml(p)}<span class="profile-engine" title="${esc(cfg)}" translate="no">Chromium</span>${socialRowBadges(p)}${typeof window.teamSyncRowBadge === "function" ? window.teamSyncRowBadge(p) : ""}</span>
       </div>
     </td>
     ${c.custom_group ? `<td>

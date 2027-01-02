@@ -264,6 +264,11 @@ function formatBoundSmsBadgeLabel(p) {
   return `${tail}手机绑定`;
 }
 
+const _DARK_SOCIAL_PILL_COLORS = new Set([
+  "#000", "#000000", "#09090b", "#0d0d0d", "#0f172a", "#111", "#111111",
+  "#111827", "#181717", "#18181b", "#1f2937", "#27272a", "#334155",
+]);
+
 function socialRowBadges(p) {
   const parts = [];
   const plats = parseProfilePlatforms(p);
@@ -276,14 +281,15 @@ function socialRowBadges(p) {
       const rawUser = pInfo.username || (idx === 0 ? (p.account_username || "") : "");
       const text = rawUser ? rawUser.slice(0, maxLen) : m.label;
       const tip = `${m.label}${rawUser ? " · " + rawUser : " · 未填账号"}（点击管理该平台账密）`;
-      return `<button type="button" class="social-pill" style="background:${m.color}" data-action="edit-credentials" data-id="${p.id}" data-cred-plat="${esc(k)}" title="${esc(tip)}">${brandIcon(m.icon)}<span>${esc(text)}</span></button>`;
+      const darkMono = _DARK_SOCIAL_PILL_COLORS.has(String(m.color || "").trim().toLowerCase()) ? " is-dark-mono" : "";
+      return `<button type="button" class="social-pill${darkMono}" style="--plat-c:${m.color}" data-action="edit-credentials" data-id="${p.id}" data-cred-plat="${esc(k)}" title="${esc(tip)}">${brandIcon(m.icon)}<span>${esc(text)}</span></button>`;
     }).join("");
     const extra = plats.length > 4
       ? `<span class="social-acct-chip" title="${esc(plats.slice(4).map((k) => SOCIAL_META[k]?.label || k).join(" / "))}">+${plats.length - 4}</span>`
       : "";
     parts.push(plats.length === 1 ? pills : `<span class="social-pill-group">${pills}${extra}</span>`);
   } else if (p.account_username) {
-    parts.push(`<button type="button" class="social-pill" style="background:#334155" data-action="edit-credentials" data-id="${p.id}" title="${esc(p.account_username)}（点击管理账密）"><span>${esc(p.account_username.slice(0, 15))}</span></button>`);
+    parts.push(`<button type="button" class="social-pill is-dark-mono" style="--plat-c:#475569" data-action="edit-credentials" data-id="${p.id}" title="${esc(p.account_username)}（点击管理账密）"><span>${esc(p.account_username.slice(0, 15))}</span></button>`);
   }
   if ((plats.length > 0 || Boolean(p.account_username)) && !p.has_account_password) {
     const missing = Array.isArray(p.missing_password_platforms) ? p.missing_password_platforms : [];
