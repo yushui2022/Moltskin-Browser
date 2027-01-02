@@ -39,7 +39,17 @@
     "默认推理强度": "Default reasoning effort",
     "思考深度（自动跟随模型默认，点击或滑动调节）": "Thinking depth (follows model default; click or drag to adjust)",
     "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Controls reasoning depth for thinking models (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3, etc.); also adjustable via the side chat slider.",
-    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Unlimited by default (rolling context compaction prevents OOM; repeated failures or loops still auto-halt). Enter 0 for unlimited or set a cap of 5–500 rounds."
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Unlimited by default (rolling context compaction prevents OOM; repeated failures or loops still auto-halt). Enter 0 for unlimited or set a cap of 5–500 rounds.",
+    "浏览器操控与执行权限": "Browser Control & Execution Permissions",
+    "生物": "Bio",
+    "全程拟人轨迹 · 更抗风控": "Human trajectories · anti-detection",
+    "高风控拟人 · 常规页极速": "Human on high-risk · fast elsewhere",
+    "毫秒级 DOM 直达操作": "Millisecond direct DOM actions",
+    "账号与发布前均人工确认": "Confirm account & publish steps",
+    "自动填稿 · 仅发布前确认": "Auto-draft · confirm before publish",
+    "全程自主多窗并发执行": "Autonomous parallel execution",
+    "恢复为默认（智能操控 · 审批模式）": "Reset to default (Auto Control · Approval)",
+    "左右拖动或滚动滚轮切换操控方式": "Drag or scroll to switch control mode"
   },
   "static": {
     "! 固定 IP 锁": "! Static IP Lock",

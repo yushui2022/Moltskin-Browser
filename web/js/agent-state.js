@@ -16,9 +16,9 @@ const AGENT_INPUT_MODE_ICONS = {
   human: "#i-finger",
 };
 const AGENT_INPUT_MODE_LABELS = {
+  human: "生物",
   auto: "智能",
   fast: "极速",
-  human: "拟人",
 };
 const AGENT_EXEC_MODE_ICONS = {
   confirm_account: "#i-shield",
@@ -460,39 +460,35 @@ function renderAgentWelcomeState(advance = false) {
 
 function syncAgentModeUI() {
   const execMode = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
+  const inMode = ["auto", "fast", "human"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
   if ($("agentModeSelect")) {
     $("agentModeSelect").value = execMode;
   }
-  if ($("agentModeWrap")) {
-    $("agentModeWrap").title = AGENT_MODE_HINTS[execMode] || "安全执行模式";
-  }
-  if ($("agentModeBtn")) {
-    $("agentModeBtn").dataset.execMode = execMode;
-    $("agentModeBtn").title = AGENT_MODE_HINTS[execMode] || "安全执行模式";
-  }
-  if ($("agentExecModeIcon")) {
-    $("agentExecModeIcon").setAttribute("href", AGENT_EXEC_MODE_ICONS[execMode] || "#i-shield");
-  }
-  if ($("agentExecModeLabel")) {
-    $("agentExecModeLabel").textContent = AGENT_EXEC_MODE_LABELS[execMode] || "审批模式";
-  }
-  const inMode = ["auto", "fast", "human"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
   if ($("agentInputModeSelect")) {
     $("agentInputModeSelect").value = inMode;
   }
-  if ($("agentInputModeWrap")) {
-    $("agentInputModeWrap").dataset.inputMode = inMode;
-    $("agentInputModeWrap").title = AGENT_INPUT_MODE_HINTS[inMode] || "操控模式";
+  const combinedHint = `${AGENT_INPUT_MODE_HINTS[inMode] || "操控模式"}\n${AGENT_MODE_HINTS[execMode] || "安全执行模式"}`;
+  if ($("agentExecControlWrap")) {
+    $("agentExecControlWrap").dataset.inputMode = inMode;
+    $("agentExecControlWrap").dataset.execMode = execMode;
+    $("agentExecControlWrap").title = combinedHint;
   }
-  if ($("agentInputModeBtn")) {
-    $("agentInputModeBtn").dataset.inputMode = inMode;
-    $("agentInputModeBtn").title = AGENT_INPUT_MODE_HINTS[inMode] || "操控模式";
+  if ($("agentExecControlBtn")) {
+    $("agentExecControlBtn").dataset.inputMode = inMode;
+    $("agentExecControlBtn").dataset.execMode = execMode;
+    $("agentExecControlBtn").title = combinedHint;
   }
   if ($("agentInputModeIcon")) {
     $("agentInputModeIcon").setAttribute("href", AGENT_INPUT_MODE_ICONS[inMode] || "#i-sliders");
   }
   if ($("agentInputModeLabel")) {
-    $("agentInputModeLabel").textContent = AGENT_INPUT_MODE_LABELS[inMode] || "智能操控";
+    $("agentInputModeLabel").textContent = AGENT_INPUT_MODE_LABELS[inMode] || "智能";
+  }
+  if ($("agentExecModeLabel")) {
+    $("agentExecModeLabel").textContent = AGENT_EXEC_MODE_LABELS[execMode] || "审批";
+  }
+  if (typeof window._syncAgentExecControlPop === "function") {
+    window._syncAgentExecControlPop();
   }
   const rawRoundsNum = Number(agentState.maxToolRounds);
   const maxRounds = Number.isInteger(rawRoundsNum) && (rawRoundsNum === 0 || (rawRoundsNum >= 5 && rawRoundsNum <= 500))

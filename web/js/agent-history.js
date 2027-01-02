@@ -701,75 +701,58 @@ if ($("agentInputModeSelect")) {
 
   const INPUT_OPTIONS = [
     {
+      value: "human",
+      short: "生物",
+      title: "生物特征",
+      desc: "全程拟人轨迹 · 更抗风控",
+      tag: "BEZIER",
+    },
+    {
       value: "auto",
-      icon: "#i-sliders",
+      short: "智能",
       title: "智能操控",
-      badge: "推荐",
-      tone: "smart",
-      scene: "input:auto",
-      spec: "ADAPTIVE · AI",
-      micro: "高风控走拟人 · 常规页极速",
-      desc: "社媒与高风控页自动走拟人轨迹，常规页走极速直达",
+      desc: "高风控拟人 · 常规页极速",
+      tag: "AUTO",
     },
     {
       value: "fast",
-      icon: "#i-bolt",
+      short: "极速",
       title: "极速操控",
-      badge: "",
-      tone: "fast",
-      scene: "input:fast",
-      spec: "DOM · <2ms",
-      micro: "毫秒级直达点击与采集",
-      desc: "毫秒级 DOM 直达点击与输入，适合常规网页与高速采集",
-    },
-    {
-      value: "human",
-      icon: "#i-finger",
-      title: "生物特征",
-      badge: "",
-      tone: "human",
-      scene: "input:human",
-      spec: "BIO · BEZIER",
-      micro: "贝塞尔轨迹 · 真人击键节律",
-      desc: "全程贝塞尔鼠标轨迹与真人击键节律，更稳更抗风控",
+      desc: "毫秒级 DOM 直达操作",
+      tag: "0.4ms",
     },
   ];
 
   const EXEC_OPTIONS = [
     {
       value: "confirm_account",
-      icon: "#i-shield",
+      short: "审批",
       title: "审批模式",
-      badge: "",
-      tone: "safe",
-      scene: "exec:confirm_account",
-      spec: "2× GATE · SAFE",
-      micro: "账号操作与发布均需确认",
-      desc: "操作账号与最终发布前均需人工确认，可在卡片中直接改稿",
+      desc: "账号与发布前均人工确认",
     },
     {
       value: "confirm_publish",
-      icon: "#i-clock",
+      short: "自动",
       title: "自动模式",
-      badge: "",
-      tone: "auto",
-      scene: "exec:confirm_publish",
-      spec: "DRAFT · 1 GATE",
-      micro: "自动填草稿 · 发布前停驻",
-      desc: "开窗与填写草稿自动执行，仅在最终发布前请你确认",
+      desc: "自动填稿 · 仅发布前确认",
     },
     {
       value: "auto",
-      icon: "#i-bolt",
+      short: "Solo",
       title: "Solo 模式",
-      badge: "",
-      tone: "solo",
-      scene: "exec:auto",
-      spec: "3× MATRIX · LIVE",
-      micro: "全程自主并发 · 实时回传",
-      desc: "全程自主并发执行，实时画面回传，适合批量矩阵任务",
+      desc: "全程自主多窗并发执行",
     },
   ];
+
+  function inputOptionIdx(val) {
+    const i = INPUT_OPTIONS.findIndex((o) => o.value === val);
+    return i >= 0 ? i : 1;
+  }
+
+  function execOptionIdx(val) {
+    const i = EXEC_OPTIONS.findIndex((o) => o.value === val);
+    return i >= 0 ? i : 0;
+  }
 
   const REASONING_ALL_STOPS = [
     { value: "off", label: "关闭", title: "关闭思考", desc: "直出不推理 · 延迟最低", hz: "0 Hz" },
@@ -1034,368 +1017,449 @@ if ($("agentInputModeSelect")) {
     }
   }
 
-  // 6-Scene 3D Surging Particle VFX Engine for Browser Input Mode & Execution Permission Popovers
-  const _MP_BIO_PTS = (() => {
-    const pts = [];
-    for (let ring = 1; ring <= 11; ring++) {
-      const count = 13 + ring * 5;
-      for (let k = 0; k < count; k++) {
-        const a = (k / count) * Math.PI * 2;
-        const r = ring * 0.088;
-        const warp = Math.sin(a * 2 + ring * 0.42) * 0.088 + Math.cos(a * 3 - ring * 0.28) * 0.042;
-        const nx = Math.cos(a) * (r + warp) * 1.56;
-        const ny = Math.sin(a) * (r + warp) * 0.80;
-        pts.push({ nx, ny, dist: Math.hypot(nx, ny), ring, a });
-      }
+  // Minimalist Monochrome Ink Unified Execution Control Popover (1:1 Sibling of .ag-rs-card)
+  // Scope modes: 0 = Bio B (Braun Halftone Biometric Dot-Field), 1 = Smart (Leica Rangefinder Dual-Phase Morph), 2 = Fast (Hypersonic Streaks + Target Reticle)
+  let _ecRaf = 0;
+  let _ecPhase = 0;
+  let _ecBlend = 1;
+  let _ecTargetBlend = 1;
+  let _ecDragging = null; // null | { kind: "in"|"ex", host: Element, val: string, ratio: number }
+  let _ecLastPointerUpAt = 0;
+
+  function _stopExecControlAnim() {
+    if (_ecRaf) {
+      cancelAnimationFrame(_ecRaf);
+      _ecRaf = 0;
     }
-    return pts;
-  })();
-
-  const _MP_SPEED_PTS = Array.from({ length: 92 }, (_, i) => ({
-    a: ((i * 137.508) % 360) * (Math.PI / 180),
-    z: ((i * 17.3) % 100) / 100,
-    spd: 0.48 + (i % 9) * 0.075,
-    rad: 0.7 + (i % 4) * 0.35,
-  }));
-
-  const _MP_VAULT_PTS = (() => {
-    const pts = [];
-    const n = 220;
-    const golden = Math.PI * (3 - Math.sqrt(5));
-    for (let i = 0; i < n; i++) {
-      const y = 1 - (i / (n - 1)) * 2;
-      const r = Math.sqrt(Math.max(0, 1 - y * y));
-      const th = golden * i;
-      const layer = i % 3 === 0 ? 0.68 : 1.0;
-      pts.push({ x: Math.cos(th) * r * layer, y: y * layer, z: Math.sin(th) * r * layer, inner: layer < 0.9 });
-    }
-    return pts;
-  })();
-
-  const _MP_STREAM_PTS = Array.from({ length: 168 }, (_, i) => ({
-    u: ((i * 29.7) % 100) / 100,
-    lane: ((i % 11) - 5) / 5,
-    spd: 0.14 + (i % 7) * 0.022,
-    ph: i * 1.13,
-    sz: 0.75 + (i % 4) * 0.38,
-  }));
-
-  let _mpRaf = 0;
-  let _mpActiveScene = "";
-  let _mpBaseOpt = null;
-  let _mpTilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
-
-  function _stopModePreviewAnim() {
-    if (_mpRaf) {
-      cancelAnimationFrame(_mpRaf);
-      _mpRaf = 0;
-    }
-    _mpActiveScene = "";
-    _mpBaseOpt = null;
-    _mpTilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
+    _ecDragging = null;
   }
 
-  function _setModeStageMeta(opt) {
-    if (!opt) return;
-    _mpActiveScene = opt.scene || "";
-    const stage = $("agentMpStage");
-    if (stage) stage.dataset.tone = opt.tone || "";
-    const titleEl = $("agentMpTitle");
-    const microEl = $("agentMpMicro");
-    const specEl = $("agentMpSpec");
-    if (titleEl) titleEl.textContent = opt.title || "";
-    if (microEl) microEl.textContent = opt.micro || "";
-    if (specEl) specEl.textContent = opt.spec || "";
+  function _ecClamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
   }
 
-  function _drawModeVfxFrame(t) {
-    const stage = $("agentMpStage");
-    const cv = $("agentMpCanvas");
-    if (!stage || !cv) return;
+  function _ecLerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function _drawExecControlScopeFrame(t) {
+    const scope = $("agentEcScope");
+    const cv = $("agentEcCanvas");
+    if (!scope || !cv) return;
     const ctx = cv.getContext("2d");
     if (!ctx) return;
-    const r = cv.getBoundingClientRect();
-    if (r.width < 12 || r.height < 12) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const tw = Math.round(r.width * dpr);
-    const th = Math.round(r.height * dpr);
-    if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; }
-    const w = r.width;
-    const h = r.height;
-
-    _mpTilt.cx += (_mpTilt.tx - _mpTilt.cx) * 0.10;
-    _mpTilt.cy += (_mpTilt.ty - _mpTilt.cy) * 0.10;
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    const w = scope.clientWidth || 290;
+    const h = scope.clientHeight || 52;
+    const cw = Math.round(w * dpr);
+    const ch = Math.round(h * dpr);
+    if (cv.width !== cw || cv.height !== ch) {
+      cv.width = cw;
+      cv.height = ch;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "lighter";
 
-    const scene = _mpActiveScene;
-    const cx = w * 0.56 + _mpTilt.cx * 7;
-    const cy = h * 0.50 + _mpTilt.cy * 4;
+    const isDark = document.documentElement.dataset.mode === "dark";
+    const r = isDark ? 241 : 15;
+    const g = isDark ? 245 : 23;
+    const b = isDark ? 249 : 42;
+    const rgba = (a) => `rgba(${r},${g},${b},${_ecClamp(a, 0, 1).toFixed(3)})`;
+    const midY = h * 0.51;
 
-    if (scene === "input:human") {
-      // Surging 3D Biometric Fingerprint Particle Ocean (zero wireframe rings)
-      const sc = Math.min(w * 0.38, h * 0.72);
-      const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, sc * 1.7);
-      bg.addColorStop(0, "rgba(99,102,241,0.34)");
-      bg.addColorStop(0.55, "rgba(56,189,248,0.12)");
-      bg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+    // Whisper-quiet precision vertical grid hairlines (identical to .ag-rs-scope)
+    ctx.strokeStyle = rgba(isDark ? 0.055 : 0.042);
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      const gx = Math.round((w / 4) * i) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(gx, 6);
+      ctx.lineTo(gx, h - 6);
+      ctx.stroke();
+    }
 
-      const wavePos = (t * 0.44) % 1.45;
-      const waveFade = Math.max(0, 1 - wavePos / 1.45);
-      const sweepX = ((t * 0.28) % 1.45 - 0.22) * w;
-      const sg = ctx.createLinearGradient(sweepX - 58, 0, sweepX + 58, 0);
-      sg.addColorStop(0, "rgba(129,140,248,0)");
-      sg.addColorStop(0.5, "rgba(129,140,248,0.11)");
-      sg.addColorStop(1, "rgba(129,140,248,0)");
-      ctx.fillStyle = sg; ctx.fillRect(sweepX - 58, 0, 116, h);
+    // Subtle vertical scrub hairline while dragging across the scope well
+    if (_ecDragging && _ecDragging.kind === "in" && _ecDragging.host === scope && _ecDragging.ratio >= 0) {
+      const sx = 8 + (w - 16) * _ecDragging.ratio;
+      ctx.strokeStyle = rgba(0.24);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx, 4);
+      ctx.lineTo(sx, h - 4);
+      ctx.stroke();
+    }
 
-      for (let i = 0; i < _MP_BIO_PTS.length; i++) {
-        const pt = _MP_BIO_PTS[i];
-        const zW = Math.sin(pt.dist * 7.5 - t * 2.1 + pt.a * 0.8) * 0.82 + Math.cos(pt.nx * 3.1 - t * 1.1) * 0.18;
-        const persp = 1 + zW * 0.055;
-        const px = cx + (pt.nx * persp + _mpTilt.cx * (zW + 1) * 0.05) * sc;
-        const py = cy + ((pt.ny * 0.92 - zW * 0.062) * persp + _mpTilt.cy * (zW + 1) * 0.035) * sc;
-        const wS = Math.max(0, 1 - Math.abs(pt.dist - wavePos * 1.25) * 3.8) * (0.35 + 0.65 * waveFade);
-        const bS = Math.max(0, 1 - Math.abs(px - sweepX) / 46);
-        const en = Math.min(1, wS * 0.88 + bS * 0.72);
-        const dp = (zW + 1) * 0.5;
-        const rad = 0.82 + dp * 0.92 + en * 1.15;
-        const al = 0.18 + dp * 0.27 + en * 0.55;
-        if (en > 0.28) {
-          ctx.beginPath(); ctx.arc(px, py, rad * 2.45, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(165,180,252,${(en * 0.23).toFixed(3)})`; ctx.fill();
+    const bioW = _ecClamp(1 - _ecBlend, 0, 1);
+    const autoW = _ecClamp(1 - Math.abs(_ecBlend - 1), 0, 1);
+    const fastW = _ecClamp(_ecBlend - 1, 0, 1);
+
+    // 1) BIO B: Braun Monochrome Halftone Biometric Dot-Field (30x6 precision ink micro-dots)
+    if (bioW > 0.01) {
+      const cols = 30;
+      const rows = 6;
+      const padX = 14;
+      const padY = 9;
+      const waveX = ((t * 0.38) % 1.4) - 0.2;
+      for (let ri = 0; ri < rows; ri++) {
+        const nr = ri / (rows - 1);
+        const nrEnv = 0.45 + 0.55 * Math.sin(nr * Math.PI);
+        for (let ci = 0; ci < cols; ci++) {
+          const nc = ci / (cols - 1);
+          const arch = Math.exp(-Math.pow((nc - 0.46) * 2.8, 2)) * (1.0 - Math.abs(nr - 0.5) * 1.4) * 9.5;
+          const drift = Math.sin(nc * 7.5 - t * 1.35 + nr * 2.4) * 3.2;
+          const x = _ecLerp(padX, w - padX, nc);
+          const y = _ecLerp(padY, h - padY, nr) - arch * 0.65 + drift;
+
+          const dWave = nc - waveX;
+          const surge = Math.exp(-dWave * dWave * 20.0);
+          const localRidge = 0.5 + 0.5 * Math.sin(nc * 9.0 + nr * 5.0 - t * 1.8);
+          const centerEnv = Math.sin(nc * Math.PI) * nrEnv;
+
+          const radius = 0.65 + (localRidge * 0.75 + surge * 1.35) * (0.55 + 0.45 * centerEnv);
+          const tagFadeX = _ecClamp((nc - 0.74) / 0.12, 0, 1);
+          const tagFadeY = _ecClamp((0.40 - nr) / 0.24, 0, 1);
+          const tagClear = 1 - tagFadeX * tagFadeY * 0.88;
+          const alpha = (0.14 + localRidge * 0.28 + surge * 0.58) * (0.4 + 0.6 * centerEnv) * tagClear * bioW;
+
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = rgba(alpha);
+          ctx.fill();
         }
-        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${en > 0.44 ? "238,242,255" : (pt.ring % 2 === 0 ? "165,180,252" : "125,211,252")},${Math.min(0.98, al).toFixed(3)})`;
-        ctx.fill();
       }
-    } else if (scene === "input:fast") {
-      // 3D Hyperspeed Optical Tunnel + Precision Coordinate Lock Nodes
-      const vx = w * 0.60 + _mpTilt.cx * 14;
-      const vy = h * 0.48 + _mpTilt.cy * 8;
-      const bg = ctx.createRadialGradient(vx, vy, 2, vx, vy, w * 0.58);
-      bg.addColorStop(0, "rgba(56,189,248,0.34)");
-      bg.addColorStop(0.5, "rgba(37,99,235,0.14)");
-      bg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+    }
 
-      for (let i = 0; i < _MP_SPEED_PTS.length; i++) {
-        const s = _MP_SPEED_PTS[i];
-        const z = (s.z + t * s.spd) % 1;
-        const p1 = Math.pow(z, 1.9);
-        const p0 = Math.pow(Math.max(0, z - 0.09), 1.9);
-        const rx = w * 0.62, ry = h * 0.78;
-        const x1 = vx + Math.cos(s.a) * p1 * rx;
-        const y1 = vy + Math.sin(s.a) * p1 * ry;
-        const x0 = vx + Math.cos(s.a) * p0 * rx;
-        const y0 = vy + Math.sin(s.a) * p0 * ry;
-        const al = Math.sin(z * Math.PI) * 0.85;
-        if (al < 0.04) continue;
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
-        ctx.strokeStyle = `rgba(${z > 0.62 ? "224,242,254" : "96,165,250"},${(al * 0.78).toFixed(3)})`;
-        ctx.lineWidth = 0.75 + p1 * 1.45;
-        ctx.lineCap = "round";
-        ctx.stroke();
-
-        ctx.beginPath(); ctx.arc(x1, y1, s.rad * (0.55 + p1 * 1.15), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(240,249,255,${Math.min(0.96, al * 1.05).toFixed(3)})`;
-        ctx.fill();
-      }
-    } else if (scene === "input:auto") {
-      // Dual-Realm Adaptive Particle Split (Left: surging biometric droplets | Right: blazing cyan pulses)
-      const splitX = w * 0.54 + _mpTilt.cx * 5;
-      const gL = ctx.createRadialGradient(w * 0.28, h * 0.5, 4, w * 0.28, h * 0.5, w * 0.44);
-      gL.addColorStop(0, "rgba(20,184,166,0.28)");
-      gL.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = gL; ctx.fillRect(0, 0, w, h);
-
-      const gR = ctx.createRadialGradient(w * 0.80, h * 0.5, 4, w * 0.80, h * 0.5, w * 0.40);
-      gR.addColorStop(0, "rgba(56,189,248,0.26)");
-      gR.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = gR; ctx.fillRect(0, 0, w, h);
-
-      // Soft optical prism divider sheen
-      const pg = ctx.createLinearGradient(splitX - 18, 0, splitX + 18, 0);
-      pg.addColorStop(0, "rgba(94,234,212,0)");
-      pg.addColorStop(0.5, "rgba(186,230,253,0.22)");
-      pg.addColorStop(1, "rgba(56,189,248,0)");
-      ctx.fillStyle = pg; ctx.fillRect(splitX - 18, 0, 36, h);
-
-      // Left realm: undulating biometric cluster
-      const lcx = w * 0.30 + _mpTilt.cx * 5, lcy = h * 0.52 + _mpTilt.cy * 3;
-      const lsc = h * 0.56;
-      for (let i = 0; i < _MP_BIO_PTS.length; i += 2) {
-        const pt = _MP_BIO_PTS[i];
-        const zW = Math.sin(pt.dist * 7.2 - t * 2.0 + pt.a) * 0.85;
-        const px = lcx + pt.nx * 0.72 * lsc;
-        const py = lcy + (pt.ny * 0.86 - zW * 0.065) * lsc;
-        if (px > splitX - 2) continue;
-        const dp = (zW + 1) * 0.5;
-        const en = Math.max(0, 1 - Math.abs(pt.dist - ((t * 0.45) % 1.4)) * 3.5);
-        const rad = 0.8 + dp * 0.85 + en * 0.95;
-        if (en > 0.32) {
-          ctx.beginPath(); ctx.arc(px, py, rad * 2.3, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(94,234,212,${(en * 0.22).toFixed(3)})`; ctx.fill();
-        }
-        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${en > 0.48 ? "204,251,241" : "94,234,212"},${(0.22 + dp * 0.28 + en * 0.48).toFixed(3)})`;
-        ctx.fill();
-      }
-      // Right realm: rapid parallel DOM light packets streaking out of the prism
-      for (let i = 0; i < 64; i++) {
-        const s = _MP_STREAM_PTS[i];
-        const u = (s.u + t * (s.spd * 2.4)) % 1;
-        const px = splitX + 4 + u * (w - splitX);
-        const py = h * 0.50 + s.lane * (h * 0.38) + _mpTilt.cy * 3;
-        const al = Math.sin(u * Math.PI) * 0.82;
-        ctx.beginPath(); ctx.moveTo(Math.max(splitX + 2, px - 14), py); ctx.lineTo(px, py);
-        ctx.strokeStyle = `rgba(125,211,252,${(al * 0.65).toFixed(3)})`;
-        ctx.lineWidth = 1.0 + s.sz * 0.35;
-        ctx.stroke();
-        ctx.beginPath(); ctx.arc(px, py, 0.9 + s.sz * 0.55, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(224,242,254,${Math.min(0.95, al * 1.1).toFixed(3)})`;
-        ctx.fill();
-      }
-    } else if (scene === "exec:confirm_account") {
-      // 3D Dual-Layer Rotating Titanium Vault Shield Dome (220 particles)
-      const sc = Math.min(w * 0.32, h * 0.56);
-      const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, sc * 1.9);
-      bg.addColorStop(0, "rgba(148,163,184,0.28)");
-      bg.addColorStop(0.55, "rgba(99,102,241,0.11)");
-      bg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
-
-      const ryO = t * 0.36 + _mpTilt.cx * 0.45;
-      const ryI = -t * 0.52 + _mpTilt.cx * 0.35;
-      const rxT = 0.32 + _mpTilt.cy * 0.30;
-      const cRx = Math.cos(rxT), sRx = Math.sin(rxT);
-      const sweepY = Math.sin(t * 1.15) * 0.85;
-
-      for (let i = 0; i < _MP_VAULT_PTS.length; i++) {
-        const p = _MP_VAULT_PTS[i];
-        const ang = p.inner ? ryI : ryO;
-        const cA = Math.cos(ang), sA = Math.sin(ang);
-        const x1 = p.x * cA - p.z * sA;
-        const z1 = p.x * sA + p.z * cA;
-        const y2 = p.y * cRx - z1 * sRx;
-        const z2 = p.y * sRx + z1 * cRx;
-        const persp = 1.65 / (2.35 - z2);
-        const px = cx + x1 * sc * 1.48 * persp;
-        const py = cy + y2 * sc * 0.92 * persp;
-        const depth = Math.max(0, Math.min(1, (z2 + 1) * 0.5));
-        const band = Math.max(0, 1 - Math.abs(p.y - sweepY) * 2.8);
-        const rad = (p.inner ? 0.72 : 0.92) + depth * 0.95 + band * 0.85;
-        const al = 0.14 + depth * 0.38 + band * 0.45;
-        if (band > 0.38 && depth > 0.45) {
-          ctx.beginPath(); ctx.arc(px, py, rad * 2.3, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(226,232,240,${(band * 0.22).toFixed(3)})`; ctx.fill();
-        }
-        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${band > 0.48 ? "248,250,252" : (p.inner ? "165,180,252" : "203,213,225")},${Math.min(0.95, al).toFixed(3)})`;
-        ctx.fill();
-      }
-    } else if (scene === "exec:confirm_publish") {
-      // 3D Warm Champagne Drafting Starlight Stream pausing before a luminous optical Publish Gate
-      const gateX = w * 0.77 + _mpTilt.cx * 5;
-      const gBg = ctx.createRadialGradient(gateX, h * 0.5, 4, gateX, h * 0.5, w * 0.48);
-      gBg.addColorStop(0, "rgba(251,191,36,0.26)");
-      gBg.addColorStop(0.55, "rgba(217,119,6,0.09)");
-      gBg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = gBg; ctx.fillRect(0, 0, w, h);
-
-      // Luminous vertical optical gate curtain
-      const gg = ctx.createLinearGradient(gateX - 18, 0, gateX + 18, 0);
-      gg.addColorStop(0, "rgba(251,191,36,0)");
-      gg.addColorStop(0.5, "rgba(253,230,138,0.34)");
-      gg.addColorStop(1, "rgba(251,191,36,0)");
-      ctx.fillStyle = gg; ctx.fillRect(gateX - 18, 8, 36, h - 16);
-
-      ctx.beginPath(); ctx.moveTo(gateX, 12); ctx.lineTo(gateX, h - 12);
-      ctx.strokeStyle = "rgba(254,243,199,0.52)";
-      ctx.lineWidth = 1.2;
+    // 2) AUTO: Leica Rangefinder Dual-Phase Morph (Left organic curves <-> Right express tracks)
+    if (autoW > 0.01) {
+      const splitX = Math.round(w * 0.50) + 0.5;
+      ctx.strokeStyle = rgba(0.24 * autoW);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(splitX, 6);
+      ctx.lineTo(splitX, h - 6);
       ctx.stroke();
 
-      for (let i = 0; i < _MP_STREAM_PTS.length; i++) {
-        const s = _MP_STREAM_PTS[i];
-        const rawU = (s.u + t * s.spd) % 1;
-        // Ease-out deceleration as particles glide up to the publish checkpoint
-        const eased = 1 - Math.pow(1 - rawU, 2.4);
-        const px = 8 + eased * (gateX - 16);
-        const wave = Math.sin(eased * 6.5 - t * 1.9 + s.ph) * (9 * (1 - eased * 0.55));
-        const py = h * 0.50 + s.lane * (h * 0.34) * (1 - eased * 0.32) + wave + _mpTilt.cy * 4;
-        const nearGate = Math.pow(eased, 2.2);
-        const fadeOut = rawU > 0.88 ? (1 - rawU) / 0.12 : Math.min(1, rawU / 0.12);
-        const rad = s.sz * (0.75 + nearGate * 0.85);
-        const al = (0.24 + nearGate * 0.68) * fadeOut;
-        if (nearGate > 0.45) {
-          ctx.beginPath(); ctx.arc(px, py, rad * 2.4, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(251,191,36,${(nearGate * 0.22 * fadeOut).toFixed(3)})`; ctx.fill();
-        }
-        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${nearGate > 0.58 ? "254,249,195" : "252,211,77"},${Math.min(0.96, al).toFixed(3)})`;
-        ctx.fill();
-      }
-    } else {
-      // exec:auto — 3D 3-Lane Parallel Matrix Particle Surge (Solo Mode)
-      const bg = ctx.createRadialGradient(w * 0.55, h * 0.5, 4, w * 0.55, h * 0.5, w * 0.58);
-      bg.addColorStop(0, "rgba(16,185,129,0.32)");
-      bg.addColorStop(0.55, "rgba(56,189,248,0.12)");
-      bg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = rgba(0.45 * autoW);
+      ctx.beginPath();
+      ctx.moveTo(splitX - 3.5, 6.5);
+      ctx.lineTo(splitX + 3.5, 6.5);
+      ctx.moveTo(splitX - 3.5, h - 6.5);
+      ctx.lineTo(splitX + 3.5, h - 6.5);
+      ctx.stroke();
 
-      const lanes = [h * 0.26, h * 0.50, h * 0.74];
-      for (let i = 0; i < _MP_STREAM_PTS.length; i++) {
-        const s = _MP_STREAM_PTS[i];
-        const li = i % 3;
-        const u = (s.u + t * (s.spd * 1.45 + li * 0.03)) % 1;
-        const px = u * w;
-        const env = Math.sin(u * Math.PI);
-        const swell = Math.sin(u * 8.5 - t * (2.3 + li * 0.35) + li * 2.1);
-        const py = lanes[li] + swell * (7.5 * env) + (s.lane * 5.5) + _mpTilt.cy * (li - 1) * 3;
-        const crest = (swell + 1) * 0.5;
-        const pulse = Math.max(0, 1 - Math.abs(u - ((t * 0.42 + li * 0.33) % 1)) * 5.5);
-        const en = Math.min(1, crest * 0.45 + pulse * 0.85);
-        const rad = 0.75 + s.sz * 0.62 + en * 0.95;
-        const al = (0.20 + en * 0.74) * Math.min(1, env * 2.2);
-        if (pulse > 0.32) {
-          ctx.beginPath(); ctx.arc(px, py, rad * 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(110,231,183,${(pulse * 0.24).toFixed(3)})`; ctx.fill();
+      const smartY = (nx, lane) => {
+        const base = midY + lane * 7.2;
+        if (nx >= 0.50) return base;
+        const distLeft = (0.50 - nx) * 2.0;
+        const env = Math.sin(distLeft * Math.PI * 0.85);
+        const wave = Math.sin(nx * 10.5 - t * 1.45 + lane * 0.75) * 7.5 * env
+          + Math.cos(nx * 5.0 + t * 0.8) * 2.2 * distLeft;
+        return base + wave;
+      };
+
+      for (let lane = -1; lane <= 1; lane++) {
+        const isMain = lane === 0;
+        ctx.beginPath();
+        for (let x = 0; x <= splitX; x += 2) {
+          const y = smartY(x / w, lane);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
         }
-        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${en > 0.55 ? "220,252,231" : (li === 1 ? "94,234,212" : "110,231,183")},${Math.min(0.96, al).toFixed(3)})`;
+        ctx.strokeStyle = rgba((isMain ? 0.82 : 0.24) * autoW);
+        ctx.lineWidth = isMain ? 1.7 : 1.05;
+        ctx.stroke();
+
+        const ry = midY + lane * 7.2;
+        ctx.strokeStyle = rgba((isMain ? 0.26 : 0.12) * autoW);
+        ctx.lineWidth = isMain ? 1.2 : 0.95;
+        ctx.beginPath();
+        ctx.moveTo(splitX, ry);
+        ctx.lineTo(w, ry);
+        ctx.stroke();
+
+        const spd = 1.15 + Math.abs(lane) * 0.35;
+        const p = (t * spd + (lane + 1) * 0.34) % 1;
+        const sx1 = _ecLerp(splitX, w + 28, p);
+        const sx0 = Math.max(splitX, sx1 - (isMain ? 38 : 24));
+        if (sx1 > splitX && sx0 < w) {
+          const gr = ctx.createLinearGradient(sx0, ry, Math.min(w, sx1), ry);
+          gr.addColorStop(0, rgba(0));
+          gr.addColorStop(1, rgba((isMain ? 0.90 : 0.45) * autoW));
+          ctx.strokeStyle = gr;
+          ctx.lineWidth = isMain ? 1.9 : 1.2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(sx0, ry);
+          ctx.lineTo(Math.min(w, sx1), ry);
+          ctx.stroke();
+        }
+      }
+
+      const rawCyc = (t * 0.38) % 1;
+      let nx;
+      if (rawCyc < 0.72) {
+        nx = _ecLerp(0.04, 0.50, rawCyc / 0.72);
+      } else {
+        const s = (rawCyc - 0.72) / 0.28;
+        nx = _ecLerp(0.50, 0.98, Math.pow(s, 0.72));
+      }
+      const px = nx * w;
+      const py = smartY(nx, 0);
+
+      const crossFlash = Math.exp(-Math.pow((nx - 0.50) * 28, 2));
+      if (crossFlash > 0.05) {
+        ctx.strokeStyle = rgba(crossFlash * 0.75 * autoW);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(splitX, midY - 12);
+        ctx.lineTo(splitX, midY + 12);
+        ctx.stroke();
+      }
+
+      if (nx < 0.50) {
+        ctx.beginPath();
+        ctx.arc(px, py, 5.0, 0, Math.PI * 2);
+        ctx.fillStyle = rgba(0.12 * autoW);
         ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = rgba(0.95 * autoW);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = rgba(0.88 * autoW);
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(px - 4.5, py - 4.5, 9, 9);
+        ctx.fillStyle = rgba(0.95 * autoW);
+        ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
       }
     }
 
-    ctx.restore();
+    // 3) FAST: Hypersonic Monochrome Velocity Streaks + Instant-Snap DOM Target Reticle
+    if (fastW > 0.01) {
+      ctx.strokeStyle = rgba(0.24 * fastW);
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(w, midY);
+      ctx.stroke();
+
+      for (let i = 0; i < 9; i++) {
+        const lane = (i - 4) * 4.4;
+        const spd = 1.35 + (i % 3) * 0.55;
+        const head = ((t * spd + i * 0.27) % 1.35) - 0.15;
+        const len = 0.18 + (i % 4) * 0.08;
+        const x1 = head * w;
+        const x0 = (head - len) * w;
+        const y = midY + lane;
+        const gr = ctx.createLinearGradient(x0, y, x1, y);
+        const peakA = (i === 4 ? 0.90 : (i % 2 === 0 ? 0.55 : 0.28)) * fastW;
+        gr.addColorStop(0, rgba(0));
+        gr.addColorStop(1, rgba(peakA));
+        ctx.strokeStyle = gr;
+        ctx.lineWidth = i === 4 ? 2.0 : 1.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1, y);
+        ctx.stroke();
+      }
+
+      const step = Math.floor(t * 4.2) % 3;
+      const tx = w * (0.22 + step * 0.28);
+      ctx.strokeStyle = rgba(0.88 * fastW);
+      ctx.lineWidth = 1.35;
+      ctx.strokeRect(tx - 5.5, midY - 5.5, 11, 11);
+      ctx.fillStyle = rgba(0.94 * fastW);
+      ctx.fillRect(tx - 1.5, midY - 1.5, 3, 3);
+    }
   }
 
-  function _startModePreviewLoop() {
-    if (_mpRaf) { cancelAnimationFrame(_mpRaf); _mpRaf = 0; }
+  function _startExecControlLoop() {
+    _stopExecControlAnim();
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     if (reduced) {
-      requestAnimationFrame(() => _drawModeVfxFrame(1.6));
+      _ecBlend = _ecTargetBlend;
+      _drawExecControlScopeFrame(1.4);
       return;
     }
+    let lastTs = 0;
     const tick = (now) => {
-      if (pop.hidden || (openKind !== "inputMode" && openKind !== "execMode") || !$("agentMpCanvas")) {
-        _mpRaf = 0;
+      if (pop.hidden || openKind !== "execControl" || !$("agentEcCanvas")) {
+        _ecRaf = 0;
         return;
       }
-      if (!document.hidden) _drawModeVfxFrame(now * 0.001);
-      _mpRaf = requestAnimationFrame(tick);
+      const dt = lastTs ? _ecClamp((now - lastTs) / 1000, 0.001, 0.05) : 0.016;
+      lastTs = now;
+      if (!document.hidden) {
+        _ecPhase += dt;
+        const lerpRate = _ecDragging && _ecDragging.kind === "in" ? 1 : (1 - Math.exp(-10 * dt));
+        _ecBlend = _ecLerp(_ecBlend, _ecTargetBlend, lerpRate);
+        if (Math.abs(_ecTargetBlend - _ecBlend) < 0.001) _ecBlend = _ecTargetBlend;
+        _drawExecControlScopeFrame(_ecPhase);
+      }
+      _ecRaf = requestAnimationFrame(tick);
     };
-    _drawModeVfxFrame(performance.now() * 0.001);
-    _mpRaf = requestAnimationFrame(tick);
+    _drawExecControlScopeFrame(_ecPhase);
+    _ecRaf = requestAnimationFrame(tick);
   }
+
+  function buildExecControlHtml() {
+    const curIn = ["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
+    const curEx = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
+    const inIdx = inputOptionIdx(curIn);
+    const exIdx = execOptionIdx(curEx);
+    const inOpt = INPUT_OPTIONS[inIdx];
+    const exOpt = EXEC_OPTIONS[exIdx];
+    const isDef = curIn === "auto" && curEx === "confirm_account";
+
+    _ecBlend = inIdx;
+    _ecTargetBlend = inIdx;
+
+    const inStops = INPUT_OPTIONS.map((o, i) => `
+      <button type="button" class="ag-ec-stop${i === inIdx ? " is-active" : ""}" data-ec-in="${esc(o.value)}" aria-pressed="${i === inIdx}">${esc(o.short)}</button>`).join("");
+    const exStops = EXEC_OPTIONS.map((o, i) => `
+      <button type="button" class="ag-ec-stop${i === exIdx ? " is-active" : ""}" data-ec-ex="${esc(o.value)}" aria-pressed="${i === exIdx}">${esc(o.short)}</button>`).join("");
+
+    return `
+      <div class="ag-ec-card" id="agentExecControlCard" data-in-idx="${inIdx}" data-ex-idx="${exIdx}">
+        <div class="ag-rs-head">
+          <div class="ag-rs-readout" id="agentEcInReadout">
+            <strong class="ag-rs-title" id="agentEcInTitle">${esc(inOpt.title)}</strong>
+            <span class="ag-rs-sep" aria-hidden="true">·</span>
+            <span class="ag-rs-desc" id="agentEcInSub">${esc(inOpt.desc)}</span>
+          </div>
+          <button type="button" class="ag-rs-auto-btn${isDef ? " is-muted" : ""}" id="agentEcResetBtn" data-ec-reset="1" title="恢复为默认（智能操控 · 审批模式）">${isDef ? "默认" : "恢复默认"}</button>
+        </div>
+
+        <div class="ag-rs-scope ag-ec-scope" id="agentEcScope" title="左右拖动或滚动滚轮切换操控方式">
+          <canvas class="ag-rs-wave" id="agentEcCanvas"></canvas>
+          <span class="ag-rs-hz" id="agentEcTag">${esc(inOpt.tag)}</span>
+        </div>
+
+        <div class="ag-ec-deck-wrap" id="agentEcInTrack" style="--ec-pos:${inIdx}" role="slider" tabindex="0" aria-label="操控模式" aria-valuemin="0" aria-valuemax="${INPUT_OPTIONS.length - 1}" aria-valuenow="${inIdx}" aria-valuetext="${esc(inOpt.title)}">
+          <div class="ag-rs-rail">
+            <div class="ag-ec-thumb" aria-hidden="true"></div>
+            <div class="ag-ec-stops">${inStops}</div>
+          </div>
+        </div>
+
+        <div class="ag-ec-div" aria-hidden="true"></div>
+
+        <div class="ag-ec-sub-blk">
+          <div class="ag-rs-head">
+            <div class="ag-rs-readout" id="agentEcExReadout">
+              <strong class="ag-ec-sub-title" id="agentEcExTitle">${esc(exOpt.title)}</strong>
+              <span class="ag-rs-sep" aria-hidden="true">·</span>
+              <span class="ag-rs-desc" id="agentEcExSub">${esc(exOpt.desc)}</span>
+            </div>
+          </div>
+
+          <div class="ag-ec-deck-wrap" id="agentEcExTrack" style="--ec-pos:${exIdx}" role="slider" tabindex="0" aria-label="安全执行模式" aria-valuemin="0" aria-valuemax="${EXEC_OPTIONS.length - 1}" aria-valuenow="${exIdx}" aria-valuetext="${esc(exOpt.title)}">
+            <div class="ag-rs-rail">
+              <div class="ag-ec-thumb" aria-hidden="true"></div>
+              <div class="ag-ec-stops">${exStops}</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function updateExecControlVisual(inVal, exVal, { rawInPos = null, rawExPos = null } = {}) {
+    const card = $("agentExecControlCard");
+    if (!card) return;
+    const prevInIdx = Number(card.dataset.inIdx ?? 1);
+    const prevExIdx = Number(card.dataset.exIdx ?? 0);
+    const inIdx = inputOptionIdx(inVal);
+    const exIdx = execOptionIdx(exVal);
+    const inOpt = INPUT_OPTIONS[inIdx];
+    const exOpt = EXEC_OPTIONS[exIdx];
+    const inPos = rawInPos !== null ? _ecClamp(rawInPos, 0, INPUT_OPTIONS.length - 1) : inIdx;
+    const exPos = rawExPos !== null ? _ecClamp(rawExPos, 0, EXEC_OPTIONS.length - 1) : exIdx;
+
+    card.dataset.inIdx = String(inIdx);
+    card.dataset.exIdx = String(exIdx);
+
+    const inTitle = $("agentEcInTitle");
+    const inSub = $("agentEcInSub");
+    const inTag = $("agentEcTag");
+    const inReadout = $("agentEcInReadout");
+    if (inTitle) inTitle.textContent = inOpt.title;
+    if (inSub) inSub.textContent = inOpt.desc;
+    if (inTag) inTag.textContent = inOpt.tag;
+    if (inReadout && prevInIdx !== inIdx) {
+      inReadout.classList.remove("is-shift-up", "is-shift-down");
+      void inReadout.offsetWidth;
+      inReadout.classList.add(inIdx > prevInIdx ? "is-shift-up" : "is-shift-down");
+    }
+
+    const exTitle = $("agentEcExTitle");
+    const exSub = $("agentEcExSub");
+    const exReadout = $("agentEcExReadout");
+    if (exTitle) exTitle.textContent = exOpt.title;
+    if (exSub) exSub.textContent = exOpt.desc;
+    if (exReadout && prevExIdx !== exIdx) {
+      exReadout.classList.remove("is-shift-up", "is-shift-down");
+      void exReadout.offsetWidth;
+      exReadout.classList.add(exIdx > prevExIdx ? "is-shift-up" : "is-shift-down");
+    }
+
+    const inTrack = $("agentEcInTrack");
+    if (inTrack) {
+      inTrack.style.setProperty("--ec-pos", inPos.toFixed(4));
+      inTrack.setAttribute("aria-valuenow", String(inIdx));
+      inTrack.setAttribute("aria-valuetext", inOpt.title);
+      inTrack.querySelectorAll("[data-ec-in]").forEach((btn, i) => {
+        const active = i === inIdx;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    const exTrack = $("agentEcExTrack");
+    if (exTrack) {
+      exTrack.style.setProperty("--ec-pos", exPos.toFixed(4));
+      exTrack.setAttribute("aria-valuenow", String(exIdx));
+      exTrack.setAttribute("aria-valuetext", exOpt.title);
+      exTrack.querySelectorAll("[data-ec-ex]").forEach((btn, i) => {
+        const active = i === exIdx;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    const resetBtn = $("agentEcResetBtn");
+    if (resetBtn) {
+      const isDef = inOpt.value === "auto" && exOpt.value === "confirm_account";
+      resetBtn.textContent = isDef ? "默认" : "恢复默认";
+      resetBtn.classList.toggle("is-muted", isDef);
+    }
+
+    _ecTargetBlend = inPos;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      _ecBlend = inPos;
+      _drawExecControlScopeFrame(1.4);
+    }
+  }
+
+  async function _persistExecControl(patch) {
+    if (patch.input_mode) agentState.inputMode = patch.input_mode;
+    if (patch.mode) agentState.mode = patch.mode;
+    syncAgentModeUI();
+    try {
+      await api("/agent/config", { method: "PUT", body: JSON.stringify(patch) });
+    } catch (_) {}
+  }
+
+  window._syncAgentExecControlPop = () => {
+    if (pop.hidden || openKind !== "execControl" || _ecDragging) return;
+    const curIn = ["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
+    const curEx = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
+    updateExecControlVisual(curIn, curEx);
+  };
 
   function closeComposerPop() {
     _stopReasoningAnim();
-    _stopModePreviewAnim();
+    _stopExecControlAnim();
     if (!openKind && pop.hidden) return;
     openKind = "";
     pop.hidden = true;
@@ -1462,66 +1526,29 @@ if ($("agentInputModeSelect")) {
       </div>`;
   }
 
-  function buildRichModeMenuHtml(headerTitle, options, currentVal, attrName) {
-    const curOpt = options.find((o) => o.value === currentVal) || options[0];
-    _mpBaseOpt = curOpt;
-    _mpActiveScene = curOpt.scene || "";
-    const items = options.map((opt) => {
-      const on = opt.value === currentVal;
-      return `
-        <button type="button" class="ag-cpop-opt${on ? " is-active" : ""}" role="option" aria-selected="${on}" ${attrName}="${esc(opt.value)}" data-tone="${esc(opt.tone || "")}" data-scene="${esc(opt.scene || "")}">
-          <span class="ag-cpop-opt-ico" aria-hidden="true"><svg class="i"><use href="${opt.icon}"></use></svg></span>
-          <span class="ag-cpop-opt-body">
-            <span class="ag-cpop-opt-top">
-              <strong>${esc(opt.title)}</strong>
-              ${opt.badge ? `<span class="ag-cpop-rec">${esc(opt.badge)}</span>` : ""}
-            </span>
-            <small>${esc(opt.desc)}</small>
-          </span>
-          <svg class="i ag-cpop-chk" aria-hidden="true"><use href="#i-check"></use></svg>
-        </button>`;
-    }).join("");
-    return `
-      <div class="ag-mp-stage" id="agentMpStage" data-tone="${esc(curOpt.tone || "")}">
-        <canvas class="ag-mp-canvas" id="agentMpCanvas" aria-hidden="true"></canvas>
-        <div class="ag-mp-hud">
-          <span class="ag-mp-cat">${esc(headerTitle)}</span>
-          <span class="ag-mp-spec" id="agentMpSpec">${esc(curOpt.spec || "")}</span>
-        </div>
-        <div class="ag-mp-focus">
-          <strong id="agentMpTitle">${esc(curOpt.title)}</strong>
-          <span id="agentMpMicro">${esc(curOpt.micro || "")}</span>
-        </div>
-      </div>
-      <div class="ag-cpop-opts">${items}</div>`;
-  }
-
   function openComposerPop(kind, triggerBtn) {
+    if (kind === "inputMode" || kind === "execMode") kind = "execControl";
     if (openKind === kind && !pop.hidden) {
       closeComposerPop();
       return;
     }
     _stopReasoningAnim();
-    _stopModePreviewAnim();
+    _stopExecControlAnim();
     openKind = kind;
     box.querySelectorAll("[data-cpop]").forEach((b) => b.setAttribute("aria-expanded", String(b === triggerBtn)));
     pop.dataset.kind = kind;
     if (kind === "model") {
       pop.innerHTML = buildModelMenuHtml();
-    } else if (kind === "inputMode") {
-      const cur = ["auto", "fast", "human"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
-      pop.innerHTML = buildRichModeMenuHtml("浏览器操控方式", INPUT_OPTIONS, cur, "data-cpop-input");
-    } else if (kind === "execMode") {
-      const cur = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
-      pop.innerHTML = buildRichModeMenuHtml("安全执行权限", EXEC_OPTIONS, cur, "data-cpop-exec");
+    } else if (kind === "execControl") {
+      pop.innerHTML = buildExecControlHtml();
     } else if (kind === "reasoning") {
       pop.innerHTML = buildReasoningSliderHtml();
     }
     pop.hidden = false;
     if (kind === "reasoning") {
       _startReasoningWaveLoop();
-    } else if (kind === "inputMode" || kind === "execMode") {
-      _startModePreviewLoop();
+    } else if (kind === "execControl") {
+      _startExecControlLoop();
     }
 
     // Align horizontally over the clicked trigger while clamping cleanly inside the composer box.
@@ -1570,26 +1597,28 @@ if ($("agentInputModeSelect")) {
       setTimeout(() => window.openAiProviderEditor?.("", { openPresets: true }), 80);
       return;
     }
-    const inBtn = e.target.closest("[data-cpop-input]");
-    if (inBtn) {
-      const val = inBtn.dataset.cpopInput;
-      closeComposerPop();
-      const sel = $("agentInputModeSelect");
-      if (sel) {
-        sel.value = val;
-        sel.onchange?.({ target: sel });
-      }
+    const ecInBtn = e.target.closest("[data-ec-in]");
+    if (ecInBtn) {
+      if (Date.now() - _ecLastPointerUpAt < 120) return;
+      const val = ecInBtn.dataset.ecIn;
+      const curEx = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
+      updateExecControlVisual(val, curEx);
+      _persistExecControl({ input_mode: val });
       return;
     }
-    const exBtn = e.target.closest("[data-cpop-exec]");
-    if (exBtn) {
-      const val = exBtn.dataset.cpopExec;
-      closeComposerPop();
-      const sel = $("agentModeSelect");
-      if (sel) {
-        sel.value = val;
-        sel.onchange?.({ target: sel });
-      }
+    const ecExBtn = e.target.closest("[data-ec-ex]");
+    if (ecExBtn) {
+      if (Date.now() - _ecLastPointerUpAt < 120) return;
+      const val = ecExBtn.dataset.ecEx;
+      const curIn = ["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
+      updateExecControlVisual(curIn, val);
+      _persistExecControl({ mode: val });
+      return;
+    }
+    const ecResetBtn = e.target.closest("[data-ec-reset]");
+    if (ecResetBtn) {
+      updateExecControlVisual("auto", "confirm_account");
+      _persistExecControl({ input_mode: "auto", mode: "confirm_account" });
       return;
     }
     const rsStopBtn = e.target.closest("[data-rs-stop]");
@@ -1608,35 +1637,120 @@ if ($("agentInputModeSelect")) {
     }
   });
 
-  // Live hover preview & 3D pointer parallax for inputMode / execMode popovers
+  // Real-time continuous scrub-drag, wheel & keyboard controls for the Unified Execution Control Popover
+  function _ecMetricsFromPointer(clientX, hostEl, opts) {
+    const rect = hostEl.getBoundingClientRect();
+    const count = opts.length;
+    const isScope = hostEl.id === "agentEcScope";
+    const pad = isScope ? 8 : 3;
+    const innerW = Math.max(1, rect.width - pad * 2);
+    let ratio = _ecClamp((clientX - (rect.left + pad)) / innerW, 0, 1);
+    if (!isScope && document.documentElement.dir === "rtl") ratio = 1 - ratio;
+    const rawPos = isScope
+      ? ratio * (count - 1)
+      : _ecClamp(ratio * count - 0.5, 0, count - 1);
+    const nearestIdx = Math.round(rawPos);
+    return { ratio, pos: rawPos, idx: nearestIdx, val: opts[nearestIdx].value };
+  }
+
+  pop.addEventListener("pointerdown", (e) => {
+    const host = e.target.closest("#agentEcScope, #agentEcInTrack, #agentEcExTrack");
+    if (!host) return;
+    e.preventDefault();
+    const kind = host.id === "agentEcExTrack" ? "ex" : "in";
+    const opts = kind === "ex" ? EXEC_OPTIONS : INPUT_OPTIONS;
+    const track = $(kind === "ex" ? "agentEcExTrack" : "agentEcInTrack");
+    if (track) track.classList.add("is-dragging");
+    try { host.setPointerCapture(e.pointerId); } catch (_) {}
+    const m = _ecMetricsFromPointer(e.clientX, host, opts);
+    _ecDragging = { kind, host, val: m.val, ratio: m.ratio };
+    const curIn = kind === "in" ? m.val : (["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto");
+    const curEx = kind === "ex" ? m.val : (["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account");
+    updateExecControlVisual(curIn, curEx, kind === "in" ? { rawInPos: m.pos } : { rawExPos: m.pos });
+  });
+
   pop.addEventListener("pointermove", (e) => {
-    const stage = e.target.closest("#agentMpStage");
-    if (stage) {
-      const r = stage.getBoundingClientRect();
-      if (r.width && r.height) {
-        const nx = (e.clientX - r.left) / r.width;
-        const ny = (e.clientY - r.top) / r.height;
-        stage.style.setProperty("--mx", `${(nx * 100).toFixed(1)}%`);
-        stage.style.setProperty("--my", `${(ny * 100).toFixed(1)}%`);
-        _mpTilt.tx = (nx - 0.5) * 2;
-        _mpTilt.ty = (ny - 0.5) * 2;
-      }
+    if (!_ecDragging) return;
+    const { kind, host } = _ecDragging;
+    const opts = kind === "ex" ? EXEC_OPTIONS : INPUT_OPTIONS;
+    const m = _ecMetricsFromPointer(e.clientX, host, opts);
+    _ecDragging.val = m.val;
+    _ecDragging.ratio = m.ratio;
+    const curIn = kind === "in" ? m.val : (["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto");
+    const curEx = kind === "ex" ? m.val : (["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account");
+    updateExecControlVisual(curIn, curEx, kind === "in" ? { rawInPos: m.pos } : { rawExPos: m.pos });
+  });
+
+  function _finishEcDrag(e) {
+    if (!_ecDragging) return;
+    const { kind, host, val } = _ecDragging;
+    _ecDragging = null;
+    _ecLastPointerUpAt = Date.now();
+    const track = $(kind === "ex" ? "agentEcExTrack" : "agentEcInTrack");
+    if (track) track.classList.remove("is-dragging");
+    if (host && e && typeof e.pointerId === "number") {
+      try { host.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+    const curIn = kind === "in" ? val : (["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto");
+    const curEx = kind === "ex" ? val : (["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account");
+    updateExecControlVisual(curIn, curEx);
+    _persistExecControl(kind === "in" ? { input_mode: curIn } : { mode: curEx });
+  }
+
+  pop.addEventListener("pointerup", _finishEcDrag);
+  pop.addEventListener("pointercancel", _finishEcDrag);
+
+  pop.addEventListener("wheel", (e) => {
+    const host = e.target.closest("#agentEcScope, #agentEcInTrack, #agentEcExTrack");
+    if (!host) return;
+    e.preventDefault();
+    const isEx = host.id === "agentEcExTrack";
+    const opts = isEx ? EXEC_OPTIONS : INPUT_OPTIONS;
+    const curIn = ["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
+    const curEx = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
+    const curIdx = isEx ? execOptionIdx(curEx) : inputOptionIdx(curIn);
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : -e.deltaY;
+    const nextIdx = _ecClamp(curIdx + (delta > 0 ? 1 : -1), 0, opts.length - 1);
+    const nextVal = opts[nextIdx].value;
+    if (isEx) {
+      updateExecControlVisual(curIn, nextVal);
+      _persistExecControl({ mode: nextVal });
+    } else {
+      updateExecControlVisual(nextVal, curEx);
+      _persistExecControl({ input_mode: nextVal });
+    }
+  }, { passive: false });
+
+  pop.addEventListener("keydown", (e) => {
+    const track = e.target.closest("#agentEcInTrack, #agentEcExTrack");
+    if (!track) return;
+    const isEx = track.id === "agentEcExTrack";
+    const opts = isEx ? EXEC_OPTIONS : INPUT_OPTIONS;
+    const curIn = ["human", "auto", "fast"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
+    const curEx = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
+    let idx = isEx ? execOptionIdx(curEx) : inputOptionIdx(curIn);
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      e.preventDefault();
+      idx = Math.min(opts.length - 1, idx + 1);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+      e.preventDefault();
+      idx = Math.max(0, idx - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      idx = 0;
+    } else if (e.key === "End") {
+      e.preventDefault();
+      idx = opts.length - 1;
+    } else {
       return;
     }
-    const optBtn = e.target.closest(".ag-cpop-opt[data-scene]");
-    if (optBtn && optBtn.dataset.scene !== _mpActiveScene) {
-      const list = openKind === "inputMode" ? INPUT_OPTIONS : (openKind === "execMode" ? EXEC_OPTIONS : null);
-      if (list) {
-        const found = list.find((o) => o.scene === optBtn.dataset.scene);
-        if (found) _setModeStageMeta(found);
-      }
-    }
-  });
-  pop.addEventListener("pointerleave", () => {
-    _mpTilt.tx = 0;
-    _mpTilt.ty = 0;
-    if (_mpBaseOpt && (openKind === "inputMode" || openKind === "execMode")) {
-      _setModeStageMeta(_mpBaseOpt);
+    const nextVal = opts[idx].value;
+    if (isEx) {
+      updateExecControlVisual(curIn, nextVal);
+      _persistExecControl({ mode: nextVal });
+    } else {
+      updateExecControlVisual(nextVal, curEx);
+      _persistExecControl({ input_mode: nextVal });
     }
   });
 

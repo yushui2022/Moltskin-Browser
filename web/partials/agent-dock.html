@@ -112,27 +112,22 @@
             <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
           </button>
           <span class="agent-composer-spacer"></span>
-          <div class="agent-mode-wrap agent-input-mode-wrap" id="agentInputModeWrap" data-input-mode="auto">
+          <div class="agent-mode-wrap agent-exec-control-wrap" id="agentExecControlWrap" data-input-mode="auto" data-exec-mode="confirm_account">
             <select class="agent-mode-select" id="agentInputModeSelect" aria-label="操控模式" hidden>
-              <option value="auto">智能操控</option>
-              <option value="fast">极速操控</option>
               <option value="human">生物特征</option>
+              <option value="auto" selected>智能操控</option>
+              <option value="fast">极速操控</option>
             </select>
-            <button type="button" class="ag-cpill" id="agentInputModeBtn" data-cpop="inputMode" data-input-mode="auto" aria-haspopup="listbox" aria-expanded="false" title="智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达">
-              <svg class="i ag-cpill-ico" aria-hidden="true"><use id="agentInputModeIcon" href="#i-sliders"/></svg>
-              <span class="ag-cpill-label" id="agentInputModeLabel">智能操控</span>
-              <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
-            </button>
-          </div>
-          <div class="agent-mode-wrap" id="agentModeWrap">
             <select class="agent-mode-select" id="agentModeSelect" aria-label="安全执行模式" hidden>
               <option value="confirm_account">审批模式</option>
               <option value="confirm_publish">自动模式</option>
               <option value="auto">Solo模式</option>
             </select>
-            <button type="button" class="ag-cpill" id="agentModeBtn" data-cpop="execMode" data-exec-mode="confirm_account" aria-haspopup="listbox" aria-expanded="false" title="操作账号与最终发布前均需人工确认">
-              <svg class="i ag-cpill-ico" aria-hidden="true"><use id="agentExecModeIcon" href="#i-shield"/></svg>
-              <span class="ag-cpill-label" id="agentExecModeLabel">审批模式</span>
+            <button type="button" class="ag-cpill ag-cpill-exec" id="agentExecControlBtn" data-cpop="execControl" data-input-mode="auto" data-exec-mode="confirm_account" aria-haspopup="dialog" aria-expanded="false" title="浏览器操控与执行权限">
+              <svg class="i ag-cpill-ico" aria-hidden="true"><use id="agentInputModeIcon" href="#i-sliders"/></svg>
+              <span class="ag-cpill-label" id="agentInputModeLabel">智能</span>
+              <span class="ag-cpill-vsep" aria-hidden="true"></span>
+              <span class="ag-cpill-label" id="agentExecModeLabel">审批</span>
               <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
             </button>
           </div>
