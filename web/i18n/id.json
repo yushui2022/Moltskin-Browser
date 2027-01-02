@@ -79,7 +79,9 @@
     "发送消息后将展示网页与对话上下文构成": "Rincian konteks web & chat tampil setelah mengirim pesan",
     "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opsional: simpan data halaman atau status jendela (mis. #1 Grok)",
     "复制 QQ 群号 1107954733": "Salin ID grup QQ 1107954733",
-    "已复制 QQ 群号 1107954733": "ID grup QQ 1107954733 disalin"
+    "已复制 QQ 群号 1107954733": "ID grup QQ 1107954733 disalin",
+    "微信四群": "Grup WeChat 4",
+    "社区四群": "Grup 4"
   },
   "static": {
     "! 固定 IP 锁": "! Kunci IP Statis",

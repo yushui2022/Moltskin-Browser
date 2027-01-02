@@ -79,7 +79,9 @@
     "发送消息后将展示网页与对话上下文构成": "Mesaj gönderildikten sonra web ve sohbet dökümü görünür",
     "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "İsteğe bağlı: korunacak sayfa verisi veya pencere durumu (örn. #1 Grok)",
     "复制 QQ 群号 1107954733": "QQ grup kimliği 1107954733 kopyala",
-    "已复制 QQ 群号 1107954733": "QQ grup kimliği 1107954733 kopyalandı"
+    "已复制 QQ 群号 1107954733": "QQ grup kimliği 1107954733 kopyalandı",
+    "微信四群": "WeChat Grubu 4",
+    "社区四群": "Grup 4"
   },
   "static": {
     "! 固定 IP 锁": "! Sabit IP Kilidi",
