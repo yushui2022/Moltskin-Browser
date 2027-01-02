@@ -717,8 +717,7 @@ def _install_profile_state(root: Path, data: bytes):
             elif source.is_file():
                 rollback.callback(target.unlink, missing_ok=True)
             if source.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(source, target)
+                host_platform.atomic_install_file(source, target)
         if cookie_store.read_cookies(root, strict=True) != expected:
             raise TeamSyncError("SYNC_STATE_MISMATCH", "落盘状态与同步快照不一致，已回滚", 409)
         yield len(expected)

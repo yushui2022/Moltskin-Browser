@@ -9,6 +9,8 @@ from pathlib import Path
 import time
 from typing import Any
 
+from moltskin._platforms import current as host_platform
+
 from .. import secret_store
 from .formats import _normalize_persisted
 from .queues import (
@@ -30,9 +32,11 @@ from .schema import (
     chromium_cookies_path,
 )
 from .sqlite_store import (
+    _native_storage_occupied,
     _read_plaintext_rows_from_sqlite,
     _scrub_sqlite_file,
     read_chromium_cookies,
+    scrub_plaintext_cookies,
 )
 
 
@@ -160,6 +164,7 @@ def write_chromium_cookies(
     if replace_all and not items:
         clear_pending_cookie_errors(base)
 
+    host_platform.repair_profile_sandbox_acls(base)
     return {"applied": len(items), "mode": mode}
 
 
@@ -251,4 +256,68 @@ def hydrate_portable_chromium_cookies(
                 scrub_all_plaintext=True,
             )
 
+    host_platform.repair_profile_sandbox_acls(base)
     return len(merged_portable)
+
+
+def prepare_profile_cookies_for_launch(user_data_dir: str | Path) -> list[dict[str, Any]]:
+    """Repair OS sandbox ACLs, scrub legacy plaintext rows, and self-heal empty SQLite cookie stores.
+
+    If a previous session fell back to an in-memory CookieMonster (for example,
+    after a v1.0.22/v1.0.23 cross-directory ``os.replace`` stripped Windows LPAC
+    ACLs on ``Default\\Network\\Cookies``) so ``moltskin-pending-session-cookies.enc``
+    was already consumed while ``Cookies`` SQLite remained 0 rows, re-queue
+    unexpired persistent cookies from ``moltskin-portable-cookies.enc`` so logins
+    recover automatically on launch (#425).
+    """
+    base = Path(user_data_dir)
+    host_platform.repair_profile_sandbox_acls(base)
+    _facade("scrub_plaintext_cookies", scrub_plaintext_cookies)(base)
+    host_platform.repair_profile_sandbox_acls(base)
+
+    read_pending_fn = _facade("read_pending_session_cookies", read_pending_session_cookies)
+    pending = read_pending_fn(base, strict=True)
+    if pending:
+        return pending
+
+    portable_path = base / CHROMIUM_PORTABLE_FILENAME
+    if not portable_path.is_file() or portable_path.is_symlink():
+        return pending
+    if _facade("_native_storage_occupied", _native_storage_occupied)(base):
+        return pending
+
+    try:
+        portable_mtime = portable_path.stat().st_mtime
+        newest_db_mtime = 0.0
+        for rel in CHROMIUM_COOKIE_DATABASES:
+            cand = base / rel
+            if cand.is_file() and not cand.is_symlink():
+                newest_db_mtime = max(newest_db_mtime, cand.stat().st_mtime)
+        # Do not revive cookies when Chromium actively flushed a newer 0-row DB
+        # (e.g. user cleared browser data right before an unconfirmed crash).
+        if newest_db_mtime > portable_mtime + 0.001:
+            return pending
+    except OSError:
+        return pending
+
+    now_ts = time.time()
+    read_portable_fn = _facade("_read_portable_chromium_cookies", _read_portable_chromium_cookies)
+    unexpired = [
+        item
+        for item in read_portable_fn(base, strict=True)
+        if item.get("expires", -1) != -1 and float(item.get("expires") or 0) > now_ts
+    ]
+    if not unexpired:
+        return pending
+
+    save_pending_fn = _facade("save_pending_session_cookies", save_pending_session_cookies)
+    with _pending_ctx(base):
+        if not read_pending_fn(base, strict=True):
+            save_pending_fn(base, unexpired)
+    return read_pending_fn(base, strict=True)
+
+
+def _pending_ctx(base: Path):
+    from .schema import pending_lock
+
+    return _facade("pending_lock", pending_lock)(base)

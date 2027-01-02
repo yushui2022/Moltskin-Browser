@@ -344,6 +344,24 @@ PY
   3. **改动 `packages/js/` 或文档/版本/补丁口径（约 3 秒）**：加跑 `npm --prefix packages/js test` 与 `uv run pytest -q tests/test_docs_consistency.py`。
   4. **改动 `chromium/`、内核补丁或指纹启动参数（约 10 秒）**：加跑 `MOLTSKIN_KEY_BACKEND=file uv run python chromium/benchmark_fingerprint.py` 确认 20/20 全过（注意 `FP05` ClientRects 噪声只作用于行内文字 `<span>`，不作用于 `inline-block` 块盒）。
 
+### 7.1 跨平台真机实测与状态持久化验收铁律（严禁单平台 / Mock 盲签）
+
+历史回归教训（如 `#384/#398` Windows 安装目录自更新、`#399/#406/#425` Windows DPAPI 离线对账与 LPAC `Default\Network\Cookies` 跨目录替换掉登录、`#402` Windows 托盘重复图标）证明：**仅靠 macOS 离线单元测试或 Mock CDP 无法暴露 OS 沙箱权限、NTFS 安全描述符继承、独占文件锁与多轮重启持久化问题**。所有研发 Agent 修改功能与发包时必须严格执行以下 4 条硬规范：
+
+1. **禁止仅靠单平台单测或 Mock 推断跨平台功能“已修好”**：
+   - 凡触及**文件系统原子替换/移动**（`os.replace` / `shutil.move` / SQLite `VACUUM`）、**系统沙箱与文件 ACL**（Windows LPAC `S-1-15-3-*` + `Mandatory Label\Low Mandatory Level`、macOS Keychain / Gatekeeper、Linux AppArmor）、**系统凭据解密**（Windows DPAPI `Local State` / OS Keychain）、**桌面进程退出与覆盖安装**（`WM_CLOSE` / 原生右上角 `X` 关窗 / `TerminateProcess` / Inno Setup `{app}` 升级）的改动，**必须在目标系统的真实原生 Chromium 内核上跑出「修复前复现（Before）→ 修复后通过（After）」的 A/B 实测证据**。
+   - 未在对应目标系统真机验证前，严禁合并入 `main` 或在 Issue / PR 中声称“已验证修复”。
+2. **Windows 远程真机验收必须投递至交互式桌面会话（Session 1）**：
+   - 通过 OpenSSH 连入 Windows 测试机时，`sshd` 运行在 **Session 0（服务会话）**：Chromium 的 Windows **LPAC `NetworkService` 沙箱、系统托盘窗口（`Chrome_StatusTrayWindow`）与桌面窗口消息（`WM_CLOSE`）在 Session 0 下均会失真或无法初始化 `Default\Network\Cookies`**。
+   - Agent 远程在 Windows 真机实测浏览器行为时，必须通过计划任务 `schtasks /Create ... /SC ONCE /ST 00:00 /IT /F` + `schtasks /Run` 投递到当前登录用户的**交互式桌面会话（Session 1）**执行；Python 脚本读取 SQLite 时必须使用 `with closing(sqlite3.connect(...)):` 立即释放句柄（防止触发 Chromium `set_exclusive_database_file_lock(true)` 独占锁冲突而静默回退内存库），测试结束后立即清理临时计划任务与临时目录。
+3. **状态持久化、团队同步与备份恢复的「双启动闭环 + 升级自愈」硬门禁**：
+   - 由于启动期 CDP 注入（`moltskin-pending-session-cookies.enc`）或 Chromium 内存 `CookieMonster` 会制造“第 1 次开窗登录正常、底层 SQLite 实际 0 行未落盘、第 2 次重开全掉”的假阳性，凡涉及 **Cookie 读写、团队同步（`sync.push` / `sync.pull`）、备份与恢复（`backup.create` / `backup.restore`）、离线对账（`reconcile_portable_snapshot_from_sqlite`）或清缓存保登录态** 的改动，必须实测通过以下三步闭环：
+     1) **已初始化老环境覆盖测试**：先用真实 Chromium 启动过一次环境（生成原生 `Default\Network` LPAC ACL 与旧状态）后再执行 `pull` / `restore` / `write_cookies`，**严禁只测从未启动过的空目录**；
+     2) **`Launch 1 → 关窗（覆盖面板 stop() 与原生 X 关窗）→ 离线查盘 → Launch 2 重启`**：第 1 次关窗后离线校验 `Default/Network/Cookies` 真实行数 `> 0`、无明文 `value`（Windows 额外用 `icacls` 校验同时具备 `S-1-15-3-*` 与 `Low Mandatory Level`），随后在 `pending` 已清空的前提下执行 **Launch 2 重启**，通过 CDP 读取活体 Cookie 确认 100% 留存；
+     3) **历史已受损环境无感自愈（Upgrade Self-Heal）**：构造或保留上一已发版遗留的异常目录现场（如 `needs_review=1` 或 0 行无沙箱写权限的 `Cookies` 空壳 + `pending` 已删空），直接启动验证用户**无需手动删文件或重新登录**即可自动恢复并在二次重启后持续留存。
+4. **大局观横向排查（禁止“指哪修哪”）**：
+   - 动笔改代码前，必须横向检索全仓所有同类机制一并收敛至统一抽象层（系统差异统一收入 `moltskin/_platforms/`）：例如修复 `team_sync._install_profile_state` 跨目录替换文件丢失 Windows 沙箱权限时，必须同步覆盖 `backup.restore`、`_scrub_sqlite_file` 等所有写盘入口；修改 Chromium 启动开关（如合并 `--disable-features`）时，必须同步检查 `chromium.py`、`open_panel.py`、`standalone.py` 等全部拉起点。
+
 ## 8. 标准发版、可复核原生验收与 Chromium 上游升级 SOP
 
 ### 8.1 当前内核与补丁基线
@@ -399,7 +417,16 @@ PY
 5. 自动归档原始证据包 `moltskin-evidence-v<VERSION>-macos-arm64.tar.gz`（含 `build-manifest.json`、`junit.xml`、`pytest.log`、`acceptance-report.json`、`acceptance-report.md`）并连同 `.dmg`、`.sha256` 一并上传至 GitHub Release；
 6. 自动 `curl -sIL` 验证公网下载链接返回 `HTTP 200`（杜绝 404）。
 
-### 8.4 Chromium 上游版本升级流程
+### 8.4 双端（macOS + Windows 11 真机）正式发包硬性签收清单
+
+任何正式版本（`v1.0.x`）构建安装包并对外发布前，除跑通上述编译、签名与 `run_native_acceptance.py`（100+ 项）外，**必须在 macOS 真机与 Windows 11 真机（Session 1 交互式桌面会话）上对打包产物同时跑通以下端到端签收项**，缺任何一端实测日志不得发版：
+
+1. **内核与指纹/行为基准**：打包产物内置 `Chromium` / `Browser\chrome.exe` 的 `--version --moltskin-capabilities` 探针数达标，`chromium/benchmark_fingerprint.py`（`20/20`）与 `chromium/benchmark_behavioral.py`（`6/6`）全绿。
+2. **双关闭路径持久化闭环**：新建/已有环境写入持久化 Cookie 与 LocalStorage → 分别测试**面板优雅关闭（`stop()`）**与**窗口右上角原生 `X` 关闭** → 重启环境确认登录态完整保留且 `needs_review == 0`。
+3. **团队同步与全量备份「双启动闭环」**：在已启动过的环境上分别执行 `sync.pull` 与 `backup.restore` → `Launch 1` 开窗并关窗 → 校验磁盘 `Default/Network/Cookies` 行数 `> 0`（Windows `icacls` 含 `S-1-15-3-*` 与 `Low Mandatory Level`）→ `Launch 2` 二次重开确认登录态 100% 不掉。
+4. **Windows 安装器与便携包自更新闭环**：验证 Inno Setup 安装包（含 `{app}\data\updates\` 覆盖升级，退出码 `0`）与便携 `.zip` 原地更新后正常拉起面板与环境窗口，托盘无多余原生 Chromium 图标泄漏。
+
+### 8.5 Chromium 上游版本升级流程
 
 - 巡检最新 Stable 版本（零费用、免 Key）：
   ```bash

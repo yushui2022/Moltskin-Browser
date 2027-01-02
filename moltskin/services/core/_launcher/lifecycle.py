@@ -496,6 +496,27 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
                     cookie_store.align_portable_mtime_after_confirmed_stop(
                         stopped_dir, stop_started_utc=stop_started_utc
                     )
+                if (
+                    cdp.export_live_cookies is _REAL_EXPORT_LIVE_COOKIES
+                    and not cookie_store.has_pending_session_cookies(stopped_dir)
+                    and (stopped_dir / cookie_store.CHROMIUM_PORTABLE_FILENAME).is_file()
+                    and not cookie_store._native_storage_occupied(stopped_dir)
+                ):
+                    now_ts = time.time()
+                    unexpired = [
+                        item
+                        for item in cookie_store._read_portable_chromium_cookies(stopped_dir)
+                        if item.get("expires", -1) != -1 and float(item.get("expires") or 0) > now_ts
+                    ]
+                    if unexpired:
+                        host_platform.repair_profile_sandbox_acls(stopped_dir)
+                        cookie_store.save_pending_session_cookies(stopped_dir, unexpired)
+                        db.log(
+                            "profile.cookie_sqlite_persist_failed",
+                            session["profile_id"],
+                            {"session_id": session_id, "requeued": len(unexpired)},
+                            actor=actor,
+                        )
             except Exception:  # noqa: BLE001
                 pass
         finish_session(session_id, session["profile_id"], "killed" if forced else "stopped")

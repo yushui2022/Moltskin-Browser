@@ -399,8 +399,7 @@ def _launch_impl(
         if profile["startup_page"] == "custom"
         else restored_hib_urls
     )
-    cookie_store.scrub_plaintext_cookies(profile_dir)
-    pending_session_cookies = cookie_store.read_pending_session_cookies(profile_dir, strict=True)
+    pending_session_cookies = cookie_store.prepare_profile_cookies_for_launch(profile_dir)
     # Chromium rejects multiple command-line targets in headless mode. Reuse
     # the existing post-connect path for these and for larger saved tab sets.
     needs_tab_restore = profile["startup_page"] != "restore" and (

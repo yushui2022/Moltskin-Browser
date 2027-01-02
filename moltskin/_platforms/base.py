@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import os
 from pathlib import Path
+import shutil
+import uuid
 
 
 class PlatformAdapter(ABC):
@@ -92,3 +95,24 @@ class PlatformAdapter(ABC):
 
     def cleanup_stale_chromium_lock(self, user_data: Path) -> bool:
         return False
+
+    def atomic_install_file(self, src: Path, dst: Path) -> None:
+        """Atomically install ``src`` at ``dst``, preserving destination directory permissions."""
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(src, dst)
+        except OSError as exc:
+            if exc.errno != 18:  # EXDEV
+                raise
+            tmp = dst.with_name(f".{dst.name}.swap-{uuid.uuid4().hex[:8]}")
+            try:
+                shutil.copy2(src, tmp)
+                os.replace(tmp, dst)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            src.unlink(missing_ok=True)
+
+    def repair_profile_sandbox_acls(self, profile_dir: Path) -> int:
+        """Repair OS sandbox ACLs on profile network storage files when required by the host OS."""
+        return 0

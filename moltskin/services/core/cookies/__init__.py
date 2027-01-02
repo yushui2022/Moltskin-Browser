@@ -87,6 +87,7 @@ from .sqlite_store import (
 )
 from .writer import (
     hydrate_portable_chromium_cookies,
+    prepare_profile_cookies_for_launch,
     read_cookies,
     write_chromium_cookies,
     write_cookies,
@@ -147,6 +148,7 @@ __all__ = [
     "parse_netscape",
     "parse_payload",
     "pending_lock",
+    "prepare_profile_cookies_for_launch",
     "quarantine_pending_cookies",
     "read_chromium_cookies",
     "read_cookies",

@@ -28,6 +28,7 @@ import zipfile
 from cryptography.fernet import Fernet, InvalidToken
 
 from moltskin import __version__
+from moltskin._platforms import current as host_platform
 
 from . import config, cookies as cookie_store, db
 from .cookies import (
@@ -73,21 +74,8 @@ class BackupRestoreError(RuntimeError):
 
 
 def _atomic_move_file(src: Path, dst: Path) -> None:
-    """Atomically replace ``dst`` with ``src`` (same-fs ``os.replace``, cross-fs safe fallback)."""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.replace(src, dst)
-    except OSError as exc:
-        if exc.errno != 18:  # EXDEV
-            raise
-        tmp = dst.with_name(f".{dst.name}.swap-{uuid.uuid4().hex[:8]}")
-        try:
-            shutil.copy2(src, tmp)
-            os.replace(tmp, dst)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
-        src.unlink(missing_ok=True)
+    """Atomically replace ``dst`` with ``src`` while preserving destination directory ACLs."""
+    host_platform.atomic_install_file(src, dst)
 
 
 def _derive_passphrase_fernet(passphrase: str, salt: bytes) -> Fernet:

@@ -19,9 +19,11 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 from ctypes import wintypes
 from pathlib import Path
 
@@ -42,8 +44,18 @@ SWP_SHOWWINDOW = 0x0040
 HWND_TOP = 0
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
+WRITE_OWNER = 0x00080000
+FILE_SHARE_READ = 0x00000001
+FILE_SHARE_WRITE = 0x00000002
+FILE_SHARE_DELETE = 0x00000004
 OPEN_EXISTING = 3
 FILE_ATTRIBUTE_NORMAL = 0x80
+SE_FILE_OBJECT = 1
+DACL_SECURITY_INFORMATION = 0x00000004
+LABEL_SECURITY_INFORMATION = 0x00000010
+UNPROTECTED_DACL_SECURITY_INFORMATION = 0x20000000
+ACL_REVISION = 2
+SDDL_REVISION_1 = 1
 TH32CS_SNAPPROCESS = 0x00000002
 STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
 STATUS_BUFFER_TOO_SMALL = 0xC0000023
@@ -75,9 +87,20 @@ class PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
+class ACL(ctypes.Structure):
+    _fields_ = [
+        ("AclRevision", wintypes.BYTE),
+        ("Sbz1", wintypes.BYTE),
+        ("AclSize", wintypes.WORD),
+        ("AceCount", wintypes.WORD),
+        ("Sbz2", wintypes.WORD),
+    ]
+
+
 _kernel32 = None
 _user32 = None
 _ntdll = None
+_advapi32 = None
 
 
 def _kernel32_lib():
@@ -109,6 +132,8 @@ def _kernel32_lib():
         _kernel32.Process32NextW.restype = wintypes.BOOL
         _kernel32.GetCurrentThreadId.restype = wintypes.DWORD
         _kernel32.GetCurrentThreadId.argtypes = []
+        _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        _kernel32.LocalFree.restype = ctypes.c_void_p
     return _kernel32
 
 
@@ -160,6 +185,33 @@ def _ntdll_lib():
     return _ntdll
 
 
+def _advapi32_lib():
+    global _advapi32
+    if _advapi32 is None:
+        _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        _advapi32.InitializeAcl.argtypes = [ctypes.POINTER(ACL), wintypes.DWORD, wintypes.DWORD]
+        _advapi32.InitializeAcl.restype = wintypes.BOOL
+        _advapi32.SetNamedSecurityInfoW.argtypes = [
+            wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ]
+        _advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+        _advapi32.SetSecurityInfo.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, wintypes.DWORD,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ]
+        _advapi32.SetSecurityInfo.restype = wintypes.DWORD
+        _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.ULONG),
+        ]
+        _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+        _advapi32.GetSecurityDescriptorSacl.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL),
+        ]
+        _advapi32.GetSecurityDescriptorSacl.restype = wintypes.BOOL
+    return _advapi32
+
+
 # --- Pure helpers (testable on any host) ------------------------------------
 def user_data_dir_argument(command_line: str) -> str | None:
     """Return the ``--user-data-dir`` value from a Windows command line."""
@@ -172,6 +224,79 @@ def user_data_dir_argument(command_line: str) -> str | None:
 
 def normalized_path(path: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.normpath(os.path.abspath(os.fspath(path))))
+
+
+def is_network_sandbox_file(path: Path) -> bool:
+    """True when ``path`` sits directly under a Chromium ``Default/Network`` sandbox folder."""
+    parent = path.parent
+    grand = parent.parent
+    return parent.name.lower() == "network" and grand.name.lower() == "default"
+
+
+def _stamp_low_mandatory_label(target: Path) -> bool:
+    """Best-effort stamp ``Mandatory Label\\Low Mandatory Level:(NW)`` onto a Windows file."""
+    if sys.platform != "win32":
+        return False
+    advapi32 = _advapi32_lib()
+    kernel32 = _kernel32_lib()
+    sd = ctypes.c_void_p()
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        "S:(ML;;NW;;;LW)", SDDL_REVISION_1, ctypes.byref(sd), None
+    ):
+        return False
+    try:
+        present = wintypes.BOOL()
+        sacl = ctypes.c_void_p()
+        defaulted = wintypes.BOOL()
+        if not advapi32.GetSecurityDescriptorSacl(
+            sd, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)
+        ):
+            return False
+        handle = kernel32.CreateFileW(
+            str(target),
+            WRITE_OWNER,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        invalid = wintypes.HANDLE(-1).value
+        if not handle or int(handle) == invalid:
+            return False
+        try:
+            rc = advapi32.SetSecurityInfo(
+                handle, SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, None, None, None, sacl
+            )
+            return rc == 0
+        finally:
+            kernel32.CloseHandle(handle)
+    finally:
+        if sd.value:
+            kernel32.LocalFree(sd)
+
+
+def repair_network_sandbox_file_acl(target: Path) -> bool:
+    """Re-enable pure DACL inheritance from ``Default\\Network`` (restoring ``S-1-15-3-*`` LPAC SID)
+    and stamp ``Low Mandatory Level:(NW)`` in-place without deleting ``target``.
+    """
+    if sys.platform != "win32" or not target.is_file() or target.is_symlink():
+        return False
+    advapi32 = _advapi32_lib()
+    empty_acl = ACL()
+    if not advapi32.InitializeAcl(ctypes.byref(empty_acl), ctypes.sizeof(ACL), ACL_REVISION):
+        return False
+    rc = advapi32.SetNamedSecurityInfoW(
+        str(target),
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+        None,
+        None,
+        ctypes.byref(empty_acl),
+        None,
+    )
+    _stamp_low_mandatory_label(target)
+    return rc == 0
 
 
 def command_belongs_to_profile(command_line: str, profile_dir: Path) -> bool:
@@ -653,6 +778,49 @@ class WindowsPlatform(PlatformAdapter):
             pid for pid, command in processes if command_belongs_to_profile(command, profile_dir)
         ]
         return min(candidates) if candidates else None
+
+    def atomic_install_file(self, src: Path, dst: Path) -> None:
+        """Install ``src`` at ``dst`` while inheriting ``dst.parent``'s NTFS DACL & LPAC sandbox SIDs.
+
+        On Windows NTFS, same-volume ``MoveFileExW`` (``os.replace``) across directories
+        preserves ``src``'s non-sandboxed security descriptor instead of inheriting
+        ``Default\\Network``'s ``S-1-15-3-*`` LPAC capability SID, causing Chromium's
+        ``NetworkService`` to silently fall back to an in-memory CookieMonster (#425).
+        Creating a sibling temp file directly inside ``dst.parent`` lets NTFS stamp
+        all inherited ACEs natively before the same-directory atomic ``os.replace``.
+        """
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32" and normalized_path(src.parent) != normalized_path(dst.parent):
+            tmp = dst.with_name(f".{dst.name}.swap-{uuid.uuid4().hex[:8]}")
+            try:
+                shutil.copy2(src, tmp)
+                if is_network_sandbox_file(dst):
+                    _stamp_low_mandatory_label(tmp)
+                os.replace(tmp, dst)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            src.unlink(missing_ok=True)
+            return
+        super().atomic_install_file(src, dst)
+
+    def repair_profile_sandbox_acls(self, profile_dir: Path) -> int:
+        """Re-inherit ``Default\\Network`` LPAC SIDs & Low integrity on all network files in-place."""
+        if sys.platform != "win32":
+            return 0
+        net_dir = Path(profile_dir) / "Default" / "Network"
+        try:
+            if not net_dir.is_dir() or net_dir.is_symlink():
+                return 0
+            repaired = 0
+            for item in net_dir.iterdir():
+                if item.name.startswith(".") or item.is_symlink() or not item.is_file():
+                    continue
+                if repair_network_sandbox_file_acl(item):
+                    repaired += 1
+            return repaired
+        except OSError:
+            return 0
 
 
 def find_process_for_user_data(profile_dir: Path) -> int | None:
