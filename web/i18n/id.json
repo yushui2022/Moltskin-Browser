@@ -77,7 +77,9 @@
     "KV 缓存命中": "Hit cache KV",
     "已自动折叠历史网页快照": "Snapshot halaman lama otomatis diringkas",
     "发送消息后将展示网页与对话上下文构成": "Rincian konteks web & chat tampil setelah mengirim pesan",
-    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opsional: simpan data halaman atau status jendela (mis. #1 Grok)"
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opsional: simpan data halaman atau status jendela (mis. #1 Grok)",
+    "复制 QQ 群号 1107954733": "Salin ID grup QQ 1107954733",
+    "已复制 QQ 群号 1107954733": "ID grup QQ 1107954733 disalin"
   },
   "static": {
     "! 固定 IP 锁": "! Kunci IP Statis",

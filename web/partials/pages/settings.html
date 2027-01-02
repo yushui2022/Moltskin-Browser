@@ -1349,37 +1349,58 @@
           <p>代理配置、指纹隔离、多窗口运营与外部 AI 接入指南</p>
         </div>
         <div class="head-actions">
-          <a class="btn primary" href="https://moltskin.org/zh/" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-globe"></use></svg><span>官方网站</span><svg class="i" aria-hidden="true" style="width:13px;height:13px;opacity:.75"><use href="#i-arrow-up-right"></use></svg></a>
-          <a class="btn" href="https://moltskin.org/zh/tutorials/" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-help"></use></svg><span>实战攻略</span><svg class="i" aria-hidden="true" style="width:13px;height:13px;opacity:.65"><use href="#i-arrow-up-right"></use></svg></a>
-          <a class="btn" href="https://github.com/yushui2022/Moltskin-Browser" target="_blank" rel="noopener noreferrer"><svg class="brand-ico" aria-hidden="true"><use href="#b-github"></use></svg><span>GitHub 开源仓库</span><svg class="i" aria-hidden="true" style="width:13px;height:13px;opacity:.65"><use href="#i-arrow-up-right"></use></svg></a>
+          <a class="btn primary" href="https://moltskin.org/zh/" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-globe"></use></svg><span>官方网站</span><svg class="i help-ext-ico" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
+          <a class="btn" href="https://moltskin.org/zh/tutorials/" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-help"></use></svg><span>实战攻略</span><svg class="i help-ext-ico" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
+          <a class="btn" href="https://github.com/yushui2022/Moltskin-Browser" target="_blank" rel="noopener noreferrer"><svg class="brand-ico" aria-hidden="true"><use href="#b-github"></use></svg><span>GitHub 开源仓库</span><svg class="i help-ext-ico" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
         </div>
       </header>
       <div class="scroll">
-        <div class="settings-grid">
-          <div class="panel">
-            <div class="panel-head"><span class="help-card-head"><span class="help-card-ico" aria-hidden="true"><svg class="i"><use href="#i-finger"/></svg></span>自洽硬件指纹与 2FA 托管</span></div>
-            <div class="panel-body" style="color:var(--muted);line-height:1.7">
-              <p style="margin:0">新建窗口时点击左下角「一键随机生成指纹配置」，可生成彼此匹配的系统、高熵 Client Hints、ANGLE 显卡、Canvas/Audio 微噪声与 WebRTC 保护。在「社媒与账号」里保存账密与 2FA 密钥后，窗口起始页会实时显示 6 位动态码并支持一键拟人填表。</p>
+        <div class="settings-grid help-grid">
+          <div class="panel help-feature-card">
+            <div class="panel-head">
+              <span class="help-card-head is-tight">
+                <span class="help-card-ico" aria-hidden="true"><svg class="i"><use href="#i-finger"/></svg></span>
+                <span class="help-card-title">自洽硬件指纹与 2FA 托管</span>
+              </span>
+            </div>
+            <div class="panel-body help-card-body">
+              <p class="help-desc">新建窗口时点击左下角「一键随机生成指纹配置」，可生成彼此匹配的系统、高熵 Client Hints、ANGLE 显卡、Canvas/Audio 微噪声与 WebRTC 保护。在「社媒与账号」里保存账密与 2FA 密钥后，窗口起始页会实时显示 6 位动态码并支持一键拟人填表。</p>
+              <div class="help-spec-strip" aria-hidden="true">
+                <span class="help-spec-chip mono" translate="no">Client Hints · ANGLE</span>
+                <span class="help-spec-chip mono" translate="no">Canvas · Audio · WebRTC</span>
+                <span class="help-spec-chip mono" translate="no">TOTP 2FA · Auto-Fill</span>
+              </div>
               <div class="help-card-foot">
                 <button class="btn small primary" type="button" data-action="create"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>创建窗口</button>
+                <a class="btn small" href="/runtime.html" target="_blank" rel="noopener"><span>当前浏览器实测页</span><svg class="i help-ext-ico" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></a>
               </div>
             </div>
           </div>
-          <div class="panel">
-            <div class="panel-head"><span class="help-card-head"><span class="help-card-ico" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>指纹实测与 Antigravity / Codex / Claude MCP</span></div>
-            <div class="panel-body" style="color:var(--muted);line-height:1.7">
-              <p style="margin:0">在任意指纹窗口中打开 <a class="runtime-link" href="/runtime.html" target="_blank" rel="noopener">当前浏览器实测页</a> 可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：</p>
-              <div class="help-cmd">
+
+          <div class="panel help-feature-card">
+            <div class="panel-head">
+              <span class="help-card-head is-tight">
+                <span class="help-card-ico" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
+                <span class="help-card-title">指纹实测与 Antigravity / Codex / Claude MCP</span>
+              </span>
+            </div>
+            <div class="panel-body help-card-body">
+              <p class="help-desc">在任意指纹窗口中打开 <a class="runtime-link" href="/runtime.html" target="_blank" rel="noopener">当前浏览器实测页</a> 可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、DeepSeek Harness (dsh)、OpenCode、Gemini CLI、Cursor、Windsurf、Cline、Claude Desktop）可通过内置 MCP Server 调用全部无痕操控工具：</p>
+              <div class="help-cmd is-terminal">
+                <span class="help-cmd-pre mono" aria-hidden="true">$</span>
                 <code class="mono" id="helpMcpCmd" translate="no">moltskin-browser install-skills --with-mcp</code>
-                <button class="btn small" type="button" id="helpCopyMcpBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>复制</button>
+                <button class="btn small help-copy-btn" type="button" id="helpCopyMcpBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>复制</button>
               </div>
             </div>
           </div>
+
           <div class="panel help-github-card">
             <div class="panel-head">
               <span class="help-card-head">
-                <span class="help-card-ico is-github" aria-hidden="true"><svg class="brand-ico"><use href="#b-github"></use></svg></span>
-                <span>GitHub 开源项目与社区共建</span>
+                <span class="help-card-brand">
+                  <span class="help-card-ico is-github" aria-hidden="true"><svg class="brand-ico"><use href="#b-github"></use></svg></span>
+                  <span class="help-card-title">GitHub 开源项目与社区共建</span>
+                </span>
                 <span class="help-gh-badge is-pledge">永久开源 · 无内购服务</span>
                 <span class="help-gh-badge">欢迎提交 Issue 与 PR</span>
               </span>
@@ -1389,28 +1410,38 @@
               <div class="help-gh-main">
                 <p class="help-gh-desc">Moltskin Browser 未来将一直保持开源，且无任何内购或付费订阅服务，持续跟进上游 Chromium 安全版本与原生反检测指纹内核。诚挚欢迎大家扫码加入开源社区交流群，或通过提交 Issue、Pull Request 一起建设社区。</p>
                 <div class="help-cmd">
+                  <svg class="i help-cmd-ico" aria-hidden="true"><use href="#i-globe"/></svg>
                   <code class="mono" id="helpGithubUrl" translate="no">https://github.com/yushui2022/Moltskin-Browser</code>
-                  <button class="btn small" type="button" id="helpCopyGithubBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg>复制地址</button>
+                  <button class="btn small help-copy-btn" type="button" id="helpCopyGithubBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>复制地址</button>
                 </div>
-                <div class="help-card-foot">
-                  <a class="btn small primary" href="https://moltskin.org/zh/" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-globe"></use></svg>访问官网 (moltskin.org)</a>
-                  <a class="btn small" href="https://moltskin.org/zh/tutorials/" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-help"></use></svg>实战操作攻略</a>
-                  <a class="btn small" href="https://github.com/yushui2022/Moltskin-Browser" target="_blank" rel="noopener noreferrer"><svg class="brand-ico" aria-hidden="true"><use href="#b-github"></use></svg>GitHub 仓库</a>
-                  <a class="btn small" href="https://github.com/yushui2022/Moltskin-Browser/issues/new/choose" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-edit"></use></svg>提交 Issue（问题与建议）</a>
-                  <a class="btn small" href="https://github.com/yushui2022/Moltskin-Browser/pulls" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-shuffle"></use></svg>提交 Pull Request</a>
-                  <a class="btn small" href="https://github.com/yushui2022/Moltskin-Browser/releases" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-export"></use></svg>版本更新 (Releases)</a>
+                <div class="help-contrib-grid">
+                  <a class="help-contrib-tile" href="https://github.com/yushui2022/Moltskin-Browser/issues/new/choose" target="_blank" rel="noopener noreferrer">
+                    <span class="help-contrib-ico" aria-hidden="true"><svg class="i"><use href="#i-edit"></use></svg></span>
+                    <span class="help-contrib-lbl">提交 Issue（问题与建议）</span>
+                    <svg class="i help-contrib-arr" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+                  </a>
+                  <a class="help-contrib-tile" href="https://github.com/yushui2022/Moltskin-Browser/pulls" target="_blank" rel="noopener noreferrer">
+                    <span class="help-contrib-ico" aria-hidden="true"><svg class="i"><use href="#i-shuffle"></use></svg></span>
+                    <span class="help-contrib-lbl">提交 Pull Request</span>
+                    <svg class="i help-contrib-arr" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+                  </a>
+                  <a class="help-contrib-tile" href="https://github.com/yushui2022/Moltskin-Browser/releases" target="_blank" rel="noopener noreferrer">
+                    <span class="help-contrib-ico" aria-hidden="true"><svg class="i"><use href="#i-export"></use></svg></span>
+                    <span class="help-contrib-lbl">版本更新 (Releases)</span>
+                    <svg class="i help-contrib-arr" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+                  </a>
                 </div>
               </div>
               <div class="help-gh-qr">
                 <div class="help-qr-pair">
                   <div class="help-qr-item">
-                    <a class="help-qr-frame" href="/assets/qq-group-qr.png" target="_blank" rel="noopener noreferrer" title="点击查看高清群二维码">
+                    <a class="help-qr-frame is-qq" href="/assets/qq-group-qr.png" target="_blank" rel="noopener noreferrer" title="点击查看高清群二维码">
                       <img src="/assets/qq-group-qr.png" alt="Moltskin 开源社区 QQ 群二维码（群号 1107954733）" loading="lazy" decoding="async">
                     </a>
-                    <span class="help-qr-tag">QQ 群 · 1107954733</span>
+                    <button type="button" class="help-qr-tag is-copyable" id="helpCopyQqBtn" title="复制 QQ 群号 1107954733">QQ 群 · 1107954733</button>
                   </div>
                   <div class="help-qr-item">
-                    <a class="help-qr-frame" href="/assets/wechat-group-3-qr.png" target="_blank" rel="noopener noreferrer" title="点击查看高清群二维码">
+                    <a class="help-qr-frame is-wechat" href="/assets/wechat-group-3-qr.png" target="_blank" rel="noopener noreferrer" title="点击查看高清群二维码">
                       <img src="/assets/wechat-group-3-qr.png" alt="Moltskin 开源社区微信三群二维码" loading="lazy" decoding="async">
                     </a>
                     <span class="help-qr-tag">微信三群</span>

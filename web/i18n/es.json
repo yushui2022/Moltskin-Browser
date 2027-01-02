@@ -77,7 +77,9 @@
     "KV 缓存命中": "Acierto caché KV",
     "已自动折叠历史网页快照": "Capturas web anteriores contraídas automáticamente",
     "发送消息后将展示网页与对话上下文构成": "El desglose web y de chat aparecerá tras enviar un mensaje",
-    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opcional: conservar datos web o estado de ventana (ej. #1 Grok)"
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opcional: conservar datos web o estado de ventana (ej. #1 Grok)",
+    "复制 QQ 群号 1107954733": "Copiar ID del grupo QQ 1107954733",
+    "已复制 QQ 群号 1107954733": "ID del grupo QQ 1107954733 copiado"
   },
   "static": {
     "! 固定 IP 锁": "! Bloqueo de IP estática",

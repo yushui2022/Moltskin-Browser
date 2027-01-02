@@ -572,6 +572,12 @@ if ($("helpCopyGithubBtn")) $("helpCopyGithubBtn").onclick = async () => {
     toast("已复制 GitHub 仓库地址");
   } catch (_) { toast("请手动选中地址复制", true); }
 };
+if ($("helpCopyQqBtn")) $("helpCopyQqBtn").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText("1107954733");
+    toast("已复制 QQ 群号 1107954733");
+  } catch (_) { toast("QQ 群号：1107954733"); }
+};
 $("agentEdgeHandle").onclick = () => toggleSideAgent(true, { userInitiated: true });
 $("agentCollapseBtn").onclick = () => toggleSideAgent(false, { userInitiated: true });
 if ($("agentFocusBtn")) {
