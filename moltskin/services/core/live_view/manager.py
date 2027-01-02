@@ -274,6 +274,39 @@ class LiveViewportManager:
             return dict(lc[0])
         return None
 
+    def get_last_human_input(
+        self,
+        profile_id: str,
+        max_age_s: float = 30.0,
+        *,
+        now: float | None = None,
+    ) -> float | None:
+        """Return the monotonic timestamp of recent genuine human live-view input, or None."""
+        relay = self.get(profile_id)
+        if relay is None:
+            return None
+        ts_fn = getattr(relay, "last_human_input_ts", None)
+        if callable(ts_fn):
+            ts = float(ts_fn() or 0.0)
+        else:
+            ts = float(getattr(relay, "_last_human_input_ts", 0.0) or 0.0)
+        if ts <= 0.0:
+            return None
+        cur = time.monotonic() if now is None else float(now)
+        if (cur - ts) <= max(0.0, float(max_age_s)):
+            return ts
+        return None
+
+    def human_active_within(
+        self,
+        profile_id: str,
+        seconds: float = 30.0,
+        *,
+        now: float | None = None,
+    ) -> bool:
+        """Whether genuine human live-view input happened within ``seconds`` (ignores CDP cursor)."""
+        return self.get_last_human_input(profile_id, max_age_s=seconds, now=now) is not None
+
     def on_cdp_cursor(self, profile_dir_str: str, x: float, y: float, vw: float, vh: float, pressed: bool) -> None:
         try:
             target_path = Path(profile_dir_str).resolve()

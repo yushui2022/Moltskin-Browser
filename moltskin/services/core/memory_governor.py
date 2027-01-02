@@ -627,7 +627,7 @@ def protection_reason(
         relay = live_view.live_manager.get(pid)
         if relay is not None and relay.is_alive and relay.has_ws_clients:
             return "实时同屏操控中"
-        if live_view.live_manager.get_last_cursor(pid, max_age_s=30.0) is not None:
+        if live_view.live_manager.human_active_within(pid, 30.0):
             return "近期光标交互"
     except Exception:  # noqa: BLE001
         pass

@@ -76,6 +76,7 @@ class LiveViewportRelay(_RelayTransportMixin):
         self._latest_frame: dict[str, Any] | None = None
         self._latest_jpeg: bytes = b""
         self._last_cursor: tuple[dict[str, Any], float] | None = None
+        self._last_human_input_ts = 0.0
         self._last_activity_event: tuple[dict[str, Any], float] | None = None
 
         self._cdp_session_id = ""
@@ -311,6 +312,22 @@ class LiveViewportRelay(_RelayTransportMixin):
             "tabs": self._page_targets(),
         }
 
+    def mark_human_input(self) -> None:
+        """Record genuine human live-view input (never called for CDP automation broadcasts)."""
+        self._last_human_input_ts = time.monotonic()
+
+    def last_human_input_ts(self) -> float:
+        """Monotonic timestamp of the last genuine human live-view input, or 0.0 if none."""
+        return float(getattr(self, "_last_human_input_ts", 0.0) or 0.0)
+
+    def human_active_within(self, seconds: float, *, now: float | None = None) -> bool:
+        """Return True if genuine human live-view input occurred within ``seconds``."""
+        ts = self.last_human_input_ts()
+        if ts <= 0.0:
+            return False
+        cur = time.monotonic() if now is None else float(now)
+        return (cur - ts) <= max(0.0, float(seconds))
+
     def dispatch_events(self, events: list[dict[str, Any]]) -> int:
         self.touch()
         sid = self._cdp_session_id
@@ -386,6 +403,10 @@ class LiveViewportRelay(_RelayTransportMixin):
                 if text:
                     self._send_async("Input.insertText", {"text": text}, session_id=sid)
                     sent += 1
+        if sent:
+            # Only accepted WebSocket/REST live input counts as human activity; automation
+            # cursor broadcasts update the visual preview only.
+            self.mark_human_input()
         return sent
 
     def control(self, action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:

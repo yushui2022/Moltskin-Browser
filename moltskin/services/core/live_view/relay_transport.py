@@ -182,6 +182,11 @@ class _RelayTransportMixin:
                 self.remove_ws_client(c)
 
     def broadcast_cursor(self, x: float, y: float, vw: float, vh: float, pressed: bool) -> None:
+        """Record/broadcast the visual CDP automation cursor for preview and replay only.
+
+        Does not update human-input activity timestamps; hibernate protection must only
+        consider genuine human live-view input (see LiveViewportRelay.dispatch_events).
+        """
         if self._closed:
             return
         if pressed and self.has_ws_clients:
