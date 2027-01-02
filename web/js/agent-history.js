@@ -1621,6 +1621,7 @@ if ($("agentInputModeSelect")) {
     const pct = typeof snap?.percent_used === "number" ? snap.percent_used : (used / maxTok) * 100;
     const rem = Math.max(0, Number(snap?.remaining_tokens ?? (maxTok - used)));
     const sections = Array.isArray(snap?.sections) ? snap.sections.filter((s) => Number(s.tokens) > 0) : [];
+    const webPages = Array.isArray(snap?.web_pages) ? snap.web_pages.filter((p) => p && (p.host || p.title)) : [];
     const cmp = snap?.compaction || {};
     const cacheRead = Math.max(0, Number(snap?.cache_read_tokens) || 0);
     const cacheHitPct = Math.round(Math.max(0, Number(snap?.cache_hit_rate) || 0) * 100);
@@ -1628,9 +1629,9 @@ if ($("agentInputModeSelect")) {
 
     let statusPill = "";
     if (cmp.rolled_up_groups > 0) {
-      statusPill = `<span class="ag-ctx-pill is-compacted">已自动归档 ${esc(cmp.rolled_up_groups)} 轮</span>`;
+      statusPill = `<span class="ag-ctx-pill is-compacted">已归档 ${esc(cmp.rolled_up_groups)} 轮操控</span>`;
     } else if (cmp.folded_tool_outputs > 0) {
-      statusPill = `<span class="ag-ctx-pill is-compacted">已折叠 ${esc(cmp.folded_tool_outputs)} 处快照</span>`;
+      statusPill = `<span class="ag-ctx-pill is-compacted">已折叠 ${esc(cmp.folded_tool_outputs)} 处网页</span>`;
     } else if (cmp.manual_compact_count > 0) {
       statusPill = `<span class="ag-ctx-pill is-compacted">已压缩 ${esc(cmp.manual_compact_count)} 次</span>`;
     } else if (snap && snap.source === "estimated") {
@@ -1639,38 +1640,72 @@ if ($("agentInputModeSelect")) {
 
     const barHtml = sections.length > 0
       ? sections.map((s) => {
-          const wPct = Math.min(100, Math.max(1.2, (Number(s.tokens) / maxTok) * 100));
+          const wPct = Math.min(100, Math.max(1.4, (Number(s.tokens) / maxTok) * 100));
           const dimmed = _ctxHoveredCat && _ctxHoveredCat !== s.key ? " is-dim" : "";
+          const active = _ctxHoveredCat && _ctxHoveredCat === s.key ? " is-active" : "";
           const tip = `${s.label}：${formatAgentTokenCount(s.tokens)} tokens（占已用 ${s.percent}%）`;
-          return `<span class="ag-ctx-seg${dimmed}" data-cat="${esc(s.key)}" style="width:${wPct.toFixed(2)}%" title="${esc(tip)}"></span>`;
+          return `<span class="ag-ctx-seg${dimmed}${active}" data-cat="${esc(s.key)}" style="width:${wPct.toFixed(2)}%" title="${esc(tip)}"></span>`;
         }).join("")
       : `<span class="ag-ctx-seg is-empty" style="width:${Math.min(100, pct).toFixed(2)}%"></span>`;
+
+    const renderWebPagesStrip = () => {
+      if (!webPages.length) return "";
+      const visible = webPages.slice(0, 3);
+      const extra = webPages.length - visible.length;
+      const chips = visible.map((p) => {
+        const host = String(p.host || p.title || "").slice(0, 22);
+        const tokStr = Number(p.tokens) > 0 ? formatAgentTokenCount(p.tokens) : "";
+        const tipParts = [
+          p.window ? p.window : "",
+          p.title ? p.title : "",
+          p.url ? p.url : p.host,
+          p.elements > 0 ? `${p.elements} 个交互节点` : "",
+          p.folded ? "已自动折叠历史 DOM" : "",
+          tokStr ? `约 ${tokStr} tokens` : "",
+        ].filter(Boolean);
+        return `
+          <span class="ag-ctx-page-chip${p.folded ? " is-folded" : ""}" data-cat="web_dom" title="${esc(tipParts.join(" · "))}">
+            <span class="ag-ctx-page-host">${esc(host)}</span>
+            ${tokStr ? `<span class="ag-ctx-page-tok">${esc(tokStr)}</span>` : ""}
+          </span>`;
+      }).join("");
+      const moreChip = extra > 0
+        ? `<span class="ag-ctx-page-chip is-more" data-cat="web_dom" title="另有 ${extra} 个网页上下文">+${extra}</span>`
+        : "";
+      const activeCls = _ctxHoveredCat === "web_dom" ? " is-hover" : "";
+      return `<div class="ag-ctx-pages${activeCls}" data-cat="web_dom">${chips}${moreChip}</div>`;
+    };
 
     const rowsHtml = sections.length > 0
       ? sections.map((s) => {
           const hoverCls = _ctxHoveredCat === s.key ? " is-hover" : "";
           const detailHtml = s.detail ? `<span class="ag-ctx-row-det">${esc(s.detail)}</span>` : "";
+          const subPagesHtml = s.key === "web_dom" ? renderWebPagesStrip() : "";
           return `
             <div class="ag-ctx-row${hoverCls}" data-cat="${esc(s.key)}">
               <span class="ag-ctx-swatch" data-cat="${esc(s.key)}" aria-hidden="true"></span>
               <span class="ag-ctx-row-lbl">${esc(s.label)}</span>
               ${detailHtml}
-              <span class="ag-ctx-row-pct">${esc(s.percent)}%</span>
+              <span class="ag-ctx-row-pct">${Number(s.percent) > 0 ? `${esc(s.percent)}%` : "&lt;1%"}</span>
               <span class="ag-ctx-row-tok">${esc(formatAgentTokenCount(s.tokens))}</span>
-            </div>`;
+            </div>${subPagesHtml}`;
         }).join("")
-      : `<div class="ag-ctx-empty">${agentState.contextRefreshing ? "正在计算当前上下文占用…" : "发送消息后将展示实时构成"}</div>`;
+      : `<div class="ag-ctx-empty">${agentState.contextRefreshing ? "正在计算当前上下文占用…" : "发送消息后将展示网页与对话上下文构成"}</div>`;
 
     const cacheHtml = cacheRead > 0 && cacheHitPct >= 5
       ? `<div class="ag-ctx-cache">
-           <span class="ag-ctx-cache-k">KV 缓存命中 ${esc(cacheHitPct)}%</span>
+           <span class="ag-ctx-cache-l">
+             <svg class="ag-ctx-cache-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 2.6 5.2 8 8.2l5.4-3L8 2.2Z"/><path d="M2.6 8.3 8 11.3l5.4-3"/><path d="M2.6 11.2 8 14.2l5.4-3"/></svg>
+             <span class="ag-ctx-cache-k">KV 缓存命中</span>
+             <span class="ag-ctx-cache-rate">${esc(cacheHitPct)}%</span>
+           </span>
            <span class="ag-ctx-cache-v">复用 ${esc(formatAgentTokenCount(cacheRead))} tokens</span>
          </div>`
       : "";
 
     const compactHint = cmp.last_saved_tokens > 0
       ? `上次压缩释放 ${formatAgentTokenCount(cmp.last_saved_tokens)}`
-      : (cmp.auto_compacted ? "自动压缩已触发保护" : `自动压缩 · 软上限 ${formatAgentTokenCount(cmp.soft_budget_tokens || 40000)}`);
+      : (cmp.auto_compacted ? "已自动折叠历史网页快照" : `自动压缩 · 软上限 ${formatAgentTokenCount(cmp.soft_budget_tokens || 40000)}`);
 
     const canCompact = Boolean(agentState.sessionId) && Number(snap?.message_count || 0) >= 3 && !agentState.streaming && !agentState.contextCompacting;
 
@@ -1715,7 +1750,7 @@ if ($("agentInputModeSelect")) {
             </div>
           </div>
           <div class="ag-ctx-compact-extra"${_ctxCompactDrawerOpen ? "" : " hidden"}>
-            <input type="text" class="ag-ctx-compact-input" id="agentCtxCompactInput" placeholder="可选：优先保留的要点（如窗口 #1 状态）" maxlength="300" autocomplete="off">
+            <input type="text" class="ag-ctx-compact-input" id="agentCtxCompactInput" placeholder="可选：优先保留网页数据或窗口状态（如 #1 Grok）" maxlength="300" autocomplete="off">
           </div>
         </div>
       </div>`;
@@ -1738,10 +1773,11 @@ if ($("agentInputModeSelect")) {
     if (bar) {
       bar.querySelectorAll(".ag-ctx-seg[data-cat]").forEach((el) => {
         el.classList.toggle("is-dim", Boolean(_ctxHoveredCat) && el.dataset.cat !== _ctxHoveredCat);
+        el.classList.toggle("is-active", Boolean(_ctxHoveredCat) && el.dataset.cat === _ctxHoveredCat);
       });
     }
     if (list) {
-      list.querySelectorAll(".ag-ctx-row[data-cat]").forEach((el) => {
+      list.querySelectorAll(".ag-ctx-row[data-cat], .ag-ctx-pages[data-cat]").forEach((el) => {
         el.classList.toggle("is-hover", Boolean(_ctxHoveredCat) && el.dataset.cat === _ctxHoveredCat);
       });
     }

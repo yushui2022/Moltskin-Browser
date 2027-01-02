@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import re
 from typing import Any
+from urllib.parse import urlparse
 import uuid
 
 from .agent_memory import (
@@ -416,6 +418,11 @@ def build_scoped_llm_messages(
         system_msg = {"role": "system", "content": "\n\n".join(ctx_blocks)}
         meta["system_base_chars"] = base_chars
         meta["memory_chars"] = memory_chars
+        meta["injected_window_count"] = max(
+            len(pinned_profile_ids),
+            len(mem_lines),
+            len(re.findall(r"^- 序号 #\d+", "\n".join(ctx_blocks), flags=re.MULTILINE)),
+        )
 
     # Ensure strict OpenAI/DeepSeek invariant: every assistant `tool_calls` is immediately
     # followed by 1-to-1 matching `role: "tool"` messages (self-healing races, aborts, or restarts).
@@ -526,6 +533,155 @@ def _allocate_largest_remainder(weights: list[int], total: int) -> list[int]:
     return floors
 
 
+_URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
+_JSON_URL_RE = re.compile(r'"url"\s*:\s*"([^"]+)"')
+_JSON_TITLE_RE = re.compile(r'"title"\s*:\s*"([^"]+)"')
+
+
+def _normalize_page_host(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        host = (urlparse(raw).hostname or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+def _extract_web_pages_from_tool_payload(
+    raw_content: str,
+    msg_toks: int,
+) -> tuple[bool, list[dict[str, Any]], int]:
+    """Classify whether a tool result carries webpage DOM/text context and extract per-page token metrics."""
+    if not isinstance(raw_content, str) or not raw_content:
+        return False, [], 0
+    s = raw_content.lstrip()
+    looks_like_web_marker = (
+        '"_untrusted_web_content"' in raw_content
+        or '"elements"' in raw_content
+        or '"elements_compacted"' in raw_content
+        or '"last_snapshot"' in raw_content
+        or '"text_excerpt"' in raw_content
+    )
+    data: Any = None
+    if s.startswith("{"):
+        try:
+            data = json.loads(raw_content)
+        except Exception:  # noqa: BLE001
+            data = None
+
+    if isinstance(data, dict):
+        is_web = bool(
+            data.get("_untrusted_web_content")
+            or "elements" in data
+            or "elements_compacted" in data
+            or "last_snapshot" in data
+            or ("text_excerpt" in data and "url" in data)
+            or (
+                isinstance(data.get("windows"), list)
+                and any(
+                    isinstance(w, dict)
+                    and (
+                        "elements" in w
+                        or "elements_compacted" in w
+                        or "text_excerpt" in w
+                        or "url" in w
+                    )
+                    for w in data["windows"]
+                )
+            )
+        )
+        if not is_web:
+            return False, [], 0
+
+        entries: list[dict[str, Any]] = []
+        active_elements = 0
+        if isinstance(data.get("windows"), list) and data["windows"]:
+            win_dicts = [w for w in data["windows"] if isinstance(w, dict)]
+            weights = [max(1, _estimate_tokens(w)) for w in win_dicts]
+            alloc = _allocate_largest_remainder(weights, max(0, msg_toks))
+            for w, tok in zip(win_dicts, alloc):
+                url = str(w.get("url") or "").strip()
+                host = _normalize_page_host(url)
+                title = str(w.get("title") or "").strip()[:60]
+                seq = w.get("seq")
+                wname = str(w.get("name") or "").strip()
+                win_lbl = f"#{seq} {wname}".strip() if seq is not None else wname
+                el_cnt = len(w["elements"]) if isinstance(w.get("elements"), list) else 0
+                active_elements += el_cnt
+                folded = bool(w.get("elements_compacted"))
+                if host or win_lbl or title:
+                    entries.append(
+                        {
+                            "host": host or win_lbl or title[:24],
+                            "url": url[:240],
+                            "title": title,
+                            "window": win_lbl[:32],
+                            "tokens": int(tok),
+                            "elements": el_cnt,
+                            "folded": folded,
+                            "snapshots": 1,
+                        }
+                    )
+            return True, entries, active_elements
+
+        url = str(data.get("url") or data.get("final_url") or "").strip()
+        if not url and isinstance(data.get("last_snapshot"), str):
+            m_url = _URL_RE.search(data["last_snapshot"][:320])
+            if m_url:
+                url = m_url.group(0)
+        host = _normalize_page_host(url)
+        title = str(data.get("title") or "").strip()[:60]
+        el_cnt = len(data["elements"]) if isinstance(data.get("elements"), list) else 0
+        active_elements += el_cnt
+        folded = bool(
+            data.get("elements_compacted")
+            or (isinstance(data.get("last_snapshot"), str) and "已折叠" in data["last_snapshot"])
+        )
+        if host or title:
+            entries.append(
+                {
+                    "host": host or title[:24],
+                    "url": url[:240],
+                    "title": title,
+                    "window": "",
+                    "tokens": int(max(0, msg_toks)),
+                    "elements": el_cnt,
+                    "folded": folded,
+                    "snapshots": 1,
+                }
+            )
+        return True, entries, active_elements
+
+    if looks_like_web_marker:
+        # Soft-budget truncated JSON snapshot fallback
+        m_url = _JSON_URL_RE.search(raw_content)
+        m_title = _JSON_TITLE_RE.search(raw_content)
+        url = m_url.group(1) if m_url else ""
+        host = _normalize_page_host(url)
+        title = (m_title.group(1) if m_title else "")[:60]
+        entries = []
+        if host or title:
+            entries.append(
+                {
+                    "host": host or title[:24],
+                    "url": url[:240],
+                    "title": title,
+                    "window": "",
+                    "tokens": int(max(0, msg_toks)),
+                    "elements": 0,
+                    "folded": True,
+                    "snapshots": 1,
+                }
+            )
+        return True, entries, 0
+
+    return False, [], 0
+
+
 def compute_context_usage_snapshot(
     scoped_messages: list[dict[str, Any]],
     *,
@@ -537,31 +693,68 @@ def compute_context_usage_snapshot(
     manual_compact_count: int = 0,
     last_compact_saved_tokens: int = 0,
 ) -> dict[str, Any]:
-    """Compute real-time context window utilization and per-category token breakdown."""
+    """Compute real-time browser-native context window utilization and per-category/per-page breakdown."""
     meta = compaction_meta or {}
     tool_list = list(tools or [])
     max_tokens = resolve_model_context_window(provider, model)
 
-    # 1) Split system prompt accurately into base system instructions vs window directory/memory/skills.
+    # 1) Split system prompt into static base instructions vs dynamic window/tab/memory/skills injection.
     sys_msg = next((m for m in scoped_messages if m.get("role") == "system"), None)
-    sys_total_toks = _estimate_tokens(sys_msg.get("content", "")) if sys_msg else 0
+    sys_txt = str(sys_msg.get("content") or "") if sys_msg else ""
+    sys_total_toks = _estimate_tokens(sys_txt) if sys_txt else 0
     base_chars = int(meta.get("system_base_chars") or 0)
     mem_chars = int(meta.get("memory_chars") or 0)
     if sys_total_toks > 0 and (base_chars + mem_chars) > 0:
         sys_parts = _allocate_largest_remainder([base_chars, mem_chars], sys_total_toks)
-        sys_base_toks, mem_skills_toks = sys_parts[0], sys_parts[1]
+        sys_base_toks, window_memory_toks = sys_parts[0], sys_parts[1]
     else:
-        sys_base_toks, mem_skills_toks = sys_total_toks, 0
+        sys_base_toks, window_memory_toks = sys_total_toks, 0
 
-    # 2) Tool schema definitions
+    injected_windows = int(meta.get("injected_window_count") or 0)
+    if injected_windows <= 0 and sys_txt:
+        injected_windows = max(
+            len(re.findall(r"^### \[窗口 #", sys_txt, flags=re.MULTILINE)),
+            len(re.findall(r"^- 序号 #\d+", sys_txt, flags=re.MULTILINE)),
+        )
+
+    # 2) Fixed baseline: base rules + tool schema definitions
     tools_toks = _estimate_tokens(tool_list) if tool_list else 0
+    system_tools_toks = sys_base_toks + tools_toks
 
-    # 3) Walk conversation messages: separate loaded skill playbooks, tool results, user/assistant text, and images.
-    tool_result_toks = 0
+    # 3) Walk messages with browser-native categorization:
+    #    - web_dom: webpage DOM snapshots, text excerpts, multi-window comparisons
+    #    - page_vision: browser screenshots & visual attachments
+    #    - window_memory: window state/tabs/memory + loaded skills
+    #    - action_logs: browser interaction calls & operational tool receipts
+    #    - conversation: user prompts & assistant replies
+    web_dom_toks = 0
+    page_vision_toks = 0
+    action_logs_toks = 0
     convo_toks = 0
-    attachment_toks = 0
-    tool_msg_count = 0
-    image_count = 0
+
+    loaded_skill_count = 0
+    action_call_count = 0
+    turn_count = 0
+    hydrated_vision_count = 0
+    receipt_vision_count = 0
+    active_dom_elements = 0
+    page_agg: dict[str, dict[str, Any]] = {}
+
+    def _merge_page_entry(entry: dict[str, Any]) -> None:
+        key = f"{entry.get('window') or ''}::{entry['host']}".lower()
+        cur = page_agg.get(key)
+        if cur is None:
+            page_agg[key] = dict(entry)
+        else:
+            cur["tokens"] += int(entry.get("tokens") or 0)
+            cur["snapshots"] += int(entry.get("snapshots") or 1)
+            cur["elements"] = max(int(cur.get("elements") or 0), int(entry.get("elements") or 0))
+            if entry.get("title"):
+                cur["title"] = entry["title"]
+            if entry.get("url"):
+                cur["url"] = entry["url"]
+            # Stay live (not folded) if any snapshot for this page is still unfolded.
+            cur["folded"] = bool(cur.get("folded") and entry.get("folded"))
 
     for msg in scoped_messages:
         role = msg.get("role")
@@ -569,66 +762,127 @@ def compute_context_usage_snapshot(
             continue
         cleaned, img_toks = _strip_base64_for_estimate(msg)
         if img_toks > 0:
-            attachment_toks += img_toks
-            image_count += max(1, img_toks // 800)
-        # Estimate text/JSON tokens excluding already-counted base64 image payloads.
+            page_vision_toks += img_toks
+            hydrated_vision_count += max(1, img_toks // 800)
+
         raw_content = cleaned.get("content") if isinstance(cleaned, dict) else ""
-        msg_toks = _estimate_tokens(cleaned) - img_toks
-        msg_toks = max(0, msg_toks)
+        msg_toks = max(0, _estimate_tokens(cleaned) - img_toks)
+
         if role == "tool":
-            tool_msg_count += 1
             if isinstance(raw_content, str) and '"playbook"' in raw_content and '"found": true' in raw_content:
-                mem_skills_toks += msg_toks
+                window_memory_toks += msg_toks
+                loaded_skill_count += 1
+            elif isinstance(raw_content, str) and '"captured": true' in raw_content and '"profile_id"' in raw_content:
+                page_vision_toks += msg_toks
+                receipt_vision_count += 1
             else:
-                tool_result_toks += msg_toks
+                is_web_dom, page_entries, el_cnt = _extract_web_pages_from_tool_payload(
+                    raw_content if isinstance(raw_content, str) else "",
+                    msg_toks,
+                )
+                if is_web_dom:
+                    web_dom_toks += msg_toks
+                    active_dom_elements += el_cnt
+                    for entry in page_entries:
+                        _merge_page_entry(entry)
+                elif isinstance(raw_content, str) and (
+                    '"sop_playbook"' in raw_content or '"persona"' in raw_content and '"facts"' in raw_content
+                ):
+                    window_memory_toks += msg_toks
+                else:
+                    action_logs_toks += msg_toks
+                    action_call_count += 1
+        elif role == "assistant":
+            tcs = msg.get("tool_calls")
+            if isinstance(tcs, list) and tcs:
+                tc_toks = min(msg_toks, _estimate_tokens(tcs))
+                action_logs_toks += tc_toks
+                convo_toks += max(0, msg_toks - tc_toks)
+            else:
+                convo_toks += msg_toks
         else:
-            convo_toks += msg_toks
+            # User turn (detect synthetic hydrated screenshot caption vs real user prompt)
+            is_synthetic_shot = False
+            if isinstance(raw_content, list):
+                first_txt = next(
+                    (str(b.get("text") or "") for b in raw_content if isinstance(b, dict) and b.get("type") == "text"),
+                    "",
+                )
+                if first_txt.startswith(("以下是刚截取的浏览器窗口实时画面", "另一窗口实时画面")):
+                    is_synthetic_shot = True
+            if is_synthetic_shot:
+                page_vision_toks += msg_toks
+            else:
+                convo_toks += msg_toks
+                if not msg.get("_synthetic_resume"):
+                    turn_count += 1
             if isinstance(msg.get("attachments"), list) and img_toks == 0:
                 img_att = sum(1 for a in msg["attachments"] if isinstance(a, dict) and a.get("kind") == "image")
                 if img_att > 0:
-                    attachment_toks += img_att * 800
-                    image_count += img_att
+                    page_vision_toks += img_att * 800
+                    hydrated_vision_count += img_att
+
+    vision_frame_count = hydrated_vision_count if hydrated_vision_count > 0 else receipt_vision_count
 
     folded_count = int(meta.get("folded_tool_outputs") or 0)
     rolled_up = int(meta.get("rolled_up_groups") or 0)
     auto_compacted = bool(meta.get("auto_compacted") or folded_count > 0 or rolled_up > 0)
 
+    web_pages_sorted = sorted(page_agg.values(), key=lambda p: (-int(p.get("tokens") or 0), p.get("host") or ""))
+    web_page_count = len(web_pages_sorted)
+
+    web_dom_detail_parts: list[str] = []
+    if web_page_count > 0:
+        web_dom_detail_parts.append(f"{web_page_count} 页" if (folded_count > 0 or active_dom_elements > 0) else f"{web_page_count} 个网页")
+    if folded_count > 0:
+        web_dom_detail_parts.append(f"折叠 {folded_count}")
+    elif active_dom_elements > 0:
+        web_dom_detail_parts.append(f"{active_dom_elements} 节点")
+    web_dom_detail = " · ".join(web_dom_detail_parts)
+
+    win_mem_parts: list[str] = []
+    if injected_windows > 0:
+        win_mem_parts.append(f"{injected_windows} 个窗口")
+    if loaded_skill_count > 0:
+        win_mem_parts.append(f"{loaded_skill_count} 项技能")
+    win_mem_detail = " · ".join(win_mem_parts)
+
     raw_cats = [
         {
-            "key": "system_prompt",
-            "label": "系统指令",
-            "tokens": sys_base_toks,
-            "detail": "",
+            "key": "web_dom",
+            "label": "网页 DOM 与正文",
+            "tokens": web_dom_toks,
+            "detail": web_dom_detail,
         },
         {
-            "key": "tools",
-            "label": "工具定义",
-            "tokens": tools_toks,
-            "detail": f"{len(tool_list)} 个工具" if tool_list else "",
+            "key": "page_vision",
+            "label": "页面截图与视觉",
+            "tokens": page_vision_toks,
+            "detail": f"{vision_frame_count} 帧画面" if vision_frame_count > 0 else "",
         },
         {
-            "key": "memory_skills",
-            "label": "窗口记忆与技能",
-            "tokens": mem_skills_toks,
-            "detail": "",
+            "key": "window_memory",
+            "label": "窗口记忆与标签页",
+            "tokens": window_memory_toks,
+            "detail": win_mem_detail,
         },
         {
-            "key": "tool_results",
-            "label": "网页快照与工具输出",
-            "tokens": tool_result_toks,
-            "detail": f"已折叠 {folded_count} 处" if folded_count > 0 else (f"{tool_msg_count} 条输出" if tool_msg_count > 0 else ""),
+            "key": "action_logs",
+            "label": "页面操控返回",
+            "tokens": action_logs_toks,
+            "detail": f"{action_call_count} 次执行" if action_call_count > 0 else "",
         },
         {
             "key": "conversation",
             "label": "对话消息",
             "tokens": convo_toks,
-            "detail": "",
+            "detail": f"{turn_count} 轮" if turn_count > 0 else "",
         },
         {
-            "key": "attachments",
-            "label": "图片与视觉附件",
-            "tokens": attachment_toks,
-            "detail": f"{image_count} 张" if image_count > 0 else "",
+            "key": "system_tools",
+            "label": "中控规则与工具集",
+            "tokens": system_tools_toks,
+            "detail": f"{len(tool_list)} 个工具" if tool_list else "",
         },
     ]
     active_cats = [c for c in raw_cats if c["tokens"] > 0]
@@ -653,10 +907,23 @@ def compute_context_usage_snapshot(
         used_tokens = est_total
         source = "estimated"
 
+    # Keep per-page token totals calibrated to the final scaled web_dom bucket.
+    final_web_dom_toks = next((int(c["tokens"]) for c in active_cats if c["key"] == "web_dom"), 0)
+    if web_pages_sorted and final_web_dom_toks > 0:
+        scaled_pages = _allocate_largest_remainder(
+            [max(1, int(p.get("tokens") or 0)) for p in web_pages_sorted],
+            final_web_dom_toks,
+        )
+        for p, tok in zip(web_pages_sorted, scaled_pages):
+            p["tokens"] = int(tok)
+
     pcts = _allocate_largest_remainder([c["tokens"] for c in active_cats], 100) if used_tokens > 0 else [0] * len(active_cats)
     sections = []
+    web_context_pct = 0
     for c, share_pct in zip(active_cats, pcts):
         win_pct = round((c["tokens"] / max_tokens) * 100.0, 1) if max_tokens > 0 else 0.0
+        if c["key"] in ("web_dom", "page_vision", "window_memory"):
+            web_context_pct += int(share_pct)
         sections.append(
             {
                 "key": c["key"],
@@ -683,6 +950,8 @@ def compute_context_usage_snapshot(
         "cache_write_tokens": int(cache_write),
         "cache_hit_rate": cache_hit_rate,
         "sections": sections,
+        "web_pages": web_pages_sorted[:6],
+        "web_context_percent": int(web_context_pct),
         "compaction": {
             "auto_enabled": True,
             "auto_compacted": auto_compacted,

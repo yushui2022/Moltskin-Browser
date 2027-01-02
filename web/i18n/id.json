@@ -68,7 +68,16 @@
     "可选：优先保留的要点（如窗口 #1 状态）": "Opsional: yang perlu dipertahankan (mis. status Jendela #1)",
     "发送消息后将展示实时构成": "Rincian tampil setelah mengirim pesan",
     "正在计算当前上下文占用…": "Menghitung penggunaan konteks…",
-    "自动压缩已触发保护": "Pemadatan otomatis aktif"
+    "自动压缩已触发保护": "Pemadatan otomatis aktif",
+    "网页 DOM 与正文": "DOM & konten web",
+    "页面截图与视觉": "Tangkapan & visi halaman",
+    "窗口记忆与标签页": "Memori jendela & tab",
+    "页面操控返回": "Aksi halaman & log",
+    "中控规则与工具集": "Aturan sistem & alat",
+    "KV 缓存命中": "Hit cache KV",
+    "已自动折叠历史网页快照": "Snapshot halaman lama otomatis diringkas",
+    "发送消息后将展示网页与对话上下文构成": "Rincian konteks web & chat tampil setelah mengirim pesan",
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opsional: simpan data halaman atau status jendela (mis. #1 Grok)"
   },
   "static": {
     "! 固定 IP 锁": "! Kunci IP Statis",
