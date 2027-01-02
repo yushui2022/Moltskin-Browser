@@ -705,6 +705,10 @@ if ($("agentInputModeSelect")) {
       icon: "#i-sliders",
       title: "智能操控",
       badge: "推荐",
+      tone: "smart",
+      scene: "input:auto",
+      spec: "ADAPTIVE · AI",
+      micro: "高风控走拟人 · 常规页极速",
       desc: "社媒与高风控页自动走拟人轨迹，常规页走极速直达",
     },
     {
@@ -712,6 +716,10 @@ if ($("agentInputModeSelect")) {
       icon: "#i-bolt",
       title: "极速操控",
       badge: "",
+      tone: "fast",
+      scene: "input:fast",
+      spec: "DOM · <2ms",
+      micro: "毫秒级直达点击与采集",
       desc: "毫秒级 DOM 直达点击与输入，适合常规网页与高速采集",
     },
     {
@@ -719,6 +727,10 @@ if ($("agentInputModeSelect")) {
       icon: "#i-finger",
       title: "生物特征",
       badge: "",
+      tone: "human",
+      scene: "input:human",
+      spec: "BIO · BEZIER",
+      micro: "贝塞尔轨迹 · 真人击键节律",
       desc: "全程贝塞尔鼠标轨迹与真人击键节律，更稳更抗风控",
     },
   ];
@@ -729,6 +741,10 @@ if ($("agentInputModeSelect")) {
       icon: "#i-shield",
       title: "审批模式",
       badge: "",
+      tone: "safe",
+      scene: "exec:confirm_account",
+      spec: "2× GATE · SAFE",
+      micro: "账号操作与发布均需确认",
       desc: "操作账号与最终发布前均需人工确认，可在卡片中直接改稿",
     },
     {
@@ -736,6 +752,10 @@ if ($("agentInputModeSelect")) {
       icon: "#i-clock",
       title: "自动模式",
       badge: "",
+      tone: "auto",
+      scene: "exec:confirm_publish",
+      spec: "DRAFT · 1 GATE",
+      micro: "自动填草稿 · 发布前停驻",
       desc: "开窗与填写草稿自动执行，仅在最终发布前请你确认",
     },
     {
@@ -743,6 +763,10 @@ if ($("agentInputModeSelect")) {
       icon: "#i-bolt",
       title: "Solo 模式",
       badge: "",
+      tone: "solo",
+      scene: "exec:auto",
+      spec: "3× MATRIX · LIVE",
+      micro: "全程自主并发 · 实时回传",
       desc: "全程自主并发执行，实时画面回传，适合批量矩阵任务",
     },
   ];
@@ -1010,8 +1034,368 @@ if ($("agentInputModeSelect")) {
     }
   }
 
+  // 6-Scene 3D Surging Particle VFX Engine for Browser Input Mode & Execution Permission Popovers
+  const _MP_BIO_PTS = (() => {
+    const pts = [];
+    for (let ring = 1; ring <= 11; ring++) {
+      const count = 13 + ring * 5;
+      for (let k = 0; k < count; k++) {
+        const a = (k / count) * Math.PI * 2;
+        const r = ring * 0.088;
+        const warp = Math.sin(a * 2 + ring * 0.42) * 0.088 + Math.cos(a * 3 - ring * 0.28) * 0.042;
+        const nx = Math.cos(a) * (r + warp) * 1.56;
+        const ny = Math.sin(a) * (r + warp) * 0.80;
+        pts.push({ nx, ny, dist: Math.hypot(nx, ny), ring, a });
+      }
+    }
+    return pts;
+  })();
+
+  const _MP_SPEED_PTS = Array.from({ length: 92 }, (_, i) => ({
+    a: ((i * 137.508) % 360) * (Math.PI / 180),
+    z: ((i * 17.3) % 100) / 100,
+    spd: 0.48 + (i % 9) * 0.075,
+    rad: 0.7 + (i % 4) * 0.35,
+  }));
+
+  const _MP_VAULT_PTS = (() => {
+    const pts = [];
+    const n = 220;
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++) {
+      const y = 1 - (i / (n - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const th = golden * i;
+      const layer = i % 3 === 0 ? 0.68 : 1.0;
+      pts.push({ x: Math.cos(th) * r * layer, y: y * layer, z: Math.sin(th) * r * layer, inner: layer < 0.9 });
+    }
+    return pts;
+  })();
+
+  const _MP_STREAM_PTS = Array.from({ length: 168 }, (_, i) => ({
+    u: ((i * 29.7) % 100) / 100,
+    lane: ((i % 11) - 5) / 5,
+    spd: 0.14 + (i % 7) * 0.022,
+    ph: i * 1.13,
+    sz: 0.75 + (i % 4) * 0.38,
+  }));
+
+  let _mpRaf = 0;
+  let _mpActiveScene = "";
+  let _mpBaseOpt = null;
+  let _mpTilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
+
+  function _stopModePreviewAnim() {
+    if (_mpRaf) {
+      cancelAnimationFrame(_mpRaf);
+      _mpRaf = 0;
+    }
+    _mpActiveScene = "";
+    _mpBaseOpt = null;
+    _mpTilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
+  }
+
+  function _setModeStageMeta(opt) {
+    if (!opt) return;
+    _mpActiveScene = opt.scene || "";
+    const stage = $("agentMpStage");
+    if (stage) stage.dataset.tone = opt.tone || "";
+    const titleEl = $("agentMpTitle");
+    const microEl = $("agentMpMicro");
+    const specEl = $("agentMpSpec");
+    if (titleEl) titleEl.textContent = opt.title || "";
+    if (microEl) microEl.textContent = opt.micro || "";
+    if (specEl) specEl.textContent = opt.spec || "";
+  }
+
+  function _drawModeVfxFrame(t) {
+    const stage = $("agentMpStage");
+    const cv = $("agentMpCanvas");
+    if (!stage || !cv) return;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    const r = cv.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const tw = Math.round(r.width * dpr);
+    const th = Math.round(r.height * dpr);
+    if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; }
+    const w = r.width;
+    const h = r.height;
+
+    _mpTilt.cx += (_mpTilt.tx - _mpTilt.cx) * 0.10;
+    _mpTilt.cy += (_mpTilt.ty - _mpTilt.cy) * 0.10;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+
+    const scene = _mpActiveScene;
+    const cx = w * 0.56 + _mpTilt.cx * 7;
+    const cy = h * 0.50 + _mpTilt.cy * 4;
+
+    if (scene === "input:human") {
+      // Surging 3D Biometric Fingerprint Particle Ocean (zero wireframe rings)
+      const sc = Math.min(w * 0.38, h * 0.72);
+      const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, sc * 1.7);
+      bg.addColorStop(0, "rgba(99,102,241,0.34)");
+      bg.addColorStop(0.55, "rgba(56,189,248,0.12)");
+      bg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+      const wavePos = (t * 0.44) % 1.45;
+      const waveFade = Math.max(0, 1 - wavePos / 1.45);
+      const sweepX = ((t * 0.28) % 1.45 - 0.22) * w;
+      const sg = ctx.createLinearGradient(sweepX - 58, 0, sweepX + 58, 0);
+      sg.addColorStop(0, "rgba(129,140,248,0)");
+      sg.addColorStop(0.5, "rgba(129,140,248,0.11)");
+      sg.addColorStop(1, "rgba(129,140,248,0)");
+      ctx.fillStyle = sg; ctx.fillRect(sweepX - 58, 0, 116, h);
+
+      for (let i = 0; i < _MP_BIO_PTS.length; i++) {
+        const pt = _MP_BIO_PTS[i];
+        const zW = Math.sin(pt.dist * 7.5 - t * 2.1 + pt.a * 0.8) * 0.82 + Math.cos(pt.nx * 3.1 - t * 1.1) * 0.18;
+        const persp = 1 + zW * 0.055;
+        const px = cx + (pt.nx * persp + _mpTilt.cx * (zW + 1) * 0.05) * sc;
+        const py = cy + ((pt.ny * 0.92 - zW * 0.062) * persp + _mpTilt.cy * (zW + 1) * 0.035) * sc;
+        const wS = Math.max(0, 1 - Math.abs(pt.dist - wavePos * 1.25) * 3.8) * (0.35 + 0.65 * waveFade);
+        const bS = Math.max(0, 1 - Math.abs(px - sweepX) / 46);
+        const en = Math.min(1, wS * 0.88 + bS * 0.72);
+        const dp = (zW + 1) * 0.5;
+        const rad = 0.82 + dp * 0.92 + en * 1.15;
+        const al = 0.18 + dp * 0.27 + en * 0.55;
+        if (en > 0.28) {
+          ctx.beginPath(); ctx.arc(px, py, rad * 2.45, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(165,180,252,${(en * 0.23).toFixed(3)})`; ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${en > 0.44 ? "238,242,255" : (pt.ring % 2 === 0 ? "165,180,252" : "125,211,252")},${Math.min(0.98, al).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else if (scene === "input:fast") {
+      // 3D Hyperspeed Optical Tunnel + Precision Coordinate Lock Nodes
+      const vx = w * 0.60 + _mpTilt.cx * 14;
+      const vy = h * 0.48 + _mpTilt.cy * 8;
+      const bg = ctx.createRadialGradient(vx, vy, 2, vx, vy, w * 0.58);
+      bg.addColorStop(0, "rgba(56,189,248,0.34)");
+      bg.addColorStop(0.5, "rgba(37,99,235,0.14)");
+      bg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+      for (let i = 0; i < _MP_SPEED_PTS.length; i++) {
+        const s = _MP_SPEED_PTS[i];
+        const z = (s.z + t * s.spd) % 1;
+        const p1 = Math.pow(z, 1.9);
+        const p0 = Math.pow(Math.max(0, z - 0.09), 1.9);
+        const rx = w * 0.62, ry = h * 0.78;
+        const x1 = vx + Math.cos(s.a) * p1 * rx;
+        const y1 = vy + Math.sin(s.a) * p1 * ry;
+        const x0 = vx + Math.cos(s.a) * p0 * rx;
+        const y0 = vy + Math.sin(s.a) * p0 * ry;
+        const al = Math.sin(z * Math.PI) * 0.85;
+        if (al < 0.04) continue;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+        ctx.strokeStyle = `rgba(${z > 0.62 ? "224,242,254" : "96,165,250"},${(al * 0.78).toFixed(3)})`;
+        ctx.lineWidth = 0.75 + p1 * 1.45;
+        ctx.lineCap = "round";
+        ctx.stroke();
+
+        ctx.beginPath(); ctx.arc(x1, y1, s.rad * (0.55 + p1 * 1.15), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(240,249,255,${Math.min(0.96, al * 1.05).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else if (scene === "input:auto") {
+      // Dual-Realm Adaptive Particle Split (Left: surging biometric droplets | Right: blazing cyan pulses)
+      const splitX = w * 0.54 + _mpTilt.cx * 5;
+      const gL = ctx.createRadialGradient(w * 0.28, h * 0.5, 4, w * 0.28, h * 0.5, w * 0.44);
+      gL.addColorStop(0, "rgba(20,184,166,0.28)");
+      gL.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gL; ctx.fillRect(0, 0, w, h);
+
+      const gR = ctx.createRadialGradient(w * 0.80, h * 0.5, 4, w * 0.80, h * 0.5, w * 0.40);
+      gR.addColorStop(0, "rgba(56,189,248,0.26)");
+      gR.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gR; ctx.fillRect(0, 0, w, h);
+
+      // Soft optical prism divider sheen
+      const pg = ctx.createLinearGradient(splitX - 18, 0, splitX + 18, 0);
+      pg.addColorStop(0, "rgba(94,234,212,0)");
+      pg.addColorStop(0.5, "rgba(186,230,253,0.22)");
+      pg.addColorStop(1, "rgba(56,189,248,0)");
+      ctx.fillStyle = pg; ctx.fillRect(splitX - 18, 0, 36, h);
+
+      // Left realm: undulating biometric cluster
+      const lcx = w * 0.30 + _mpTilt.cx * 5, lcy = h * 0.52 + _mpTilt.cy * 3;
+      const lsc = h * 0.56;
+      for (let i = 0; i < _MP_BIO_PTS.length; i += 2) {
+        const pt = _MP_BIO_PTS[i];
+        const zW = Math.sin(pt.dist * 7.2 - t * 2.0 + pt.a) * 0.85;
+        const px = lcx + pt.nx * 0.72 * lsc;
+        const py = lcy + (pt.ny * 0.86 - zW * 0.065) * lsc;
+        if (px > splitX - 2) continue;
+        const dp = (zW + 1) * 0.5;
+        const en = Math.max(0, 1 - Math.abs(pt.dist - ((t * 0.45) % 1.4)) * 3.5);
+        const rad = 0.8 + dp * 0.85 + en * 0.95;
+        if (en > 0.32) {
+          ctx.beginPath(); ctx.arc(px, py, rad * 2.3, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(94,234,212,${(en * 0.22).toFixed(3)})`; ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${en > 0.48 ? "204,251,241" : "94,234,212"},${(0.22 + dp * 0.28 + en * 0.48).toFixed(3)})`;
+        ctx.fill();
+      }
+      // Right realm: rapid parallel DOM light packets streaking out of the prism
+      for (let i = 0; i < 64; i++) {
+        const s = _MP_STREAM_PTS[i];
+        const u = (s.u + t * (s.spd * 2.4)) % 1;
+        const px = splitX + 4 + u * (w - splitX);
+        const py = h * 0.50 + s.lane * (h * 0.38) + _mpTilt.cy * 3;
+        const al = Math.sin(u * Math.PI) * 0.82;
+        ctx.beginPath(); ctx.moveTo(Math.max(splitX + 2, px - 14), py); ctx.lineTo(px, py);
+        ctx.strokeStyle = `rgba(125,211,252,${(al * 0.65).toFixed(3)})`;
+        ctx.lineWidth = 1.0 + s.sz * 0.35;
+        ctx.stroke();
+        ctx.beginPath(); ctx.arc(px, py, 0.9 + s.sz * 0.55, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(224,242,254,${Math.min(0.95, al * 1.1).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else if (scene === "exec:confirm_account") {
+      // 3D Dual-Layer Rotating Titanium Vault Shield Dome (220 particles)
+      const sc = Math.min(w * 0.32, h * 0.56);
+      const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, sc * 1.9);
+      bg.addColorStop(0, "rgba(148,163,184,0.28)");
+      bg.addColorStop(0.55, "rgba(99,102,241,0.11)");
+      bg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+      const ryO = t * 0.36 + _mpTilt.cx * 0.45;
+      const ryI = -t * 0.52 + _mpTilt.cx * 0.35;
+      const rxT = 0.32 + _mpTilt.cy * 0.30;
+      const cRx = Math.cos(rxT), sRx = Math.sin(rxT);
+      const sweepY = Math.sin(t * 1.15) * 0.85;
+
+      for (let i = 0; i < _MP_VAULT_PTS.length; i++) {
+        const p = _MP_VAULT_PTS[i];
+        const ang = p.inner ? ryI : ryO;
+        const cA = Math.cos(ang), sA = Math.sin(ang);
+        const x1 = p.x * cA - p.z * sA;
+        const z1 = p.x * sA + p.z * cA;
+        const y2 = p.y * cRx - z1 * sRx;
+        const z2 = p.y * sRx + z1 * cRx;
+        const persp = 1.65 / (2.35 - z2);
+        const px = cx + x1 * sc * 1.48 * persp;
+        const py = cy + y2 * sc * 0.92 * persp;
+        const depth = Math.max(0, Math.min(1, (z2 + 1) * 0.5));
+        const band = Math.max(0, 1 - Math.abs(p.y - sweepY) * 2.8);
+        const rad = (p.inner ? 0.72 : 0.92) + depth * 0.95 + band * 0.85;
+        const al = 0.14 + depth * 0.38 + band * 0.45;
+        if (band > 0.38 && depth > 0.45) {
+          ctx.beginPath(); ctx.arc(px, py, rad * 2.3, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(226,232,240,${(band * 0.22).toFixed(3)})`; ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${band > 0.48 ? "248,250,252" : (p.inner ? "165,180,252" : "203,213,225")},${Math.min(0.95, al).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else if (scene === "exec:confirm_publish") {
+      // 3D Warm Champagne Drafting Starlight Stream pausing before a luminous optical Publish Gate
+      const gateX = w * 0.77 + _mpTilt.cx * 5;
+      const gBg = ctx.createRadialGradient(gateX, h * 0.5, 4, gateX, h * 0.5, w * 0.48);
+      gBg.addColorStop(0, "rgba(251,191,36,0.26)");
+      gBg.addColorStop(0.55, "rgba(217,119,6,0.09)");
+      gBg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gBg; ctx.fillRect(0, 0, w, h);
+
+      // Luminous vertical optical gate curtain
+      const gg = ctx.createLinearGradient(gateX - 18, 0, gateX + 18, 0);
+      gg.addColorStop(0, "rgba(251,191,36,0)");
+      gg.addColorStop(0.5, "rgba(253,230,138,0.34)");
+      gg.addColorStop(1, "rgba(251,191,36,0)");
+      ctx.fillStyle = gg; ctx.fillRect(gateX - 18, 8, 36, h - 16);
+
+      ctx.beginPath(); ctx.moveTo(gateX, 12); ctx.lineTo(gateX, h - 12);
+      ctx.strokeStyle = "rgba(254,243,199,0.52)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      for (let i = 0; i < _MP_STREAM_PTS.length; i++) {
+        const s = _MP_STREAM_PTS[i];
+        const rawU = (s.u + t * s.spd) % 1;
+        // Ease-out deceleration as particles glide up to the publish checkpoint
+        const eased = 1 - Math.pow(1 - rawU, 2.4);
+        const px = 8 + eased * (gateX - 16);
+        const wave = Math.sin(eased * 6.5 - t * 1.9 + s.ph) * (9 * (1 - eased * 0.55));
+        const py = h * 0.50 + s.lane * (h * 0.34) * (1 - eased * 0.32) + wave + _mpTilt.cy * 4;
+        const nearGate = Math.pow(eased, 2.2);
+        const fadeOut = rawU > 0.88 ? (1 - rawU) / 0.12 : Math.min(1, rawU / 0.12);
+        const rad = s.sz * (0.75 + nearGate * 0.85);
+        const al = (0.24 + nearGate * 0.68) * fadeOut;
+        if (nearGate > 0.45) {
+          ctx.beginPath(); ctx.arc(px, py, rad * 2.4, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(251,191,36,${(nearGate * 0.22 * fadeOut).toFixed(3)})`; ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${nearGate > 0.58 ? "254,249,195" : "252,211,77"},${Math.min(0.96, al).toFixed(3)})`;
+        ctx.fill();
+      }
+    } else {
+      // exec:auto — 3D 3-Lane Parallel Matrix Particle Surge (Solo Mode)
+      const bg = ctx.createRadialGradient(w * 0.55, h * 0.5, 4, w * 0.55, h * 0.5, w * 0.58);
+      bg.addColorStop(0, "rgba(16,185,129,0.32)");
+      bg.addColorStop(0.55, "rgba(56,189,248,0.12)");
+      bg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+      const lanes = [h * 0.26, h * 0.50, h * 0.74];
+      for (let i = 0; i < _MP_STREAM_PTS.length; i++) {
+        const s = _MP_STREAM_PTS[i];
+        const li = i % 3;
+        const u = (s.u + t * (s.spd * 1.45 + li * 0.03)) % 1;
+        const px = u * w;
+        const env = Math.sin(u * Math.PI);
+        const swell = Math.sin(u * 8.5 - t * (2.3 + li * 0.35) + li * 2.1);
+        const py = lanes[li] + swell * (7.5 * env) + (s.lane * 5.5) + _mpTilt.cy * (li - 1) * 3;
+        const crest = (swell + 1) * 0.5;
+        const pulse = Math.max(0, 1 - Math.abs(u - ((t * 0.42 + li * 0.33) % 1)) * 5.5);
+        const en = Math.min(1, crest * 0.45 + pulse * 0.85);
+        const rad = 0.75 + s.sz * 0.62 + en * 0.95;
+        const al = (0.20 + en * 0.74) * Math.min(1, env * 2.2);
+        if (pulse > 0.32) {
+          ctx.beginPath(); ctx.arc(px, py, rad * 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(110,231,183,${(pulse * 0.24).toFixed(3)})`; ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${en > 0.55 ? "220,252,231" : (li === 1 ? "94,234,212" : "110,231,183")},${Math.min(0.96, al).toFixed(3)})`;
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function _startModePreviewLoop() {
+    if (_mpRaf) { cancelAnimationFrame(_mpRaf); _mpRaf = 0; }
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (reduced) {
+      requestAnimationFrame(() => _drawModeVfxFrame(1.6));
+      return;
+    }
+    const tick = (now) => {
+      if (pop.hidden || (openKind !== "inputMode" && openKind !== "execMode") || !$("agentMpCanvas")) {
+        _mpRaf = 0;
+        return;
+      }
+      if (!document.hidden) _drawModeVfxFrame(now * 0.001);
+      _mpRaf = requestAnimationFrame(tick);
+    };
+    _drawModeVfxFrame(performance.now() * 0.001);
+    _mpRaf = requestAnimationFrame(tick);
+  }
+
   function closeComposerPop() {
     _stopReasoningAnim();
+    _stopModePreviewAnim();
     if (!openKind && pop.hidden) return;
     openKind = "";
     pop.hidden = true;
@@ -1079,10 +1463,13 @@ if ($("agentInputModeSelect")) {
   }
 
   function buildRichModeMenuHtml(headerTitle, options, currentVal, attrName) {
+    const curOpt = options.find((o) => o.value === currentVal) || options[0];
+    _mpBaseOpt = curOpt;
+    _mpActiveScene = curOpt.scene || "";
     const items = options.map((opt) => {
       const on = opt.value === currentVal;
       return `
-        <button type="button" class="ag-cpop-opt${on ? " is-active" : ""}" role="option" aria-selected="${on}" ${attrName}="${esc(opt.value)}">
+        <button type="button" class="ag-cpop-opt${on ? " is-active" : ""}" role="option" aria-selected="${on}" ${attrName}="${esc(opt.value)}" data-tone="${esc(opt.tone || "")}" data-scene="${esc(opt.scene || "")}">
           <span class="ag-cpop-opt-ico" aria-hidden="true"><svg class="i"><use href="${opt.icon}"></use></svg></span>
           <span class="ag-cpop-opt-body">
             <span class="ag-cpop-opt-top">
@@ -1094,7 +1481,19 @@ if ($("agentInputModeSelect")) {
           <svg class="i ag-cpop-chk" aria-hidden="true"><use href="#i-check"></use></svg>
         </button>`;
     }).join("");
-    return `<div class="ag-cpop-head">${esc(headerTitle)}</div><div class="ag-cpop-opts">${items}</div>`;
+    return `
+      <div class="ag-mp-stage" id="agentMpStage" data-tone="${esc(curOpt.tone || "")}">
+        <canvas class="ag-mp-canvas" id="agentMpCanvas" aria-hidden="true"></canvas>
+        <div class="ag-mp-hud">
+          <span class="ag-mp-cat">${esc(headerTitle)}</span>
+          <span class="ag-mp-spec" id="agentMpSpec">${esc(curOpt.spec || "")}</span>
+        </div>
+        <div class="ag-mp-focus">
+          <strong id="agentMpTitle">${esc(curOpt.title)}</strong>
+          <span id="agentMpMicro">${esc(curOpt.micro || "")}</span>
+        </div>
+      </div>
+      <div class="ag-cpop-opts">${items}</div>`;
   }
 
   function openComposerPop(kind, triggerBtn) {
@@ -1102,6 +1501,8 @@ if ($("agentInputModeSelect")) {
       closeComposerPop();
       return;
     }
+    _stopReasoningAnim();
+    _stopModePreviewAnim();
     openKind = kind;
     box.querySelectorAll("[data-cpop]").forEach((b) => b.setAttribute("aria-expanded", String(b === triggerBtn)));
     pop.dataset.kind = kind;
@@ -1119,6 +1520,8 @@ if ($("agentInputModeSelect")) {
     pop.hidden = false;
     if (kind === "reasoning") {
       _startReasoningWaveLoop();
+    } else if (kind === "inputMode" || kind === "execMode") {
+      _startModePreviewLoop();
     }
 
     // Align horizontally over the clicked trigger while clamping cleanly inside the composer box.
@@ -1202,6 +1605,38 @@ if ($("agentInputModeSelect")) {
       updateReasoningPopoverVisual("auto");
       window.saveAgentReasoningEffort?.("auto", { silent: true });
       return;
+    }
+  });
+
+  // Live hover preview & 3D pointer parallax for inputMode / execMode popovers
+  pop.addEventListener("pointermove", (e) => {
+    const stage = e.target.closest("#agentMpStage");
+    if (stage) {
+      const r = stage.getBoundingClientRect();
+      if (r.width && r.height) {
+        const nx = (e.clientX - r.left) / r.width;
+        const ny = (e.clientY - r.top) / r.height;
+        stage.style.setProperty("--mx", `${(nx * 100).toFixed(1)}%`);
+        stage.style.setProperty("--my", `${(ny * 100).toFixed(1)}%`);
+        _mpTilt.tx = (nx - 0.5) * 2;
+        _mpTilt.ty = (ny - 0.5) * 2;
+      }
+      return;
+    }
+    const optBtn = e.target.closest(".ag-cpop-opt[data-scene]");
+    if (optBtn && optBtn.dataset.scene !== _mpActiveScene) {
+      const list = openKind === "inputMode" ? INPUT_OPTIONS : (openKind === "execMode" ? EXEC_OPTIONS : null);
+      if (list) {
+        const found = list.find((o) => o.scene === optBtn.dataset.scene);
+        if (found) _setModeStageMeta(found);
+      }
+    }
+  });
+  pop.addEventListener("pointerleave", () => {
+    _mpTilt.tx = 0;
+    _mpTilt.ty = 0;
+    if (_mpBaseOpt && (openKind === "inputMode" || openKind === "execMode")) {
+      _setModeStageMeta(_mpBaseOpt);
     }
   });
 
