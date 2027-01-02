@@ -927,10 +927,11 @@
   background: #fef2f2; border-color: #fecaca; color: #991b1b;
 }
 
-/* Structured Review & Permission Cards (Linear / Claude Code crisp cards — zero toy icon boxes) */
+/* Structured Review & Permission Cards (Linear / Claude Code crisp cards) */
 .agent-card, .agent-confirm-card, .agent-memory-card, .agent-batch-card {
-  border: 1px solid var(--ag-line); border-radius: 10px; background: #fff; overflow: hidden;
-  box-shadow: 0 1px 2px rgb(9 9 11 / 4%); display: flex; flex-direction: column; font-size: 12.5px;
+  border: 1px solid #dfe5ef; border-radius: 12px; background: #fff; overflow: hidden;
+  box-shadow: 0 6px 20px -10px rgb(15 23 42 / 9%), 0 1px 2px rgb(15 23 42 / 4%);
+  display: flex; flex-direction: column; font-size: 12.5px;
 }
 .agent-card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -966,28 +967,123 @@
 .agent-confirm-card.publish .agent-card-foot, .agent-confirm-card.gate-card .agent-card-foot { background: #f8fafc; border-top-color: #e6e9f0; padding: 8px 12px; flex-wrap: nowrap; }
 .agent-pill.publish-pill { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; }
 .agent-pill.publish-pill .i { width: 11px; height: 11px; stroke-width: 2; }
+/* Human Takeover Checkpoint Card — architectural luxury (zero Bootstrap yellow box stacking) */
 .agent-confirm-card.takeover {
-  border-color: #f59e0b;
-  box-shadow: 0 4px 16px -4px rgb(245 158 11 / 16%), 0 1px 2px rgb(15 23 42 / 5%);
+  position: relative;
+  border-color: #dce3ee; border-radius: 13px; background: #ffffff;
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, .12), 0 2px 6px -1px rgba(15, 23, 42, .04);
 }
-.agent-confirm-card.takeover .agent-card-head {
-  background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
-  border-bottom-color: #fde68a;
+.agent-confirm-card.takeover::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 1;
+  background: linear-gradient(90deg, rgba(217, 119, 6, 0.62) 0%, rgba(245, 158, 11, 0.22) 52%, transparent 100%);
+  pointer-events: none;
+}
+.agent-confirm-card.takeover[data-resolved="1"]::before { opacity: .28; }
+.agent-takeover-head {
+  display: flex; align-items: flex-start; gap: 11px;
+  padding: 13px 14px 12px;
+  background:
+    radial-gradient(ellipse 75% 130% at 8% -15%, rgba(217, 119, 6, 0.085), transparent 64%),
+    #ffffff;
+  border-bottom: 1px solid #edf1f7;
+}
+.agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-head { background: #fafbfd; }
+.agent-takeover-ico {
+  width: 30px; height: 30px; border-radius: 8.5px; flex: none; margin-top: 1px;
+  display: grid; place-items: center;
+  background: linear-gradient(155deg, rgba(217, 119, 6, 0.12), rgba(217, 119, 6, 0.03));
+  border: 1px solid rgba(217, 119, 6, 0.24);
+  color: #b45309;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 1px 2px rgba(217, 119, 6, .08);
+}
+.agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-ico {
+  background: #f1f5f9; border-color: #e2e8f0; color: #64748b; box-shadow: none;
+}
+.agent-takeover-ico .i { width: 15px; height: 15px; }
+.agent-takeover-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.agent-takeover-title-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+}
+.agent-takeover-title-row strong {
+  font-size: 13.5px; font-weight: 640; letter-spacing: -.015em; color: #0f172a; line-height: 1.25;
+}
+.agent-takeover-reason {
+  margin: 0; font-size: 12px; color: #525f72; line-height: 1.5; word-break: break-word;
 }
 .agent-pill.takeover-pill {
-  background: #fef3c7; color: #b45309; border-color: #fcd34d; font-weight: 600;
+  flex: none; height: 20px; padding: 0 7px; border-radius: 6px;
+  background: rgba(217, 119, 6, 0.075); color: #9a5b13;
+  border: 1px solid rgba(217, 119, 6, 0.22);
+  font-size: 10.5px; font-weight: 580; line-height: 1;
 }
+.agent-confirm-card.takeover[data-resolved="1"] .agent-pill.takeover-pill {
+  background: #f1f5f9; color: #64748b; border-color: #e2e8f0;
+}
+.agent-takeover-body { padding: 12px 14px 13px; gap: 11px; }
+.agent-takeover-win {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8.5px 9px 8.5px 10px; border-radius: 9.5px;
+  background: #f6f8fb; border: 1px solid #e6ecf4; min-width: 0;
+}
+.agent-takeover-win-ico {
+  width: 28px; height: 28px; border-radius: 7.5px; flex: none;
+  display: grid; place-items: center;
+  background: #ffffff; border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.agent-takeover-win-ico .mem-row-ico { width: 17px; height: 17px; }
+.agent-takeover-launch {
+  height: 28px; padding: 0 10px; border-radius: 7.5px; flex: none;
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid #d5dde9; background: #ffffff; color: #0f172a;
+  font: inherit; font-size: 11.5px; font-weight: 580; cursor: pointer; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .05);
+  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+.agent-takeover-launch .i { width: 12.5px; height: 12.5px; color: #475569; }
+.agent-takeover-launch:hover:not(:disabled) {
+  background: #f8fafc; border-color: #94a3b8;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .08);
+}
+.agent-takeover-launch:hover:not(:disabled) .i { color: #0f172a; }
+.agent-takeover-launch:disabled { opacity: .5; cursor: not-allowed; }
 .agent-takeover-instructions {
-  margin: 0; padding: 8px 10px; border-radius: 7px;
-  background: #fffbeb; border: 1px solid #fde68a;
-  color: #78350f; font-size: 12px; line-height: 1.52; white-space: pre-wrap;
+  margin: 0; padding: 1px 2px 1px 11px; border-radius: 0;
+  background: transparent; border: 0; border-left: 2px solid rgba(217, 119, 6, 0.42);
+  color: #334155; font-size: 12px; line-height: 1.56; white-space: pre-wrap;
 }
 .agent-takeover-note {
-  width: 100%; height: 30px; padding: 0 9px; border-radius: 7px;
-  border: 1px solid var(--ag-line); background: #fff; color: var(--ag-text);
-  font-size: 12px; outline: none;
+  width: 100%; height: 34px; padding: 0 11px; border-radius: 8.5px;
+  border: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a;
+  font: inherit; font-size: 12px; outline: none;
+  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
-.agent-takeover-note:focus { border-color: #f59e0b; box-shadow: 0 0 0 2.5px rgba(245, 158, 11, 0.16); }
+.agent-takeover-note::placeholder { color: #94a3b8; }
+.agent-takeover-note:focus {
+  background: #ffffff; border-color: #94a3b8;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.06);
+}
+.agent-card-foot.agent-takeover-foot {
+  padding: 9px 14px; background: #f9fafc; border-top-color: #edf1f7;
+  justify-content: space-between;
+}
+.agent-dock .btn.small.agent-takeover-abort {
+  margin-inline-end: auto;
+  background: transparent; border-color: transparent; color: #64748b;
+  padding: 0 8px; font-weight: 520;
+}
+.agent-dock .btn.small.agent-takeover-abort:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.07); border-color: transparent; color: #dc2626;
+}
+.agent-dock .btn.small.primary.agent-takeover-resume {
+  height: 30px; padding: 0 13px; border-radius: 8px; font-weight: 580;
+  background: #0f172a; border-color: #0f172a; color: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .16);
+}
+.agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
+  background: #1e293b; border-color: #1e293b;
+}
+.agent-dock .btn.small.primary.agent-takeover-resume .i { width: 13px; height: 13px; }
 .agent-gate-list {
   display: flex; flex-direction: column; border: 1px solid #e4e7ec; border-radius: 8px;
   background: #ffffff; overflow: hidden;
@@ -1009,11 +1105,13 @@
 .agent-gate-row strong {
   font-weight: 590; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.agent-win-dot {
-  width: 6.5px; height: 6.5px; border-radius: 50%; background: #94a3b8; flex: none;
+.agent-win-state {
+  display: inline-flex; align-items: center; height: 17px; padding: 0 5.5px; border-radius: 4.5px;
+  font-size: 10px; font-weight: 550; flex: none;
+  background: #f1f5f9; border: 1px solid #e2e8f0; color: #64748b;
 }
-.agent-win-dot.on {
-  background: #10b981; box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.16);
+.agent-win-state.on {
+  background: #f4f6f9; border-color: #cbd5e1; color: #1e293b; font-weight: 600;
 }
 .agent-gate-win-sub {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 11px; color: #64748b; min-width: 0;
@@ -2200,20 +2298,73 @@
   background: #222e42; color: #cbd5e1;
 }
 :root[data-mode="dark"] .agent-confirm-card.takeover {
-  border-color: rgba(245, 158, 11, 0.55);
+  background: #151e2c; border-color: #273549;
+  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, .58), 0 2px 6px rgba(0, 0, 0, .28);
 }
-:root[data-mode="dark"] .agent-confirm-card.takeover .agent-card-head {
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.18) 0%, rgba(245, 158, 11, 0.08) 100%);
-  border-bottom-color: rgba(245, 158, 11, 0.28);
+:root[data-mode="dark"] .agent-confirm-card.takeover::before {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.72) 0%, rgba(251, 191, 36, 0.22) 52%, transparent 100%);
 }
+:root[data-mode="dark"] .agent-takeover-head {
+  background:
+    radial-gradient(ellipse 75% 130% at 8% -15%, rgba(251, 191, 36, 0.105), transparent 64%),
+    #172131;
+  border-bottom-color: rgba(255, 255, 255, 0.065);
+}
+:root[data-mode="dark"] .agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-head { background: #141c29; }
+:root[data-mode="dark"] .agent-takeover-ico {
+  background: linear-gradient(155deg, rgba(251, 191, 36, 0.16), rgba(251, 191, 36, 0.04));
+  border-color: rgba(251, 191, 36, 0.30); color: #fcd34d; box-shadow: none;
+}
+:root[data-mode="dark"] .agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-ico {
+  background: #1d2738; border-color: #2c3b52; color: #8fa0b8;
+}
+:root[data-mode="dark"] .agent-takeover-title-row strong { color: #f8fafc; }
+:root[data-mode="dark"] .agent-takeover-reason { color: #94a3b8; }
 :root[data-mode="dark"] .agent-pill.takeover-pill {
-  background: rgba(245, 158, 11, 0.18); color: #fcd34d; border-color: rgba(251, 191, 36, 0.36);
+  background: rgba(251, 191, 36, 0.11); color: #fcd34d; border-color: rgba(251, 191, 36, 0.26);
 }
+:root[data-mode="dark"] .agent-confirm-card.takeover[data-resolved="1"] .agent-pill.takeover-pill {
+  background: #1d2738; color: #8fa0b8; border-color: #2b3950;
+}
+:root[data-mode="dark"] .agent-takeover-win {
+  background: #101723; border-color: #233044;
+}
+:root[data-mode="dark"] .agent-takeover-win-ico {
+  background: #182233; border-color: #2a3950; box-shadow: none;
+}
+:root[data-mode="dark"] .agent-takeover-launch {
+  background: #1b2536; border-color: #32425b; color: #f1f5f9; box-shadow: none;
+}
+:root[data-mode="dark"] .agent-takeover-launch .i { color: #94a3b8; }
+:root[data-mode="dark"] .agent-takeover-launch:hover:not(:disabled) {
+  background: #233047; border-color: #4b6182; color: #ffffff;
+}
+:root[data-mode="dark"] .agent-takeover-launch:hover:not(:disabled) .i { color: #f8fafc; }
 :root[data-mode="dark"] .agent-takeover-instructions {
-  background: rgba(245, 158, 11, 0.12); border-color: rgba(251, 191, 36, 0.28); color: #fde68a;
+  background: transparent; border-left-color: rgba(251, 191, 36, 0.46); color: #cbd5e1;
 }
 :root[data-mode="dark"] .agent-takeover-note {
-  background: #111722; border-color: #273244; color: #e8eef7;
+  background: #0e1521; border-color: #243247; color: #e8eef7;
+}
+:root[data-mode="dark"] .agent-takeover-note::placeholder { color: #64748b; }
+:root[data-mode="dark"] .agent-takeover-note:focus {
+  background: #111927; border-color: #4c6282; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.12);
+}
+:root[data-mode="dark"] .agent-card-foot.agent-takeover-foot {
+  background: #111824; border-top-color: rgba(255, 255, 255, 0.06);
+}
+:root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary) {
+  background: transparent; border-color: transparent; color: #8fa0b8;
+}
+:root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary):hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.12); border-color: transparent; color: #fca5a5;
+}
+:root[data-mode="dark"] .agent-dock .btn.small.primary.agent-takeover-resume {
+  background: #e2e8f0; border-color: #e2e8f0; color: #0f172a;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+}
+:root[data-mode="dark"] .agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
+  background: #ffffff; border-color: #ffffff; color: #0f172a;
 }
 :root[data-mode="dark"] .agent-step.err .agent-step-detail-pre {
   background: rgba(239, 68, 68, 0.12); border-color: rgba(248, 113, 113, 0.28); color: #fca5a5;
@@ -2308,7 +2459,10 @@
 :root[data-mode="dark"] .agent-welcome h3,
 :root[data-mode="dark"] .agent-welcome p { color: #94a3b8; }
 :root[data-mode="dark"] .agent-dock .btn.small.primary {
-  background: #3b82f6; border-color: #3b82f6; color: #ffffff;
+  background: #e2e8f0; border-color: #e2e8f0; color: #0f172a; font-weight: 580;
+}
+:root[data-mode="dark"] .agent-dock .btn.small.primary:hover {
+  background: #ffffff; border-color: #ffffff; color: #0f172a;
 }
 :root[data-mode="dark"] .agent-dock .btn.small:not(.primary) {
   background: #1d2636; border-color: #2f3d53; color: #cbd5e1;
@@ -2361,9 +2515,11 @@
 :root[data-mode="dark"] .agent-gate-handle,
 :root[data-mode="dark"] .agent-gate-proxy,
 :root[data-mode="dark"] .agent-gate-win-sub { color: #8fa0b8; }
-:root[data-mode="dark"] .agent-win-dot { background: #475569; }
-:root[data-mode="dark"] .agent-win-dot.on {
-  background: #34d399; box-shadow: 0 0 0 2.5px rgba(52, 211, 153, 0.18);
+:root[data-mode="dark"] .agent-win-state {
+  background: #1a2435; border-color: #29374e; color: #8fa0b8;
+}
+:root[data-mode="dark"] .agent-win-state.on {
+  background: #202d42; border-color: #354764; color: #e2e8f0;
 }
 :root[data-mode="dark"] .agent-cred-tag.ok {
   background: rgba(59, 130, 246, 0.14); color: #93c5fd; border-color: rgba(96, 165, 250, 0.28);

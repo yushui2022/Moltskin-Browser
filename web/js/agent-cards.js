@@ -795,24 +795,32 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     const reason = ev.reason || "AI 已暂停执行，请在窗口中完成当前操作后交还 AI 继续";
     const instructions = String(ev.instructions || "").trim();
     const profHtml = prof ? `
-      <div class="agent-confirm-profs">
-        <div class="agent-confirm-prof">
-          ${agentAvatar(prof, true)}
-          ${agentProfileMain(prof)}
-          ${agentProfileState(prof)}
-        </div>
+      <div class="agent-takeover-win">
+        <div class="agent-takeover-win-ico" aria-hidden="true">${agentAvatar(prof, false)}</div>
+        ${agentProfileMain(prof)}
+        ${targetPid
+          ? `<button type="button" class="agent-takeover-launch" data-takeover-open="${esc(targetPid)}"><svg class="i" aria-hidden="true"><use href="#i-expand"></use></svg><span>打开接管大屏</span></button>`
+          : agentProfileState(prof)}
       </div>` : "";
     card.innerHTML = `
-      ${agentCardHead(title, reason, `<span class="agent-pill takeover-pill">已暂停 · 等待接管</span>`)}
-      <div class="agent-card-body">
+      <div class="agent-takeover-head">
+        <span class="agent-takeover-ico" aria-hidden="true"><svg class="i"><use href="#i-shield"></use></svg></span>
+        <div class="agent-takeover-title-wrap">
+          <div class="agent-takeover-title-row">
+            <strong>${esc(title)}</strong>
+            <span class="agent-pill takeover-pill">已暂停 · 等待接管</span>
+          </div>
+          ${reason ? `<p class="agent-takeover-reason">${esc(reason)}</p>` : ""}
+        </div>
+      </div>
+      <div class="agent-card-body agent-takeover-body">
         ${profHtml}
         ${instructions ? `<div class="agent-takeover-instructions">${esc(instructions)}</div>` : ""}
         <input type="text" class="agent-takeover-note" data-takeover-note placeholder="可选：给 AI 留一句备注（如：已过验证码 / 已扫码登录）" autocomplete="off">
       </div>
-      <div class="agent-card-foot agent-confirm-btns">
-        ${targetPid ? `<button type="button" class="btn small" data-takeover-open="${esc(targetPid)}">打开接管大屏</button>` : ""}
-        <button type="button" class="btn small" data-cfm="no">中止任务</button>
-        <button type="button" class="btn small primary" data-cfm="yes">交还 AI 继续</button>
+      <div class="agent-card-foot agent-confirm-btns agent-takeover-foot">
+        <button type="button" class="btn small agent-takeover-abort" data-cfm="no">中止任务</button>
+        <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes"><svg class="i" aria-hidden="true"><use href="#i-play-o"></use></svg><span>交还 AI 继续</span></button>
       </div>`;
 
     let takeoverResolved = false;
@@ -825,7 +833,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         ? noteOverride.trim()
         : (noteInput?.value || "").trim();
       const clickedBtn = card.querySelector(approved ? '[data-cfm="yes"]' : '[data-cfm="no"]');
-      const origClickedText = clickedBtn ? clickedBtn.textContent : "";
+      const origClickedHtml = clickedBtn ? clickedBtn.innerHTML : "";
       if (clickedBtn) clickedBtn.textContent = "提交中…";
       if (noteInput) noteInput.disabled = true;
       card.querySelectorAll("button").forEach((b) => { b.disabled = true; });
@@ -833,6 +841,8 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         if (takeoverResolved) return;
         takeoverResolved = true;
         card.dataset.resolved = "1";
+        const pill = card.querySelector(".takeover-pill");
+        if (pill) pill.textContent = okFlag ? "已恢复执行" : "已中止";
         if (agentState.pendingTakeover?.confirm_id === ev.confirm_id) {
           agentState.pendingTakeover = null;
         }
@@ -865,7 +875,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         return;
       }
       if (card.isConnected && card.dataset.superseded !== "1") {
-        if (clickedBtn) clickedBtn.textContent = origClickedText;
+        if (clickedBtn) clickedBtn.innerHTML = origClickedHtml;
         if (noteInput) noteInput.disabled = false;
         card.querySelectorAll("button").forEach((b) => { b.disabled = false; });
         agentState.pausedForTakeoverPid = targetPid;
@@ -897,6 +907,12 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     card.querySelector("[data-takeover-open]")?.addEventListener("click", () => {
       if (targetPid && typeof openLiveViewport === "function") {
         openLiveViewport(targetPid);
+      }
+    });
+    card.querySelector("[data-takeover-note]")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        resolveTakeover(true);
       }
     });
     card.querySelector('[data-cfm="yes"]').onclick = () => resolveTakeover(true);
@@ -1005,7 +1021,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     const autofillAct = matched.find((a) => a.tool === "autofill_login")
       || (!isMultiWin ? actionsArr.find((a) => a.tool === "autofill_login") : null);
     const isRunning = prof.status === "running";
-    const stateDot = `<span class="agent-win-dot${isRunning ? " on" : ""}" title="${isRunning ? "窗口运行中" : "待后台启动"}"></span>`;
+    const stateDot = `<span class="agent-win-state${isRunning ? " on" : ""}" title="${isRunning ? "窗口运行中" : "待后台启动"}">${isRunning ? "运行中" : "待启动"}</span>`;
     const proxyRaw = String(prof.proxy || "").replace("（跟随本机 IP）", "");
     const hasSavedCred = Boolean(prof.account_username || prof.has_password || prof.has_totp);
     const autoOpenCred = Boolean(autofillAct && !hasSavedCred);
