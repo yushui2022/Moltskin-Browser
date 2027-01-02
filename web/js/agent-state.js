@@ -211,7 +211,54 @@ const agentState = {
   aiHoldUntil: new Map(),   // profile_id -> timestamp ms
   aiHoldTimers: new Map(),  // profile_id -> timeout id
   awaitingConfirmPids: new Set(),
+  contextUsage: null,
+  contextRefreshing: false,
+  contextCompacting: false,
 };
+
+function formatAgentTokenCount(raw) {
+  const n = Math.max(0, Math.round(Number(raw) || 0));
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(n);
+}
+window.formatAgentTokenCount = formatAgentTokenCount;
+
+function renderAgentContextRing() {
+  const btn = $("agentContextBtn");
+  const fill = $("agentContextRingFill");
+  const pctEl = $("agentContextRingPct");
+  if (!btn || !fill) return;
+  const snap = agentState.contextUsage;
+  const circ = 2 * Math.PI * 5.6; // ~35.186
+  if (!snap || typeof snap !== "object" || !(Number(snap.max_tokens) > 0)) {
+    btn.dataset.tone = "unused";
+    fill.setAttribute("stroke-dasharray", `0 ${circ.toFixed(2)}`);
+    if (pctEl) pctEl.hidden = true;
+    btn.title = "上下文占用：点击查看构成与压缩";
+    return;
+  }
+  const used = Math.max(0, Number(snap.used_tokens) || 0);
+  const maxTok = Math.max(1, Number(snap.max_tokens) || 128000);
+  const pct = typeof snap.percent_used === "number" ? snap.percent_used : (used / maxTok) * 100;
+  const clamped = Math.max(0, Math.min(100, pct));
+  const filled = clamped > 0 ? Math.max(1.2, (clamped / 100) * circ) : 0;
+  const gap = Math.max(0, circ - filled);
+  const tone = used <= 0 ? "unused" : (pct >= 95 ? "critical" : (pct >= 80 ? "warning" : "normal"));
+  btn.dataset.tone = tone;
+  fill.setAttribute("stroke-dasharray", `${filled.toFixed(2)} ${gap.toFixed(2)}`);
+  if (pctEl) {
+    const showNum = pct >= 80;
+    pctEl.hidden = !showNum;
+    if (showNum) pctEl.textContent = `${Math.round(pct)}%`;
+  }
+  const cmp = snap.compaction || {};
+  const cmpNote = cmp.auto_compacted
+    ? " · 已自动压缩"
+    : (cmp.manual_compact_count > 0 ? ` · 已压缩 ${cmp.manual_compact_count} 次` : "");
+  btn.title = `上下文占用：${pct.toFixed(1)}% · ${formatAgentTokenCount(used)} / ${formatAgentTokenCount(maxTok)} tokens${cmpNote}`;
+}
+window.renderAgentContextRing = renderAgentContextRing;
 
 function clearPendingSessionUI({ bumpEpoch = true } = {}) {
   if (bumpEpoch) agentState.sessionEpoch = (agentState.sessionEpoch || 0) + 1;

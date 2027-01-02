@@ -368,6 +368,10 @@ async function consumeAgentSSE(path, payload, botContainer, opts = {}) {
         if (typeof opts?.onConfirmResolved === "function") {
           try { opts.onConfirmResolved(ev); } catch (_) {}
         }
+      } else if (ev.type === "context_usage" && ev.context_usage) {
+        agentState.contextUsage = ev.context_usage;
+        if (typeof renderAgentContextRing === "function") renderAgentContextRing();
+        if (typeof window._syncAgentContextPop === "function") window._syncAgentContextPop();
       } else if (ev.type === "done") {
         receivedDone = true;
         if (!hasError) committed = true;

@@ -111,6 +111,13 @@
             <span class="ag-cpill-label" id="agentModelBtnLabel" translate="no">DeepSeek Flash</span>
             <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
           </button>
+          <button type="button" class="ag-cpill ag-cpill-ctx" id="agentContextBtn" data-cpop="context" data-tone="unused" aria-haspopup="dialog" aria-expanded="false" aria-label="上下文占用详情" title="上下文占用：点击查看构成与压缩">
+            <svg class="ag-ctx-ring" viewBox="0 0 16 16" aria-hidden="true">
+              <circle class="ag-ctx-ring-track" cx="8" cy="8" r="5.6"/>
+              <circle class="ag-ctx-ring-fill" id="agentContextRingFill" cx="8" cy="8" r="5.6" stroke-dasharray="0 35.19"/>
+            </svg>
+            <span class="ag-ctx-ring-pct" id="agentContextRingPct" hidden>0%</span>
+          </button>
           <span class="agent-composer-spacer"></span>
           <div class="agent-mode-wrap agent-exec-control-wrap" id="agentExecControlWrap" data-input-mode="auto" data-exec-mode="confirm_account">
             <select class="agent-mode-select" id="agentInputModeSelect" aria-label="操控模式" hidden>

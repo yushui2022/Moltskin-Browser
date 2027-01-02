@@ -12,7 +12,15 @@ from typing import Any, Callable, Iterator
 import uuid
 
 from . import agent_local_skills, agent_vision, db
-from .agent_context import _sanitize_tool_call_history, _trim_messages_preserving_turns
+from .agent_context import (
+    _build_manual_compact_digest,
+    _group_atomic_messages,
+    _sanitize_tool_call_history,
+    _trim_messages_preserving_turns,
+    build_scoped_llm_messages,
+    compute_context_usage_snapshot,
+)
+from .agent_tools_schema import get_active_agent_tools
 from .agent_memory import _GENERIC_GREETINGS, _clean_auto_title, _profile_brief, _strip_dir
 from .agent_providers import (
     AGENT_INPUT_MODES,
@@ -172,6 +180,12 @@ class AgentSession:
     created_at: str = field(default_factory=db.now)
     updated_at: float = field(default_factory=time.time)
     last_persist_error: str = ""
+    last_usage: dict[str, int] = field(default_factory=dict)
+    last_usage_msg_count: int = 0
+    last_usage_model: str = ""
+    last_context_usage: dict[str, Any] | None = None
+    manual_compact_count: int = 0
+    last_compact_saved_tokens: int = 0
     deleted: bool = False
 
     def messages_for_model(self) -> list[dict[str, Any]]:
@@ -408,6 +422,9 @@ class _AgentSessionMixin:
             sess.tool_vision_images.clear()
             sess.skill_documents.clear()
             sess.requested_skill = None
+            sess.last_usage.clear()
+            sess.last_usage_msg_count = 0
+            sess.last_context_usage = None
             ui_user_pos = [
                 i for i, ev in enumerate(sess.ui_events)
                 if isinstance(ev, dict) and ev.get("type") == "user"
@@ -482,6 +499,232 @@ class _AgentSessionMixin:
             "session_id": sess.session_id,
             "profile_id": sess.paused_profile_id,
         }
+
+    def _compute_session_context_usage(
+        self,
+        sess: AgentSession | None,
+        *,
+        model: str = "",
+        pinned_profile_ids: list[str] | None = None,
+        workspace: str = "",
+    ) -> dict[str, Any]:
+        resolved = resolve_model_target(model)
+        prov_id = resolved["provider"]
+        mod_id = resolved["model"]
+        model_key = f"{prov_id}::{mod_id}"
+        raw_msgs = list(sess.messages_for_model()) if sess is not None else []
+        pins = (
+            [str(x).strip() for x in pinned_profile_ids if str(x).strip()]
+            if pinned_profile_ids is not None
+            else (list(sess.pinned_profile_ids) if sess is not None else [])
+        )
+        touched = set(sess.touched_profile_ids) if sess is not None else set()
+        ws = (workspace or (sess.workspace if sess is not None else "")).strip().lower()[:32]
+        compaction_meta: dict[str, Any] = {}
+        scoped_msgs = _hook("build_scoped_llm_messages", build_scoped_llm_messages)(
+            raw_msgs,
+            pinned_profile_ids=pins,
+            touched_profile_ids=touched,
+            workspace=ws,
+            compaction_meta=compaction_meta,
+        )
+        prov_usage: dict[str, Any] | None = None
+        if (
+            sess is not None
+            and sess.last_usage
+            and sess.last_usage_model == model_key
+            and abs(len(sess.messages) - sess.last_usage_msg_count) <= 1
+        ):
+            prov_usage = sess.last_usage
+        snap = compute_context_usage_snapshot(
+            scoped_msgs,
+            tools=get_active_agent_tools(),
+            provider=prov_id,
+            model=mod_id,
+            provider_usage=prov_usage,
+            compaction_meta=compaction_meta,
+            manual_compact_count=sess.manual_compact_count if sess is not None else 0,
+            last_compact_saved_tokens=sess.last_compact_saved_tokens if sess is not None else 0,
+        )
+        if sess is not None:
+            sess.last_context_usage = snap
+        return snap
+
+    def get_context_usage(
+        self,
+        session_id: str = "",
+        *,
+        model: str = "",
+        pinned_profile_ids: list[str] | None = None,
+        workspace: str = "",
+    ) -> dict[str, Any]:
+        sid = (session_id or "").strip()
+        sess = self.get_or_create_session(sid) if sid else None
+        return self._compute_session_context_usage(
+            sess,
+            model=model,
+            pinned_profile_ids=pinned_profile_ids,
+            workspace=workspace,
+        )
+
+    def compact_session(
+        self,
+        session_id: str,
+        *,
+        instructions: str = "",
+        model: str = "",
+        use_llm: bool = True,
+    ) -> dict[str, Any]:
+        """Manually compact older messages in a session into a clean structured summary."""
+        sid = (session_id or "").strip()
+        if not sid:
+            snap = self._compute_session_context_usage(None, model=model)
+            return {
+                "compacted": False,
+                "reason": "当前尚未开始对话，暂无需压缩",
+                "before_tokens": snap["used_tokens"],
+                "after_tokens": snap["used_tokens"],
+                "saved_tokens": 0,
+                "saved_percent": 0,
+                "context_usage": snap,
+            }
+        sess = self.get_or_create_session(sid)
+        if not sess.turn_lock.acquire(timeout=1.5):
+            raise AgentError("当前任务正在运行中，请等待完成或停止后再压缩上下文")
+        try:
+            before_snap = self._compute_session_context_usage(sess, model=model)
+            sanitized = _sanitize_tool_call_history([m for m in sess.messages if m.get("role") != "system"])
+            groups = _group_atomic_messages(sanitized)
+            if len(groups) < 3:
+                return {
+                    "compacted": False,
+                    "reason": "当前对话轮次较少，暂无需压缩",
+                    "before_tokens": before_snap["used_tokens"],
+                    "after_tokens": before_snap["used_tokens"],
+                    "saved_tokens": 0,
+                    "saved_percent": 0,
+                    "context_usage": before_snap,
+                }
+
+            # Keep latest user turn + final response (up to last 2 atomic groups) for seamless continuity.
+            keep_count = 2 if len(groups) >= 4 else 1
+            older_groups = groups[:-keep_count]
+            kept_tail = [m for grp in groups[-keep_count:] for m in grp]
+            # Strip bulky provider replay blobs from kept tail too.
+            kept_tail = [{k: v for k, v in m.items() if k not in LIVE_FIELDS} for m in kept_tail]
+
+            clean_instr = (instructions or "").strip()[:300]
+            summary_text = _build_manual_compact_digest(older_groups, clean_instr)
+
+            # Optionally refine summary with the active LLM when available and permitted.
+            if use_llm:
+                try:
+                    resolved = resolve_model_target(model)
+                    local_only = bool(db.get_setting("agent_local_only", False)) or os.environ.get("MOLTSKIN_AGENT_LOCAL_ONLY", "").strip() == "1"
+                    api_key = resolved["api_key"]
+                    if not api_key and not _should_trust_env(str(resolved.get("base_url") or "")):
+                        api_key = "local"
+                    if api_key and (not local_only or is_local_llm_url(str(resolved.get("base_url") or ""))):
+                        transcript_lines: list[str] = []
+                        for grp in older_groups:
+                            for m in grp:
+                                r = m.get("role")
+                                c = str(m.get("content") or "").strip()
+                                if r == "tool":
+                                    c = c[:360]
+                                else:
+                                    c = c[:700]
+                                if c:
+                                    transcript_lines.append(f"[{r}] {c}")
+                        transcript = "\n".join(transcript_lines)[-18_000:]
+                        if transcript:
+                            focus_hint = f"\n用户额外要求保留：{clean_instr}" if clean_instr else ""
+                            sum_msgs = [
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "你是会话上下文压缩助手。请把以下浏览器多窗口助手的历史对话提炼成 6–10 条高密度中文要点，"
+                                        "务必保留：窗口序号/ID/名称、关键 URL、已完成动作、未完成事项、关键报错或用户约束。"
+                                        "不要调用任何工具，直接输出精炼清单，不要客套话。"
+                                    ),
+                                },
+                                {"role": "user", "content": f"需要压缩的历史记录：\n{transcript}{focus_hint}"},
+                            ]
+                            cancel_ev = threading.Event()
+                            timer = threading.Timer(22.0, cancel_ev.set)
+                            timer.daemon = True
+                            timer.start()
+                            try:
+                                eff_model = f"{resolved['provider']}::{resolved['model']}" if "::" in (model or "") else resolved["model"]
+                                parts: list[str] = []
+                                for ev in _hook("stream_deepseek_completion", stream_deepseek_completion)(
+                                    sum_msgs,
+                                    model=eff_model,
+                                    api_key=api_key,
+                                    cancel_event=cancel_ev,
+                                    reasoning_effort="off",
+                                ):
+                                    if ev.get("type") == "text" and ev.get("delta"):
+                                        parts.append(str(ev["delta"]))
+                                llm_sum = "".join(parts).strip()
+                                if len(llm_sum) >= 24:
+                                    summary_text = f"[上下文已手动压缩摘要]\n{llm_sum[:2600]}"
+                            finally:
+                                timer.cancel()
+                except Exception:  # noqa: BLE001 - always fall back cleanly to deterministic digest
+                    pass
+
+            # Assemble compacted conversation preserving strict user -> assistant alternation.
+            anchor_user: dict[str, Any] = {
+                "role": "user",
+                "content": summary_text,
+                "_synthetic_resume": True,
+            }
+            if kept_tail and kept_tail[0].get("role") == "user":
+                anchor_ack: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": "已了解上述压缩后的历史上下文，我将直接基于最新进展继续执行。",
+                }
+                new_messages = [anchor_user, anchor_ack, *kept_tail]
+            else:
+                new_messages = [anchor_user, *kept_tail]
+
+            sess.messages = _sanitize_tool_call_history(new_messages)
+            sess.tool_vision_images.clear()
+            sess.last_usage.clear()
+            sess.last_usage_msg_count = 0
+            sess.last_usage_model = ""
+            sess.manual_compact_count += 1
+            after_snap = self._compute_session_context_usage(sess, model=model)
+            before_tok = int(before_snap["used_tokens"])
+            after_tok = int(after_snap["used_tokens"])
+            saved_tok = max(0, before_tok - after_tok)
+            saved_pct = round((saved_tok / before_tok) * 100) if before_tok > 0 else 0
+            sess.last_compact_saved_tokens = saved_tok
+            after_snap["compaction"]["last_saved_tokens"] = saved_tok
+            sess.last_context_usage = after_snap
+            notice_ev = {
+                "type": "notice",
+                "code": "CONTEXT_COMPACTED",
+                "message": (
+                    f"上下文已压缩：约释放 {saved_tok:,} tokens（-{saved_pct}%）"
+                    if saved_tok > 0
+                    else "已完成上下文结构整理与归档"
+                ),
+            }
+            sess.ui_events.append(notice_ev)
+            self._persist_session(sess)
+            return {
+                "compacted": True,
+                "before_tokens": before_tok,
+                "after_tokens": after_tok,
+                "saved_tokens": saved_tok,
+                "saved_percent": saved_pct,
+                "summary": summary_text,
+                "context_usage": after_snap,
+            }
+        finally:
+            sess.turn_lock.release()
 
     def _build_takeover_confirm_event(
         self,

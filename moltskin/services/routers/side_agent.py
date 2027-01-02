@@ -190,6 +190,39 @@ def stop_side_agent_session(payload: dict[str, Any]):
     return {"data": side_agent.orchestrator.stop_session(sid)}
 
 
+@router.get("/api/v1/agent/context")
+def get_side_agent_context_usage(
+    session_id: str = "",
+    model: str = "",
+    workspace: str = "",
+):
+    return {
+        "data": side_agent.orchestrator.get_context_usage(
+            session_id=session_id,
+            model=model,
+            workspace=workspace,
+        )
+    }
+
+
+@router.post("/api/v1/agent/compact")
+def compact_side_agent_context(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    sid = str(body.get("session_id") or "").strip()
+    instructions = str(body.get("instructions") or "").strip()[:300]
+    model = str(body.get("model") or "").strip()
+    try:
+        return {
+            "data": side_agent.orchestrator.compact_session(
+                sid,
+                instructions=instructions,
+                model=model,
+            )
+        }
+    except side_agent.AgentError as exc:
+        raise HTTPException(409, detail={"code": "SESSION_BUSY", "message": str(exc)}) from exc
+
+
 @router.post("/api/v1/agent/rewind")
 def rewind_side_agent_session(payload: dict[str, Any]):
     sid = str(payload.get("session_id") or "").strip()

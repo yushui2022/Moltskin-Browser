@@ -14,7 +14,12 @@ from typing import Any, Callable, Iterator
 import uuid
 
 from . import agent_vision, cdp, db, live_view
-from .agent_context import _sanitize_tool_call_history, build_scoped_llm_messages
+from .agent_context import (
+    _sanitize_tool_call_history,
+    build_scoped_llm_messages,
+    compute_context_usage_snapshot,
+)
+from .agent_tools_schema import get_active_agent_tools
 from .agent_memory import _ordered_profiles_with_seq, _profile_brief, _strip_dir
 from .agent_providers import (
     DEFAULT_MAX_TOOL_ROUNDS,
@@ -340,6 +345,7 @@ class _AgentExecutorMixin:
         # Cache system_msg for the duration of this turn (rebuilding only if touched_profile_ids grows
         # or a profile-state tool mutates running/stopped/created windows).
         cached_sys_msg: dict[str, Any] | None = None
+        cached_sys_meta: dict[str, int] = {}
         cached_touched_snapshot: frozenset[str] = frozenset(sess.touched_profile_ids)
         recent_fail_window: deque[tuple[str, str]] = deque(maxlen=12)
         last_stall_sig = ""
@@ -369,8 +375,10 @@ class _AgentExecutorMixin:
                 cur_touched = frozenset(sess.touched_profile_ids)
                 if cur_touched != cached_touched_snapshot:
                     cached_sys_msg = None
+                    cached_sys_meta = {}
                     cached_touched_snapshot = cur_touched
 
+                compaction_meta: dict[str, Any] = dict(cached_sys_meta)
                 scoped_msgs = _hook("build_scoped_llm_messages", build_scoped_llm_messages)(
                     sess.messages_for_model(),
                     pinned_profile_ids=sess.pinned_profile_ids,
@@ -378,9 +386,14 @@ class _AgentExecutorMixin:
                     workspace=sess.workspace,
                     attached_endpoints=sess.attached_endpoints,
                     cached_system_msg=cached_sys_msg,
+                    compaction_meta=compaction_meta,
                 )
                 if cached_sys_msg is None and scoped_msgs and scoped_msgs[0].get("role") == "system":
                     cached_sys_msg = scoped_msgs[0]
+                    cached_sys_meta = {
+                        "system_base_chars": int(compaction_meta.get("system_base_chars") or 0),
+                        "memory_chars": int(compaction_meta.get("memory_chars") or 0),
+                    }
 
                 vision_enabled = (vision_support != "no") and (not vision_fallback_disabled)
                 wire_msgs, vision_meta = agent_vision.hydrate_messages_for_wire(
@@ -425,6 +438,7 @@ class _AgentExecutorMixin:
                     vision_notice_sent = True
 
                 assistant_msg: dict[str, Any] | None = None
+                round_usage: dict[str, Any] | None = None
                 emitted_committed = False
                 round_reasoning: list[str] = []
                 try:
@@ -438,6 +452,8 @@ class _AgentExecutorMixin:
                     ):
                         if ev["type"] == "_assistant_done":
                             assistant_msg = ev["message"]
+                            if isinstance(ev.get("usage"), dict):
+                                round_usage = ev["usage"]
                             emitted_committed = True
                         else:
                             if ev["type"] == "reasoning":
@@ -489,6 +505,8 @@ class _AgentExecutorMixin:
                         ):
                             if ev["type"] == "_assistant_done":
                                 assistant_msg = ev["message"]
+                                if isinstance(ev.get("usage"), dict):
+                                    round_usage = ev["usage"]
                             else:
                                 if ev["type"] == "reasoning" and ev.get("delta"):
                                     round_reasoning.append(str(ev["delta"]))
@@ -521,6 +539,26 @@ class _AgentExecutorMixin:
                 _ensure_unique_tool_call_ids(assistant_msg, sess.messages)
                 sess.messages.append(assistant_msg)
                 appended_assistant_in_turn = True
+                try:
+                    active_tools = get_active_agent_tools()
+                    ctx_snap = compute_context_usage_snapshot(
+                        wire_msgs,
+                        tools=active_tools,
+                        provider=target_info["provider"],
+                        model=target_info["model"],
+                        provider_usage=round_usage,
+                        compaction_meta=compaction_meta,
+                        manual_compact_count=sess.manual_compact_count,
+                        last_compact_saved_tokens=sess.last_compact_saved_tokens,
+                    )
+                    if round_usage and int(round_usage.get("input_tokens") or 0) > 0:
+                        sess.last_usage = dict(round_usage)
+                        sess.last_usage_msg_count = len(sess.messages)
+                        sess.last_usage_model = f"{target_info['provider']}::{target_info['model']}"
+                    sess.last_context_usage = ctx_snap
+                    yield _sse({"type": "context_usage", "context_usage": ctx_snap})
+                except Exception:  # noqa: BLE001 - telemetry must never interrupt chat
+                    pass
                 if round_reasoning:
                     r_txt = "".join(round_reasoning).strip()
                     if r_txt:
