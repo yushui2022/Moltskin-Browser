@@ -316,3 +316,96 @@ def test_warmup_uses_exclusive_window_and_only_closes_its_own_session(env, monke
     report.return_value = {"visited_total": 2, "succeeded": 1}
     assert client.post(path, json={}).raise_for_status().json()["data"]["warmed_at"]
     launcher.stop.assert_called_once_with("temporary")
+
+
+def test_custom_flow_fill_step_passes_value_to_cdp_fill(env, monkeypatch):
+    client, pid = env
+    fill_calls = []
+    click_calls = []
+
+    def fake_run_sync(_session, op):
+        # Inspect the real generator created by cdp.fill -> cdp_ops.fill_op
+        if getattr(op, "__name__", "") == "fill_op":
+            frame_locals = op.gi_frame.f_locals
+            fill_calls.append(
+                (
+                    frame_locals["selector"],
+                    frame_locals["value"],
+                    frame_locals["humanize_input"],
+                )
+            )
+            op.close()
+            return {"filled": True, "verified": True}
+        op.close()
+        return {}
+
+    class DummyCDPSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(cdp, "CDPBrowserSession", DummyCDPSession)
+    monkeypatch.setattr(cdp.cdp_ops, "run_sync", fake_run_sync)
+    monkeypatch.setattr(cdp, "navigate", Mock(return_value={"ok": True}))
+    monkeypatch.setattr(
+        cdp,
+        "click",
+        lambda _d, selector=None, **kw: (click_calls.append((selector, kw.get("humanize_input"))) or {"ok": True}),
+    )
+    monkeypatch.setattr(cdp, "snapshot", Mock(return_value={"title": "Search Results", "text": "Done"}))
+
+    blocked = _schedule(
+        env,
+        "fill-blocked",
+        task_config={
+            "run_at": (datetime.now().astimezone() - timedelta(seconds=5)).isoformat(),
+            "custom_urls": ["https://example.invalid/form"],
+            "dwell_seconds": 0.5,
+            "scroll_rounds": 0,
+            "fill_selector": "input[name='q']",
+            "fill_text": "moltskin agent",
+            "post_action": "keep",
+        },
+        permissions={
+            "window_lifecycle": True,
+            "page_read": True,
+            "interact": False,
+            "publish": False,
+        },
+    )
+    blocked_res = client.post(f"{SCHEDULES}/{blocked['id']}/run").raise_for_status().json()["data"]
+    assert blocked_res["failed"] == 1
+    assert fill_calls == []
+
+    allowed = _schedule(
+        env,
+        "fill-allowed",
+        task_config={
+            "run_at": (datetime.now().astimezone() - timedelta(seconds=5)).isoformat(),
+            "custom_urls": ["https://example.invalid/form"],
+            "dwell_seconds": 0.5,
+            "scroll_rounds": 0,
+            "fill_selector": "input[name='q']",
+            "fill_text": "moltskin agent",
+            "click_selector": "button[type='submit']",
+            "extract_selector": "h1",
+            "post_action": "keep",
+        },
+        permissions={
+            "window_lifecycle": True,
+            "page_read": True,
+            "interact": True,
+            "publish": False,
+        },
+    )
+    res = client.post(f"{SCHEDULES}/{allowed['id']}/run").raise_for_status().json()["data"]
+    assert res["ok"] == 1 and res["failed"] == 0, res
+    assert fill_calls == [("input[name='q']", "moltskin agent", True)]
+    assert click_calls == [("button[type='submit']", True)]
+    assert "Search Results" in res["summary"]
+

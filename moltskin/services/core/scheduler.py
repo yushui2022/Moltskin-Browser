@@ -606,7 +606,7 @@ def _run_custom_flow_on_profile(
                 time.sleep(0.25)
 
         if cfg["fill_selector"] and cfg["fill_text"]:
-            cdp.fill(directory, selector=cfg["fill_selector"], text=cfg["fill_text"], humanize_input=True)
+            cdp.fill(directory, selector=cfg["fill_selector"], value=cfg["fill_text"], humanize_input=True)
         if cfg["click_selector"]:
             cdp.click(directory, selector=cfg["click_selector"], humanize_input=True)
         if cfg["extract_selector"]:
