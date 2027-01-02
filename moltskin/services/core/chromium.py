@@ -86,6 +86,31 @@ _DESKTOP_ONLY_SCREEN_DIMS = frozenset({
     "3008x1692",
     "3840x2160",
 })
+# GPU renderer traits used to infer desktop chassis at mainstream 1080p-class
+# displays. Laptop/mobile tokens always win over desktop discrete GPU tokens.
+_DESKTOP_GPU_LAPTOP_RE = re.compile(
+    r"\b(?:laptop|mobile|max-q)\b"
+    r"|\biris\s+xe\b"
+    r"|\buhd(?:\s+graphics)?\s+620\b"
+    r"|\bradeon\s+(?:rx\s+)?[0-9]{3,4}m\b"
+    r"|\bradeon\s+graphics\b"
+)
+_DESKTOP_GPU_DESKTOP_RE = re.compile(
+    r"\bgeforce\s+(?:rtx|gtx)\b"
+    r"|\bradeon\s+rx\b"
+    r"|\buhd(?:\s+graphics)?\s+(?:630|730|750|770)\b"
+)
+_SCREEN_DPR_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_DESKTOP_GPU_DPRS = (1.0, 1.25)
+MEDIA_CHASSIS_PIN_FILENAME = ".moltskin-media-chassis.json"
+_PREEXISTING_PROFILE_MARKERS = (
+    "Local State",
+    "Default/Preferences",
+    "Default/Network/Cookies",
+    "Default/Cookies",
+    "moltskin-portable-cookies.enc",
+    "moltskin-pending-session-cookies.enc",
+)
 
 
 @lru_cache(maxsize=1)
@@ -118,11 +143,57 @@ def _screen_dimensions_token(chromium_screen: str) -> str:
     return ""
 
 
+def _screen_metrics(chromium_screen: str) -> tuple[int, int, float | None]:
+    """Return ``(width, height, dpr)`` parsed from tokens like ``1920x1080x24@1|1920x1040``."""
+    if not chromium_screen:
+        return 0, 0, None
+    primary = chromium_screen.split("|", 1)[0]
+    base, _, dpr_raw = primary.partition("@")
+    parts = base.split("x")
+    if len(parts) < 2 or not (parts[0].isascii() and parts[0].isdigit()) or not (
+        parts[1].isascii() and parts[1].isdigit()
+    ):
+        return 0, 0, None
+    width = int(parts[0])
+    height = int(parts[1])
+    dpr_raw = dpr_raw.strip()
+    if not _SCREEN_DPR_RE.fullmatch(dpr_raw):
+        return width, height, None
+    dpr = float(dpr_raw)
+    if not math.isfinite(dpr):
+        return width, height, None
+    return width, height, dpr
+
+
+def _is_desktop_gpu_screen(chromium_screen: str) -> bool:
+    """Return True for >=1920x1080 displays at desktop-common DPR 1 or 1.25."""
+    width, height, dpr = _screen_metrics(chromium_screen)
+    return (
+        width >= 1920
+        and height >= 1080
+        and dpr is not None
+        and any(abs(dpr - expected) < 1e-9 for expected in _DESKTOP_GPU_DPRS)
+    )
+
+
+def _desktop_gpu_chassis_trait(chromium_webgl: str) -> str:
+    """Return ``laptop`` or ``desktop`` from GPU renderer tokens, else ``""``."""
+    normalized = (chromium_webgl or "").lower().replace("(r)", "").replace("(tm)", "")
+    if not normalized:
+        return ""
+    if _DESKTOP_GPU_LAPTOP_RE.search(normalized):
+        return "laptop"
+    if _DESKTOP_GPU_DESKTOP_RE.search(normalized):
+        return "desktop"
+    return ""
+
+
 def _infer_media_devices_chassis(
     target_family: str,
     chromium_screen: str,
     *,
     cross_os: bool,
+    chromium_webgl: str = "",
 ) -> str:
     if target_family in ("android", "ios"):
         return "mobile"
@@ -137,6 +208,11 @@ def _infer_media_devices_chassis(
         return "laptop"
     if dims in _DESKTOP_ONLY_SCREEN_DIMS:
         return "desktop"
+    gpu_trait = _desktop_gpu_chassis_trait(chromium_webgl)
+    if gpu_trait == "laptop":
+        return "laptop"
+    if gpu_trait == "desktop" and _is_desktop_gpu_screen(chromium_screen):
+        return "desktop"
     return "laptop"
 
 
@@ -145,6 +221,7 @@ def resolve_media_devices_arg(
     target_family: str,
     cross_os: bool,
     chromium_screen: str = "",
+    chromium_webgl: str = "",
     canvas_noise_seed: int = 0,
     audio_noise_seed: int = 0,
     client_rects_noise_seed: int = 0,
@@ -153,8 +230,123 @@ def resolve_media_devices_arg(
     has_noise = bool(canvas_noise_seed or audio_noise_seed or client_rects_noise_seed)
     if not cross_os and not has_noise:
         return "native"
-    chassis = _infer_media_devices_chassis(target_family, chromium_screen, cross_os=cross_os)
+    chassis = _infer_media_devices_chassis(
+        target_family,
+        chromium_screen,
+        cross_os=cross_os,
+        chromium_webgl=chromium_webgl,
+    )
     return f"virtual:{chassis}"
+
+
+def _media_chassis_signature(target_family: str, chromium_screen: str, chromium_webgl: str) -> str:
+    return f"{target_family}|{chromium_screen}|{chromium_webgl}"
+
+
+def _has_preexisting_profile_state(profile_dir: Path) -> bool:
+    try:
+        if not profile_dir.is_dir() or profile_dir.is_symlink():
+            return False
+        return any((profile_dir / rel).is_file() for rel in _PREEXISTING_PROFILE_MARKERS)
+    except OSError:
+        return False
+
+
+def resolve_profile_media_devices_arg(
+    profile_dir: Path | None,
+    *,
+    target_family: str,
+    cross_os: bool,
+    chromium_screen: str = "",
+    chromium_webgl: str = "",
+    canvas_noise_seed: int = 0,
+    audio_noise_seed: int = 0,
+    client_rects_noise_seed: int = 0,
+    preexisting_state: bool | None = None,
+) -> str:
+    """Resolve ``--moltskin-media-devices`` while preserving existing profiles' chassis across upgrades.
+
+    Pre-upgrade initialized profiles without a pin file retain legacy screen-only inference
+    (``chromium_webgl=""``) so logged-in sessions never silently lose their virtual webcam.
+    Explicit edits to OS, screen, or WebGL renderer change the pin signature and re-evaluate
+    with the current GPU-aware classifier.
+    """
+    has_noise = bool(canvas_noise_seed or audio_noise_seed or client_rects_noise_seed)
+    if not cross_os and not has_noise:
+        return "native"
+    if profile_dir is not None:
+        pdir = Path(profile_dir)
+        pin_path = pdir / MEDIA_CHASSIS_PIN_FILENAME
+        sig = _media_chassis_signature(target_family, chromium_screen, chromium_webgl)
+        try:
+            if pin_path.is_file() and not pin_path.is_symlink():
+                payload = json.loads(pin_path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(payload, dict)
+                    and payload.get("sig") == sig
+                    and payload.get("chassis") in ("laptop", "desktop", "mobile")
+                ):
+                    return f"virtual:{payload['chassis']}"
+            elif _has_preexisting_profile_state(pdir) if preexisting_state is None else preexisting_state:
+                return resolve_media_devices_arg(
+                    target_family=target_family,
+                    cross_os=cross_os,
+                    chromium_screen=chromium_screen,
+                    chromium_webgl="",
+                    canvas_noise_seed=canvas_noise_seed,
+                    audio_noise_seed=audio_noise_seed,
+                    client_rects_noise_seed=client_rects_noise_seed,
+                )
+        except (OSError, ValueError, TypeError):
+            pass
+    return resolve_media_devices_arg(
+        target_family=target_family,
+        cross_os=cross_os,
+        chromium_screen=chromium_screen,
+        chromium_webgl=chromium_webgl,
+        canvas_noise_seed=canvas_noise_seed,
+        audio_noise_seed=audio_noise_seed,
+        client_rects_noise_seed=client_rects_noise_seed,
+    )
+
+
+def persist_profile_media_chassis_pin(
+    profile_dir: Path,
+    *,
+    target_family: str,
+    chromium_screen: str,
+    chromium_webgl: str,
+    resolved_mode: str,
+) -> None:
+    """Atomically record a profile's effective virtual media chassis for future upgrade stability."""
+    if not resolved_mode.startswith("virtual:"):
+        return
+    chassis = resolved_mode.split(":", 1)[1]
+    if chassis not in ("laptop", "desktop", "mobile"):
+        return
+    pdir = Path(profile_dir)
+    try:
+        if not pdir.is_dir() or pdir.is_symlink():
+            return
+        pin_path = pdir / MEDIA_CHASSIS_PIN_FILENAME
+        if pin_path.is_symlink():
+            return
+        sig = _media_chassis_signature(target_family, chromium_screen, chromium_webgl)
+        if pin_path.is_file():
+            try:
+                cur = json.loads(pin_path.read_text(encoding="utf-8"))
+                if isinstance(cur, dict) and cur.get("sig") == sig and cur.get("chassis") == chassis:
+                    return
+            except (OSError, ValueError, TypeError):
+                pass
+        tmp_path = pdir / f"{MEDIA_CHASSIS_PIN_FILENAME}.tmp.{os.getpid()}"
+        tmp_path.write_text(
+            json.dumps({"sig": sig, "chassis": chassis}, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp_path, pin_path)
+    except OSError:
+        pass
 
 
 # These options must be handled consistently by the editor, pinned-build
@@ -420,6 +612,7 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     )
     if chromium_owns_directory(profile_dir):
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
+    preexisting_profile_state = _has_preexisting_profile_state(profile_dir)
     cleanup_stale_chromium_lock(profile_dir)
     if show_bookmark_bar and not headless:
         ensure_bookmark_bar_preference(profile_dir, enabled=True, overwrite_existing=False)
@@ -594,13 +787,16 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     if effective_hardware_seed and HARDWARE_PROFILE_CAPABILITY in capabilities:
         args.append(f"--moltskin-hardware-seed={effective_hardware_seed}")
     if effective_hardware_seed and MEDIA_DEVICES_CAPABILITY in capabilities:
-        media_devices_mode = resolve_media_devices_arg(
+        media_devices_mode = resolve_profile_media_devices_arg(
+            profile_dir,
             target_family=target_family,
             cross_os=cross_os,
             chromium_screen=chromium_screen,
+            chromium_webgl=chromium_webgl,
             canvas_noise_seed=canvas_noise_seed,
             audio_noise_seed=audio_noise_seed,
             client_rects_noise_seed=client_rects_noise_seed,
+            preexisting_state=preexisting_profile_state,
         )
         args.append(f"--{MEDIA_DEVICES_CAPABILITY}={media_devices_mode}")
     if canvas_readback == "blocked":

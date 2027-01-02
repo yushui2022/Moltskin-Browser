@@ -722,6 +722,48 @@ def _migrate_windows_non_resident_default(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_freeze_legacy_media_chassis(conn: sqlite3.Connection) -> None:
+    """Pin pre-upgrade opened profiles to their legacy media chassis so #411/#416 never mutates active sessions."""
+    marker_key = "_migrated_media_chassis_v1"
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker_key,)).fetchone():
+        return
+    from .. import chromium
+
+    rows = conn.execute(
+        "SELECT id, user_data_dir, chromium_platform, chromium_screen, chromium_webgl "
+        "FROM profiles WHERE COALESCE(open_count, 0) > 0 OR last_opened_at IS NOT NULL OR last_session_id IS NOT NULL"
+    ).fetchall()
+    host_family = chromium._host_platform_family()
+    for row in rows:
+        try:
+            pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+            pdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if (pdir / chromium.MEDIA_CHASSIS_PIN_FILENAME).is_file():
+                continue
+            target_family = chromium._platform_family(str(row["chromium_platform"] or ""))
+            cross_os = target_family != host_family
+            legacy_chassis = chromium._infer_media_devices_chassis(
+                target_family,
+                str(row["chromium_screen"] or ""),
+                cross_os=cross_os,
+                chromium_webgl="",
+            )
+            chromium.persist_profile_media_chassis_pin(
+                pdir,
+                target_family=target_family,
+                chromium_screen=str(row["chromium_screen"] or ""),
+                chromium_webgl=str(row["chromium_webgl"] or ""),
+                resolved_mode=f"virtual:{legacy_chassis}",
+            )
+        except Exception:  # noqa: BLE001
+            continue
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (marker_key, json.dumps(True)),
+    )
+
+
 def init_db() -> None:
     config.ensure_dirs()
     with _db_migration_lock(config.DB_PATH):
@@ -759,6 +801,7 @@ def init_db() -> None:
                     (key, json.dumps(value)),
                 )
             _migrate_windows_non_resident_default(conn)
+            _migrate_freeze_legacy_media_chassis(conn)
             ensure_default_groups(conn)
             ensure_default_social_profiles(conn)
             ensure_profile_modules(conn)

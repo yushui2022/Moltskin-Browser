@@ -34,6 +34,21 @@ try {
 }
 ```
 
+### Geolocation & WebRTC
+
+```ts
+await launchBrowser({
+  proxy: "socks5://user:pass@proxy.example:1080",
+  geolocation: "37.7749,-122.4194,25", // or "blocked", or { latitude, longitude, accuracy }
+  webrtcPolicy: "proxy",               // "standard" | "proxy" | "forward" | "local" | "disabled"
+  webrtcPublicIp: "203.0.113.10",      // optional IPv4/IPv6; emitted only under proxy policy
+});
+```
+
+- `geolocation` omitted keeps the safe default `--moltskin-block-geolocation` when the kernel supports it and `extraArgs` does not already contain a geolocation switch. An explicit `geolocation` option overrides geolocation switches in `extraArgs` (including a space-separated `--moltskin-geolocation <value>`) and requires the matching kernel capability: `"blocked"` needs `moltskin-block-geolocation`, while coordinate strings/objects need `moltskin-geolocation`; missing capabilities throw before launch. Coordinate bounds match the Python launcher (`lat` in `[-90, 90]`, `lon` in `[-180, 180]`, `accuracy > 0`, default accuracy `25.0`) and emit 6/6/1 decimal digits; validation is bounds-compatible rather than bit-identical (tie-rounding and numeric-literal edge cases may differ from Python). Invalid values throw before launch.
+- `webrtcPolicy` uses the same five values and handling-policy flags as the Python standalone launcher: direct links default to `standard` (no extra flags), proxies default to `proxy` (`disable_non_proxied_udp`). `forward` uses `default_public_interface_only` on direct links; `local` leaves interfaces unrestricted. An explicit `webrtcPolicy` overrides WebRTC IP-handling-policy switches in `extraArgs`. Unknown policy names, whitespace-only strings, or non-string values throw before launch.
+- `webrtcPublicIp` is emitted only when the effective `webrtcPolicy` is `"proxy"` (explicitly or defaulted through a configured proxy) and the kernel supports `moltskin-webrtc-public-ip`. Invalid IP values are ignored.
+
 ### CLI
 
 ```bash

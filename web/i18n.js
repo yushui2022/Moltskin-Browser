@@ -202,6 +202,22 @@
           return src.replace(trimmed, mapped.join(" · "));
         }
       }
+      if (trimmed.includes("，")) {
+        const sep = lang === "zh-TW" ? "，" : (lang === "ja" ? "、" : (RTL_LANGS.has(lang) ? "، " : ", "));
+        const parts = trimmed.split("，");
+        const mapped = parts.map((pt) => translateTextUncached(pt, lang, depth + 1));
+        if (mapped.some((v, idx) => v !== parts[idx])) {
+          return src.replace(trimmed, mapped.join(sep));
+        }
+      }
+      if (trimmed.includes("；")) {
+        const sep = lang === "zh-TW" ? "；" : (lang === "ja" ? "；" : (RTL_LANGS.has(lang) ? "؛ " : "; "));
+        const parts = trimmed.split("；");
+        const mapped = parts.map((pt) => translateTextUncached(pt, lang, depth + 1));
+        if (mapped.some((v, idx) => v !== parts[idx])) {
+          return src.replace(trimmed, mapped.join(sep));
+        }
+      }
     }
     return src;
   }

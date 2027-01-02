@@ -518,6 +518,12 @@ def test_worker_parity_webrtc_stats_and_client_rects_stealth():
             assert st["priority"] not in (2122260223, 1686052607), st
         assert srflx_stats[0]["priority"] == srflx_evt["priority"]
         assert udp_host_stats[0]["priority"] == wrtc["events"][0]["priority"]
+        # RFC 5245 srflx priority: type pref 100, 9-bit local_pref (512 buckets), component 255.
+        assert (
+            (100 << 24) | ((65535 - 511) << 8) | 255
+            <= srflx_stats[0]["priority"]
+            <= (100 << 24) | (65535 << 8) | 255
+        ), srflx_stats[0]["priority"]
         for evt in wrtc["events"]:
             assert "network-cost 999" not in evt["candidate"], evt
             assert ("network-cost 10" in evt["candidate"] or "network-cost 50" in evt["candidate"]), evt
@@ -525,7 +531,20 @@ def test_worker_parity_webrtc_stats_and_client_rects_stealth():
             s for s in p2_other["webrtc"]["localStats"] if s.get("candidateType") == "srflx"
         ][0]
         assert other_srflx["id"] != srflx_stats[0]["id"]
-        assert other_srflx["priority"] != srflx_stats[0]["priority"]
+        # local_pref is a 9-bit hash bucket (512 values), so independent createOffer() calls
+        # can legitimately share srflx priority (~1/512, #410). Foundation/port derive from
+        # a separate hash; compare the high-entropy composite tuple instead of priority alone.
+        srflx_key = (
+            srflx_stats[0]["foundation"],
+            srflx_stats[0]["port"],
+            srflx_stats[0]["priority"],
+        )
+        other_srflx_key = (
+            other_srflx["foundation"],
+            other_srflx["port"],
+            other_srflx["priority"],
+        )
+        assert other_srflx_key != srflx_key
 
     # 3. ClientRects & TextMetrics invariants + determinism + cross-profile uniqueness
     r1 = p1_first["rects"]

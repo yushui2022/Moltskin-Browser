@@ -624,7 +624,13 @@ def _run_ai_agent_on_profile(
     cfg: dict[str, Any],
     perms: dict[str, bool],
     lease: memory_governor.WindowLease,
-) -> str:
+) -> tuple[str, str]:
+    """Run the side agent for one scheduled profile.
+
+    Returns ``(status, detail)`` where status is ``"ok"`` after a completed turn or
+    ``"awaiting_approval"`` when the agent paused for manual confirmation. A paused
+    window is kept open for the human reviewer instead of applying ``post_action``.
+    """
     from . import agent as side_agent
 
     prompt = cfg["agent_prompt"]
@@ -649,6 +655,14 @@ def _run_ai_agent_on_profile(
     elif not perms["publish"]:
         perm_guard_note = "【定时任务权限约束：允许浏览与普通交互，高敏发布/提交动作需暂停待人工确认】\n"
 
+    retry_note = ""
+    if schedule.get("_is_retry"):
+        retry_attempt = max(1, _safe_int(schedule.get("_retry_attempt"), 1))
+        retry_note = (
+            f"【自动重试提示：当前为第 {retry_attempt} 次失败重试，"
+            "执行写入/提交/发帖动作前请先检查页面当前状态是否已在上一轮完成，避免重复操作】\n"
+        )
+
     sess_id = f"sch_{schedule['id']}_{schedule['version']}_{pid}"
     last_err = ""
     reply_chunks: list[str] = []
@@ -656,7 +670,7 @@ def _run_ai_agent_on_profile(
     try:
         for chunk in side_agent.orchestrator.stream_user_turn(
             session_id=sess_id,
-            user_message=f"{perm_guard_note}针对窗口「{profile['name']}」执行定时任务：{prompt}",
+            user_message=f"{retry_note}{perm_guard_note}针对窗口「{profile['name']}」执行定时任务：{prompt}",
             mode=agent_mode,
             pinned_profile_ids=[pid],
         ):
@@ -682,9 +696,9 @@ def _run_ai_agent_on_profile(
             _apply_post_action(lease, cfg["post_action"], launched_temp)
 
     if paused:
-        return "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）"
+        return "awaiting_approval", "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）"
     summary = "".join(reply_chunks).strip().replace("\n", " ")[:140]
-    return summary or "AI 智能体已完成定时指令"
+    return "ok", summary or "AI 智能体已完成定时指令"
 
 
 def _run_proxy_check_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
@@ -732,7 +746,12 @@ def _post_webhook_if_configured(schedule: dict[str, Any], cfg: dict[str, Any], r
     except ValueError:
         return
     if webhooks.is_im_bot_url(clean_url):
-        title = f"定时任务执行完毕 · {schedule.get('name') or schedule['id']}"
+        awaiting = _safe_int(result.get("awaiting_approval"), 0)
+        failed = _safe_int(result.get("failed"), 0)
+        if awaiting > 0 and failed == 0:
+            title = f"定时任务待人工审批 · {schedule.get('name') or schedule['id']}"
+        else:
+            title = f"定时任务执行完毕 · {schedule.get('name') or schedule['id']}"
         summary = str(result.get("summary") or json.dumps(result, ensure_ascii=False)[:220])
         webhooks.send_webhook(clean_url, title, summary, tag="Moltskin 定时任务", event="moltskin.schedule", extra=result)
         return
@@ -768,8 +787,8 @@ def _execute_profile_in_schedule(
 ) -> tuple[str, str]:
     """Execute one profile inside a schedule wave.
 
-    Returns ``(status, detail)`` where status is one of ``"ok"``, ``"skipped"``,
-    ``"busy"``, or ``"failed"``. Already-completed profiles are never re-attempted.
+    Returns ``(status, detail)`` where status is one of ``"ok"``, ``"awaiting_approval"``,
+    ``"skipped"``, ``"busy"``, or ``"failed"``. Already-completed profiles are never re-attempted.
     """
     try:
         with memory_governor.WindowLease(profile["id"], f"schedule:{action}") as lease:
@@ -800,7 +819,8 @@ def _execute_profile_in_schedule(
             elif action == "custom_flow":
                 note = _run_custom_flow_on_profile(profile, cfg, perms, lease) or ""
             elif action == "ai_agent":
-                note = _run_ai_agent_on_profile(schedule, profile, cfg, perms, lease) or ""
+                status, note = _run_ai_agent_on_profile(schedule, profile, cfg, perms, lease)
+                return status, (f"{profile['name']}: {note}" if note else "")
             else:
                 with _PLUGIN_ACTIONS_LOCK:
                     plugin_handler = _PLUGIN_ACTIONS.get(action)
@@ -821,6 +841,8 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     perms = schedule["permissions"]
     target_profile_ids = schedule.get("_due_profile_ids")
     succeeded_pids: list[str] = []
+    awaiting_pids: list[str] = []
+    awaiting_profiles_raw: list[dict[str, Any]] = []
     failed_pids: list[str] = []
 
     if action == "proxy_check":
@@ -838,7 +860,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 bookmarks_warmup.WARMUP_PRESETS.get(preset_key, bookmarks_warmup.WARMUP_PRESETS["social_global"])
             )
 
-        ok, failed, skipped = 0, 0, 0
+        ok, failed, skipped, awaiting_approval = 0, 0, 0, 0
         errors: list[str] = []
         notes: list[str] = []
         pending_busy: list[dict[str, Any]] = []
@@ -852,6 +874,10 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 succeeded_pids.append(str(profile["id"]))
                 if detail:
                     notes.append(detail)
+            elif status == "awaiting_approval":
+                awaiting_approval += 1
+                awaiting_pids.append(str(profile["id"]))
+                awaiting_profiles_raw.append(profile)
             elif status == "skipped":
                 skipped += 1
                 succeeded_pids.append(str(profile["id"]))
@@ -864,7 +890,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                     errors.append(detail)
 
         # Retry transiently busy profiles after the rest of the wave completes without ever
-        # re-running profiles that already succeeded or failed.
+        # re-running profiles that already succeeded, paused for approval, or failed.
         retried_ok = 0
         for retry_round in range(BUSY_RETRY_ROUNDS):
             if not pending_busy:
@@ -881,6 +907,10 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                     succeeded_pids.append(str(profile["id"]))
                     if detail:
                         notes.append(detail)
+                elif status == "awaiting_approval":
+                    awaiting_approval += 1
+                    awaiting_pids.append(str(profile["id"]))
+                    awaiting_profiles_raw.append(profile)
                 elif status == "skipped":
                     skipped += 1
                     succeeded_pids.append(str(profile["id"]))
@@ -893,17 +923,41 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                         errors.append(detail)
             pending_busy = still_busy
 
+        awaiting_note = ""
+        if awaiting_approval:
+            awaiting_names = [str(p.get("name") or p.get("id") or "") for p in awaiting_profiles_raw[:5]]
+            awaiting_hint = (
+                f"（{'、'.join(n for n in awaiting_names if n)}{' 等' if awaiting_approval > 5 else ''}）"
+                if any(awaiting_names)
+                else ""
+            )
+            awaiting_note = (
+                f"{awaiting_approval} 个窗口已暂停待人工审批{awaiting_hint}"
+                "（高敏操作需在右侧 AI 中控人工确认）"
+            )
+
         busy = len(pending_busy)
         skipped += busy
+        base_summary = notes[0] if notes else (errors[0][:140] if errors else "")
+        if awaiting_note:
+            summary = f"{base_summary}；{awaiting_note}" if base_summary else awaiting_note
+        else:
+            summary = base_summary
         result = {
             "ok": ok,
             "failed": failed,
+            "awaiting_approval": awaiting_approval,
             "skipped": skipped,
             "errors": errors[:10],
-            "summary": notes[0] if notes else (errors[0][:140] if errors else ""),
+            "summary": summary,
         }
         if failed_pids:
             result["failed_profile_ids"] = list(dict.fromkeys(failed_pids))
+        if awaiting_pids:
+            result["awaiting_approval_profiles"] = [
+                {"id": str(p.get("id") or ""), "name": str(p.get("name") or "")}
+                for p in awaiting_profiles_raw[:20]
+            ]
         if retried_ok:
             result["retried_busy_ok"] = retried_ok
 
@@ -915,15 +969,17 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 {"id": str(p.get("id") or ""), "name": str(p.get("name") or "")}
                 for p in pending_busy[:20]
             ]
-            result["summary"] = f"{busy} 个窗口仍被其他任务占用，重试后已跳过{name_hint}"
+            busy_summary = f"{busy} 个窗口仍被其他任务占用，重试后已跳过{name_hint}"
+            result["summary"] = f"{busy_summary}；{awaiting_note}" if awaiting_note else busy_summary
             if busy == len(profiles):
                 result["reason"] = "profile_busy"
     if schedule.get("_is_retry"):
         result["is_retry"] = True
         result["retry_attempt"] = int(schedule.get("_retry_attempt") or 1)
     schedule["_succeeded_profile_ids"] = list(dict.fromkeys(succeeded_pids))
+    schedule["_awaiting_approval_profile_ids"] = list(dict.fromkeys(awaiting_pids))
     schedule["_failed_profile_ids"] = list(dict.fromkeys(failed_pids))
-    schedule["_executed_profile_ids"] = list(dict.fromkeys([*succeeded_pids, *failed_pids]))
+    schedule["_executed_profile_ids"] = list(dict.fromkeys([*succeeded_pids, *awaiting_pids, *failed_pids]))
     return result
 
 
@@ -986,6 +1042,7 @@ def _finish_schedule(
     interrupted: bool = False,
     executed_profile_ids: list[str] | None = None,
     succeeded_profile_ids: list[str] | None = None,
+    awaiting_approval_profile_ids: list[str] | None = None,
     failed_profile_ids: list[str] | None = None,
     run_ts: str | None = None,
 ) -> None:
@@ -1056,7 +1113,13 @@ def _finish_schedule(
         result["retry_attempts_used"] = current_attempt
         result["retry_max_attempts"] = retry_max
 
-    pids_to_record = succeeded_profile_ids if should_retry else executed_profile_ids
+    # During a failure retry wave, paused-awaiting-approval profiles are done for this trigger:
+    # record them alongside successes so they are never re-run or picked up as due again.
+    done_profile_ids = [
+        *(succeeded_profile_ids or []),
+        *(awaiting_approval_profile_ids or []),
+    ]
+    pids_to_record = done_profile_ids if should_retry else executed_profile_ids
     with db.session() as conn:
         if consumed and pids_to_record:
             for pid in dict.fromkeys(pids_to_record):
@@ -1123,6 +1186,7 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now:
         raise
     executed_pids = schedule.pop("_executed_profile_ids", None)
     succeeded_pids = schedule.pop("_succeeded_profile_ids", None)
+    awaiting_pids = schedule.pop("_awaiting_approval_profile_ids", None)
     failed_pids = schedule.pop("_failed_profile_ids", None)
     schedule.pop("_due_profile_ids", None)
     try:
@@ -1131,6 +1195,7 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now:
             result,
             executed_profile_ids=executed_pids,
             succeeded_profile_ids=succeeded_pids,
+            awaiting_approval_profile_ids=awaiting_pids,
             failed_profile_ids=failed_pids,
             run_ts=run_ts,
         )

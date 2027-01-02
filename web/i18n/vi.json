@@ -2628,7 +2628,7 @@
     "已断开": "Đã ngắt kết nối",
     "已是最新版本": "Đã là phiên bản mới nhất",
     "已暂停": "Đã tạm dừng",
-    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Đã tạm dừng chờ duyệt thủ công thao tác nhạy cảm (xem ở bảng Điều khiển AI bên phải)",
+    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Đã tạm dừng chờ duyệt thủ công thao tác nhạy cảm (xem ở bảng AI bên phải)",
     "已暂停自动回收": "Đã tạm dừng tự động thu hồi",
     "已更新检测结果": "Đã cập nhật kết quả kiểm tra",
     "已更新窗口记忆": "Đã cập nhật bộ nhớ cửa sổ",
@@ -7875,8 +7875,48 @@
       "Nhóm: ${1}"
     ],
     [
+      "${X} 个窗口已暂停待人工审批（${X} 等）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} cửa sổ đang chờ duyệt thủ công (${2}, v.v.) (xác nhận ở bảng AI bên phải)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（${X}）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} cửa sổ đang chờ duyệt thủ công (${2}) (xác nhận ở bảng AI bên phải)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} cửa sổ đang chờ duyệt thủ công (xác nhận ở bảng AI bên phải)"
+    ],
+    [
+      "· 待审批 ${X}",
+      "· Chờ duyệt ${1}"
+    ],
+    [
+      "，待审批 ${X}",
+      ", chờ duyệt ${1}"
+    ],
+    [
+      "成功 ${X}，${X}",
+      "Thành công ${1}, ${2}"
+    ],
+    [
       "成功 ${X}${X}${X}",
       "Thành công ${1}${2}${3}"
+    ],
+    [
+      "成功 ${X}",
+      "Thành công ${1}"
+    ],
+    [
+      "待审批 ${X}",
+      "Chờ duyệt ${1}"
+    ],
+    [
+      "失败 ${X}",
+      "thất bại ${1}"
+    ],
+    [
+      "跳过 ${X}",
+      "bỏ qua ${1}"
     ],
     [
       "模版 ${X}",
