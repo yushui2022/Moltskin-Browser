@@ -21,18 +21,12 @@ from typing import Any, Callable
 # from a crashed process and are safe to remove on the next write.
 STALE_TEMP_AGE_SECONDS = 300.0
 
-_LOCKS_GUARD = threading.Lock()
-_PATH_LOCKS: dict[str, threading.Lock] = {}
+_PATH_LOCKS = tuple(threading.Lock() for _ in range(64))
 
 
 def _lock_for(path: Path) -> threading.Lock:
     key = os.path.normcase(os.path.abspath(str(path)))
-    with _LOCKS_GUARD:
-        lock = _PATH_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PATH_LOCKS[key] = lock
-        return lock
+    return _PATH_LOCKS[hash(key) % len(_PATH_LOCKS)]
 
 
 def _cleanup_stale_temps(path: Path) -> None:
@@ -79,7 +73,14 @@ def _write_atomic(path: Path, data: dict[str, Any]) -> None:
                 os.chmod(tmp_path, existing_mode)
             except OSError:
                 pass
-        os.replace(tmp_path, path)
+        for attempt in range(4):
+            try:
+                os.replace(tmp_path, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt >= 3:
+                    raise
+                time.sleep(0.015 * (attempt + 1))
         replaced = True
     finally:
         if not replaced:
