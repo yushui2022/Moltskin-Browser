@@ -1628,7 +1628,7 @@ def test_agent_input_mode_config_and_forced_tool_override(data_dir, monkeypatch)
     for chosen in ("fast", "human"):
         turn = {"n": 0}
 
-        def fake_llm(messages, *, model, api_key, cancel_event):
+        def fake_llm(messages, *, model, api_key, cancel_event, turn=turn, chosen=chosen):
             turn["n"] += 1
             if turn["n"] == 1:
                 yield {

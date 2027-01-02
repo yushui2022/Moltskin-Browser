@@ -26,6 +26,11 @@ const MACOS_LAPTOP_SCREEN_DIMS = new Set([
   "1512x982", "1680x1050", "1710x1112", "1728x1117", "1800x1169", "2048x1280",
 ]);
 const DESKTOP_ONLY_SCREEN_DIMS = new Set(["2560x1440", "3008x1692", "3840x2160"]);
+const WEBRTC_POLICIES = new Set(["standard", "proxy", "forward", "local", "disabled"]);
+const DEFAULT_GEOLOCATION_ACCURACY = 25.0;
+const GEOLOCATION_BLOCK_SWITCH = "--moltskin-block-geolocation";
+const GEOLOCATION_SPOOF_SWITCH = "--moltskin-geolocation";
+const GEO_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function screenDimsToken(chromiumScreen) {
   if (!chromiumScreen) return "";
@@ -126,11 +131,143 @@ function resolveProfileDir(profile) {
   return { profileDir: dir, temporary: false, displayName: raw };
 }
 
+function parseGeolocationStringField(value, label) {
+  const text = value.trim();
+  if (!GEO_NUMBER_RE.test(text)) {
+    throw new Error(`Invalid geolocation ${label}: ${JSON.stringify(value)} is not a number`);
+  }
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) {
+    throw new RangeError(`Invalid geolocation ${label}: expected a finite number`);
+  }
+  return parsed;
+}
+
+function requireGeolocationNumber(value, label) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`Invalid geolocation ${label}: expected a finite number`);
+  }
+  return value;
+}
+
+function formatGeolocationSwitch(geolocation, caps) {
+  const raw = typeof geolocation === "string" ? geolocation.trim() : geolocation;
+  if (typeof raw === "string" && raw.toLowerCase() === "blocked") {
+    if (!caps.has("moltskin-block-geolocation")) {
+      throw new Error(
+        'Cannot block geolocation: kernel lacks required capability "moltskin-block-geolocation"',
+      );
+    }
+    return GEOLOCATION_BLOCK_SWITCH;
+  }
+  let lat;
+  let lon;
+  let accuracy = DEFAULT_GEOLOCATION_ACCURACY;
+  if (typeof raw === "string") {
+    const parts = raw.split(",").map((part) => part.trim());
+    if (parts.length !== 2 && parts.length !== 3) {
+      throw new Error(
+        'Invalid geolocation: expected "blocked", "lat,lon[,accuracy]", or { latitude, longitude, accuracy }',
+      );
+    }
+    lat = parseGeolocationStringField(parts[0], "latitude");
+    lon = parseGeolocationStringField(parts[1], "longitude");
+    if (parts.length === 3) {
+      accuracy = parseGeolocationStringField(parts[2], "accuracy");
+    }
+  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const rawLat = raw.latitude !== undefined ? raw.latitude : raw.lat;
+    const rawLon = raw.longitude !== undefined ? raw.longitude : raw.lon;
+    if (rawLat === undefined || rawLon === undefined) {
+      throw new Error("Invalid geolocation: latitude and longitude are required");
+    }
+    lat = requireGeolocationNumber(rawLat, "latitude");
+    lon = requireGeolocationNumber(rawLon, "longitude");
+    if (raw.accuracy !== undefined && raw.accuracy !== null) {
+      accuracy = requireGeolocationNumber(raw.accuracy, "accuracy");
+    }
+  } else {
+    throw new TypeError(
+      'Invalid geolocation: expected "blocked", "lat,lon[,accuracy]", or { latitude, longitude, accuracy }',
+    );
+  }
+  if (!(lat >= -90 && lat <= 90)) {
+    throw new RangeError(`Invalid geolocation latitude ${lat}: expected -90..90`);
+  }
+  if (!(lon >= -180 && lon <= 180)) {
+    throw new RangeError(`Invalid geolocation longitude ${lon}: expected -180..180`);
+  }
+  if (!(accuracy > 0)) {
+    throw new RangeError(`Invalid geolocation accuracy ${accuracy}: expected > 0`);
+  }
+  if (!caps.has("moltskin-geolocation")) {
+    throw new Error(
+      'Cannot spoof geolocation: kernel lacks required capability "moltskin-geolocation"',
+    );
+  }
+  return `${GEOLOCATION_SPOOF_SWITCH}=${lat.toFixed(6)},${lon.toFixed(6)},${accuracy.toFixed(1)}`;
+}
+
+function isGeolocationExtraArg(arg) {
+  return (
+    arg === GEOLOCATION_BLOCK_SWITCH ||
+    arg.startsWith(`${GEOLOCATION_BLOCK_SWITCH}=`) ||
+    arg === GEOLOCATION_SPOOF_SWITCH ||
+    arg.startsWith(`${GEOLOCATION_SPOOF_SWITCH}=`)
+  );
+}
+
+function stripGeolocationExtraArgs(extraArgs) {
+  const kept = [];
+  for (let i = 0; i < extraArgs.length; i++) {
+    const arg = extraArgs[i];
+    if (isGeolocationExtraArg(arg)) {
+      // Also drop a space-separated value paired with a bare --moltskin-geolocation switch.
+      if (arg === GEOLOCATION_SPOOF_SWITCH && i + 1 < extraArgs.length && !extraArgs[i + 1].startsWith("--")) {
+        i++;
+      }
+      continue;
+    }
+    kept.push(arg);
+  }
+  return kept;
+}
+
+const WEBRTC_HANDLING_SWITCHES = [
+  "--force-webrtc-ip-handling-policy",
+  "--webrtc-ip-handling-policy",
+];
+
+function isWebrtcHandlingExtraArg(arg) {
+  return WEBRTC_HANDLING_SWITCHES.some((sw) => arg === sw || arg.startsWith(`${sw}=`));
+}
+
+function stripWebrtcHandlingExtraArgs(extraArgs) {
+  const kept = [];
+  for (let i = 0; i < extraArgs.length; i++) {
+    const arg = extraArgs[i];
+    if (isWebrtcHandlingExtraArg(arg)) {
+      // Also drop a space-separated value paired with a bare policy switch.
+      if (
+        WEBRTC_HANDLING_SWITCHES.includes(arg) &&
+        i + 1 < extraArgs.length &&
+        !extraArgs[i + 1].startsWith("--")
+      ) {
+        i++;
+      }
+      continue;
+    }
+    kept.push(arg);
+  }
+  return kept;
+}
+
 function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   const caps = build.capabilities;
   const headless = Boolean(options.headless);
   const disabledFeatures = ["OmniboxEverywhere"];
-  const passthroughExtraArgs = [];
+  let passthroughExtraArgs = [];
+  let extraArgsHaveGeolocation = false;
   if (Array.isArray(options.extraArgs) && options.extraArgs.length > 0) {
     for (const rawArg of options.extraArgs.map(String)) {
       if (rawArg.startsWith("--disable-features=")) {
@@ -141,9 +278,26 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
           }
         }
       } else {
+        if (isGeolocationExtraArg(rawArg)) {
+          extraArgsHaveGeolocation = true;
+        }
         passthroughExtraArgs.push(rawArg);
       }
     }
+  }
+
+  const hasGeolocationOption =
+    options.geolocation !== undefined &&
+    options.geolocation !== null &&
+    !(typeof options.geolocation === "string" && options.geolocation.trim() === "");
+  let geolocationFlag = "";
+  if (hasGeolocationOption) {
+    geolocationFlag = formatGeolocationSwitch(options.geolocation, caps);
+    if (extraArgsHaveGeolocation) {
+      passthroughExtraArgs = stripGeolocationExtraArgs(passthroughExtraArgs);
+    }
+  } else if (!extraArgsHaveGeolocation && caps.has("moltskin-block-geolocation")) {
+    geolocationFlag = GEOLOCATION_BLOCK_SWITCH;
   }
   const args = [
     `--user-data-dir=${profileDir}`,
@@ -170,8 +324,8 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   if (caps.has("moltskin-port-scan-protection")) {
     args.push("--moltskin-port-scan-protection=1");
   }
-  if (caps.has("moltskin-block-geolocation")) {
-    args.push("--moltskin-block-geolocation");
+  if (geolocationFlag) {
+    args.push(geolocationFlag);
   }
   if (caps.has("moltskin-brand")) {
     const major = build.version.split(".")[0] || "159";
@@ -180,13 +334,43 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
     args.push(`--moltskin-brand-full-version=${build.version}`);
   }
 
-  if (proxyServer) {
-    args.push(`--proxy-server=${proxyServer}`);
-    args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
-    args.push("--webrtc-ip-handling-policy=disable_non_proxied_udp");
+  const cleanProxy = String(proxyServer || "").trim();
+  if (cleanProxy) {
+    args.push(`--proxy-server=${cleanProxy}`);
+  }
+  let effectiveWebrtcPolicy = cleanProxy ? "proxy" : "standard";
+  const rawWebrtcPolicy = options.webrtcPolicy;
+  if (rawWebrtcPolicy !== undefined && rawWebrtcPolicy !== null && rawWebrtcPolicy !== "") {
+    if (typeof rawWebrtcPolicy !== "string") {
+      throw new TypeError("Invalid webrtcPolicy: expected a string");
+    }
+    effectiveWebrtcPolicy = rawWebrtcPolicy.trim().toLowerCase();
+    if (!WEBRTC_POLICIES.has(effectiveWebrtcPolicy)) {
+      throw new Error(
+        `Unsupported webrtcPolicy: ${JSON.stringify(rawWebrtcPolicy)} (expected standard, proxy, forward, local, or disabled)`,
+      );
+    }
+    passthroughExtraArgs = stripWebrtcHandlingExtraArgs(passthroughExtraArgs);
+  }
+  let webrtcHandlingPolicy = "";
+  if (effectiveWebrtcPolicy === "proxy" || effectiveWebrtcPolicy === "disabled") {
+    webrtcHandlingPolicy = "disable_non_proxied_udp";
+  } else if (effectiveWebrtcPolicy === "forward") {
+    webrtcHandlingPolicy = cleanProxy ? "disable_non_proxied_udp" : "default_public_interface_only";
+  } else if (effectiveWebrtcPolicy === "standard" && cleanProxy) {
+    webrtcHandlingPolicy = "disable_non_proxied_udp";
+  }
+  if (webrtcHandlingPolicy) {
+    args.push(`--force-webrtc-ip-handling-policy=${webrtcHandlingPolicy}`);
+    args.push(`--webrtc-ip-handling-policy=${webrtcHandlingPolicy}`);
   }
   const webrtcIp = String(options.webrtcPublicIp || "").trim();
-  if (webrtcIp && net.isIP(webrtcIp) && caps.has("moltskin-webrtc-public-ip")) {
+  if (
+    effectiveWebrtcPolicy === "proxy" &&
+    webrtcIp &&
+    net.isIP(webrtcIp) &&
+    caps.has("moltskin-webrtc-public-ip")
+  ) {
     args.push(`--moltskin-webrtc-public-ip=${webrtcIp}`);
   }
 

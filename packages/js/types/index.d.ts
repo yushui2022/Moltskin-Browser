@@ -36,6 +36,45 @@ export interface LaunchBrowserOptions {
   windowSize?: string;
   /** Disable image loading. */
   blockImages?: boolean;
+  /**
+   * Geolocation behavior. `"blocked"` denies geolocation; `"lat,lon[,accuracy]"`
+   * or a coordinate object spoofs coordinates (accuracy in meters, default 25).
+   * Omit to keep the default block when the kernel supports it and `extraArgs`
+   * does not already supply a geolocation switch. An explicit option overrides
+   * geolocation switches in `extraArgs` (including `--moltskin-geolocation <value>`)
+   * and requires the matching kernel capability (`moltskin-block-geolocation` for
+   * `"blocked"`, `moltskin-geolocation` for coordinates); missing capabilities or
+   * invalid values throw before launch. Bounds match the Python launcher, while
+   * numeric tie-rounding and numeric-literal edge cases may differ.
+   */
+  geolocation?:
+    | "blocked"
+    | (string & {})
+    | {
+        latitude?: number;
+        lat?: number;
+        longitude?: number;
+        lon?: number;
+        accuracy?: number;
+      };
+  /**
+   * WebRTC IP handling policy using the same values and flags as the Python standalone
+   * launcher: `"standard"` follows Chromium defaults (proxy-safe when a proxy is
+   * configured), `"proxy"` forces `disable_non_proxied_udp`, `"forward"` uses
+   * `default_public_interface_only` on direct links and `disable_non_proxied_udp` via proxy,
+   * `"local"` leaves interfaces unrestricted, and `"disabled"` forces
+   * `disable_non_proxied_udp`. Omit (`undefined`, `null`, or `""`) to default to
+   * `"proxy"` with a proxy, else `"standard"`. An explicit policy overrides WebRTC
+   * IP-handling-policy switches in `extraArgs`; unknown names, whitespace-only
+   * strings, or non-string values throw before launch.
+   */
+  webrtcPolicy?: "standard" | "proxy" | "forward" | "local" | "disabled";
+  /**
+   * IPv4/IPv6 address synthesized for WebRTC `srflx` candidates. Emitted only when
+   * the effective `webrtcPolicy` is `"proxy"` (explicitly or via a configured proxy)
+   * and the kernel supports `moltskin-webrtc-public-ip`; invalid IP values are ignored.
+   */
+  webrtcPublicIp?: string;
   /** Initial tab URLs to open on startup. */
   startupUrls?: string[];
   /** Unpacked Chrome extension directories to load. */
@@ -52,7 +91,11 @@ export interface LaunchBrowserOptions {
   showProgress?: boolean;
   /** Timeout in milliseconds waiting for DevToolsActivePort (default: 20000). */
   cdpTimeoutMs?: number;
-  /** Additional raw Chromium CLI flags. */
+  /**
+   * Additional raw Chromium CLI flags. Geolocation switches here are ignored when
+   * `geolocation` is set; WebRTC IP-handling-policy switches here are ignored when
+   * `webrtcPolicy` is set.
+   */
   extraArgs?: string[];
 }
 

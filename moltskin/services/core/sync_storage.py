@@ -1050,7 +1050,7 @@ class S3SigV4Storage(_ConditionalHTTPStorage):
             url, host, uri = self._build_request_url_and_host("")
             query_str = "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in sorted(params))
             resp = _request_with_retry(
-                lambda q=query_str, p=params: self._client.get(
+                lambda q=query_str, p=params, url=url, uri=uri, host=host: self._client.get(
                     f"{url}?{q}",
                     headers=self._signed_headers("GET", uri, host, query_params=p),
                 ),
