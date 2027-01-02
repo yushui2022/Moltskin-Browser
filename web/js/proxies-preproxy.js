@@ -20,10 +20,10 @@ function renderProxyPreproxyBar(info) {
   }
   if (testBtn) testBtn.disabled = false;
   if (st.relay_source === "custom" && st.custom_relay_url) {
-    summary.textContent = `${modeLabel} · 自定义前置 ${st.custom_relay_url}`;
+    summary.innerHTML = `<span>${esc(modeLabel)} · 自定义前置</span><span class="net-addr-chip" title="${esc(st.custom_relay_url)}">${esc(st.custom_relay_url)}</span>`;
     sub.textContent = "无需开 TUN 或系统代理，静态住宅 / 海外落地 IP 自动经此通道链式转发";
   } else if (st.relay_source === "system" && st.system_proxy_url) {
-    summary.textContent = `${modeLabel} · 跟随系统代理 ${st.system_proxy_url}`;
+    summary.innerHTML = `<span>${esc(modeLabel)} · 跟随系统代理</span><span class="net-addr-chip" title="${esc(st.system_proxy_url)}">${esc(st.system_proxy_url)}</span>`;
     sub.textContent = "海外落地 IP 自动经本机系统代理转发，无需开 TUN 模式（也可切换为手动指定端口）";
   } else {
     pill.classList.add("is-warn");

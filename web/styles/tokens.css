@@ -198,7 +198,7 @@
 :root[data-mode="dark"] .side-cmd-btn { background: var(--panel); border-color: var(--border); color: var(--muted); }
 :root[data-mode="dark"] .input,
 :root[data-mode="dark"] .select,
-:root[data-mode="dark"] textarea { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+:root[data-mode="dark"] textarea { background-color: var(--panel-2); border-color: var(--border); color: var(--text); }
 :root[data-mode="dark"] .btn { background: var(--panel-2); border-color: var(--border); color: var(--text); }
 :root[data-mode="dark"] .btn:hover { background: var(--raised); }
 :root[data-mode="dark"] .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }

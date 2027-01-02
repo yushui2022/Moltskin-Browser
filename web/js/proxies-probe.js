@@ -235,12 +235,15 @@ function renderDirectIpHints() {
   if ($("fDirectIpFlag")) $("fDirectIpFlag").innerHTML = flag || globeIco;
   if ($("qpDirectFlag")) $("qpDirectFlag").innerHTML = flag || globeIco;
   if ($("proxyPageDirectPill")) {
-    $("proxyPageDirectPill").textContent = flag ? `${flag} 系统网络` : "系统网络";
+    $("proxyPageDirectPill").textContent = "系统网络";
   }
   if ($("proxyPageDirectIp")) {
-    $("proxyPageDirectIp").textContent = d?.exit_ip
-      ? `${d.exit_ip}${d.country ? " · " + countryNameZh(d.country) : ""}${d.timezone ? " · " + d.timezone : ""}`
-      : "尚未检测出口 IP";
+    if (d?.exit_ip) {
+      const metaParts = [d.country ? countryNameZh(d.country) : "", d.timezone || ""].filter(Boolean);
+      $("proxyPageDirectIp").innerHTML = `<span class="net-ip-val">${esc(d.exit_ip)}</span>${metaParts.length ? `<span class="net-ip-meta">${esc(metaParts.join(" · "))}</span>` : ""}`;
+    } else {
+      $("proxyPageDirectIp").textContent = "尚未检测出口 IP";
+    }
   }
   if ($("proxyPageDirectPurity")) {
     const html = d?.exit_ip ? renderIpPurityBadgeHtml(d, { compact: true }) : "";

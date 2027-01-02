@@ -368,62 +368,101 @@
 .preproxy-bar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .preproxy-bar-actions .btn { height: 27px; border-radius: 6px; white-space: nowrap; }
 
-/* network route bar: one quiet panel, two segments (本机出口 › 全局前置) */
+/* network route bar: monochrome architectural 2-segment panel matching schedule presets benchmark */
 .proxy-net-chain {
   display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); align-items: stretch;
-  margin-bottom: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%), 0 1px 0 rgb(255 255 255 / 60%) inset;
+  margin-bottom: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
 }
+:root[data-mode="dark"] .proxy-net-chain { box-shadow: none; }
 .proxy-net-chain .proxy-net-node {
-  flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 7px;
-  margin: 0; padding: 13px 18px 14px; min-width: 0;
+  flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 9px;
+  margin: 0; padding: 14px 18px 15px; min-width: 0;
   border: 0; border-radius: 0; background: transparent; box-shadow: none;
 }
-.proxy-net-node .net-node-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; }
+.proxy-net-node .net-node-head { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 28px; }
+.proxy-net-node .net-node-ico {
+  width: 28px; height: 28px; border-radius: 8px; flex: none; display: inline-grid; place-items: center;
+  color: var(--text);
+  background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), 0 1px 2px rgb(15 23 42 / 4%);
+}
+.proxy-net-node .net-node-ico .i { width: 14px; height: 14px; opacity: .84; stroke-width: 1.65; }
+:root[data-mode="dark"] .proxy-net-node .net-node-ico {
+  background: linear-gradient(180deg, var(--raised) 0%, var(--panel-2) 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 28%);
+}
 .proxy-net-node .net-node-head .net-node-action,
 .proxy-net-node .net-node-head .preproxy-bar-actions { margin-inline-start: auto; }
-.proxy-net-node .net-node-head .btn { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
-.proxy-net-node .net-node-head .btn.ghost { color: var(--muted); }
-.proxy-net-node .net-node-head .btn.ghost:hover { color: var(--text); }
-/* eyebrow label with status dot instead of a colored pill */
+.proxy-net-node .net-node-head .btn {
+  height: 26px; padding: 0 9px; font-size: 11.5px; font-weight: 540; border-radius: 7px;
+  border-color: var(--border); background: var(--panel); color: var(--text);
+  box-shadow: 0 1px 1.5px rgb(15 23 42 / 4%);
+}
+.proxy-net-node .net-node-head .btn:hover { background: var(--panel-2); border-color: color-mix(in srgb, var(--text) 24%, var(--border)); }
+.proxy-net-node .net-node-head .btn .i { width: 12.5px; height: 12.5px; opacity: .75; }
+.proxy-net-node .net-node-head .btn.ghost {
+  border-color: transparent; background: transparent; box-shadow: none; color: var(--muted);
+}
+.proxy-net-node .net-node-head .btn.ghost:hover { background: var(--panel-2); color: var(--text); border-color: transparent; }
+:root[data-mode="dark"] .proxy-net-node .net-node-head .btn:not(.ghost) { box-shadow: none; }
+/* crisp architectural eyebrow label with clean 6px status dot (no blurry halo) */
 .proxy-net-chain .proxy-net-node .direct-pill,
 .proxy-net-chain .proxy-preproxy-bar .direct-pill.is-preproxy,
 .proxy-net-chain .proxy-preproxy-bar .direct-pill.is-off,
 .proxy-net-chain .proxy-preproxy-bar .direct-pill.is-warn {
-  display: inline-flex; align-items: center; gap: 7px; height: auto; padding: 0;
+  display: inline-flex; align-items: center; gap: 6px; height: auto; padding: 0;
   background: none; border: 0; border-radius: 0; box-shadow: none;
-  color: var(--muted); font-size: 11.5px; font-weight: 560; letter-spacing: .02em;
+  color: var(--text); font-size: 12.5px; font-weight: 600; letter-spacing: -.01em;
 }
-.proxy-net-chain .proxy-net-node .direct-pill::before {
+.proxy-net-chain .proxy-net-node .direct-pill::after {
   content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; background: #10b981;
-  box-shadow: 0 0 0 3px rgb(16 185 129 / 14%);
 }
-.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-warn::before { background: #f59e0b; box-shadow: 0 0 0 3px rgb(245 158 11 / 16%); }
-.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-off::before { background: #94a3b8; box-shadow: 0 0 0 3px rgb(148 163 184 / 18%); }
-.proxy-net-node .direct-main { display: block; min-width: 0; }
-.proxy-net-node .direct-copy { display: grid; justify-items: start; gap: 5px; min-width: 0; }
+.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-warn::after { background: #d97706; }
+.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-off::after { background: #94a3b8; }
+.proxy-net-node .direct-main { display: block; min-width: 0; padding-inline-start: 37px; }
+.proxy-net-node .direct-copy { display: grid; justify-items: start; gap: 6px; min-width: 0; }
 .proxy-net-node .direct-copy > * { max-width: 100%; }
 .proxy-net-node #proxyPageDirectIp,
 .proxy-net-node #proxyPagePreproxySummary {
-  display: block; font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: -.015em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px;
+  font-size: 13.5px; font-weight: 600; color: var(--text); letter-spacing: -.015em;
+  line-height: 1.35; font-variant-numeric: tabular-nums;
+}
+.proxy-net-node .net-ip-val {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13.5px; font-weight: 620; color: var(--text); letter-spacing: -.01em;
+}
+.proxy-net-node .net-ip-meta {
+  font-size: 12px; font-weight: 480; color: var(--muted);
+}
+.proxy-net-node .net-addr-chip {
+  display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 6px;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px; font-weight: 520; color: var(--muted);
+  background: var(--panel-2); border: 1px solid var(--border);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .proxy-net-node .direct-sub {
   display: block; color: var(--dim); font-size: 11.5px; line-height: 1.45;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* hairline divider with a small chevron knob */
+/* hairline divider with refined link chevron knob */
 .proxy-net-arrow { position: relative; display: block; background: var(--border-soft); margin: 14px 0; }
 .proxy-net-arrow .i {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  box-sizing: border-box; width: 20px; height: 20px; padding: 4.5px; border-radius: 50%;
-  background: var(--panel); border: 1px solid var(--border); color: var(--dim);
+  box-sizing: border-box; width: 22px; height: 22px; padding: 5px; border-radius: 50%;
+  background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
 }
+:root[data-mode="dark"] .proxy-net-arrow .i { box-shadow: none; }
 @media (max-width: 980px) {
   .proxy-net-chain { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1px auto; }
   .proxy-net-arrow { margin: 0 18px; height: 1px; }
   .proxy-net-arrow .i { transform: translate(-50%, -50%) rotate(90deg); }
   .proxy-net-node .net-node-head { flex-wrap: wrap; }
+  .proxy-net-node .direct-main { padding-inline-start: 0; }
   .proxy-net-node .net-node-head .preproxy-bar-actions { width: auto; }
 }
 .preproxy-chain-note {
