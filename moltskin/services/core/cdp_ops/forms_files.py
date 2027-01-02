@@ -516,7 +516,20 @@ def set_file_input_op(
                 q = yield call("DOM.querySelector", {"nodeId": shallow_root_id, "selector": sel}, session_id=sid)
                 nid = int(q.get("nodeId") or 0)
                 if nid > 0:
-                    chosen_node_id = nid
+                    described = yield call("DOM.describeNode", {"nodeId": nid}, session_id=sid)
+                    node = described.get("node") if isinstance(described, dict) else None
+                    if not isinstance(node, dict):
+                        node = {}
+                    node_name = str(node.get("nodeName") or node.get("localName") or "").upper()
+                    attrs_raw = node.get("attributes") or []
+                    attrs = {
+                        str(attrs_raw[i]).lower(): str(attrs_raw[i + 1])
+                        for i in range(0, len(attrs_raw) - 1, 2)
+                    }
+                    # Only trust the fast path when the matched node itself is INPUT[type=file];
+                    # a container (.dropzone) must fall through to isolated-world descent.
+                    if node_name == "INPUT" and attrs.get("type", "").lower() == "file":
+                        chosen_node_id = nid
             except Exception:
                 chosen_node_id = None
 

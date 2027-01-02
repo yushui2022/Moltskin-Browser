@@ -95,8 +95,11 @@ class _AsyncLoopbackWebSocket:
         ws = cls(reader, writer, timeout=t)
         try:
             await ws._handshake(port, path)
-        except Exception:
-            await ws.close()
+        except BaseException:
+            try:
+                await ws.close()
+            except BaseException:
+                pass
             raise
         return ws
 

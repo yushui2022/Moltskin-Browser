@@ -711,6 +711,10 @@ def run_browser_steps(
         raise ToolError("[TOO_MANY_STEPS] At most 20 steps per run_browser_steps call.")
 
     pid = _resolve_profile_id(profile_id)
+    # Keep the caller's original (possibly empty) profile_id for sub-tool calls so the
+    # default-browser NOT_RUNNING auto-relaunch path in _request_resolved_profile still
+    # applies mid-batch when Default Main Browser was stopped (Issue #429).
+    step_profile_id = str(profile_id or "").strip()
     cur_tid = str(target_id or "").strip()
     results: list[dict[str, Any]] = []
     last_snapshot: dict[str, Any] | None = None
@@ -733,14 +737,14 @@ def run_browser_steps(
             if act == "open_or_reuse_tab":
                 res = open_or_reuse_tab(
                     url=str(step.get("url") or ""),
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     match_origin=bool(step.get("match_origin", True)),
                     wait_until=str(step.get("wait_until") or "load"),
                 )
                 cur_tid = str(res.get("target_id") or cur_tid)
             elif act == "navigate":
                 res = navigate_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     url=str(step.get("url") or ""),
                     target_id=str(step.get("target_id") or cur_tid),
                     wait_until=str(step.get("wait_until") or "load"),
@@ -748,7 +752,7 @@ def run_browser_steps(
                 cur_tid = str(res.get("target_id") or cur_tid)
             elif act in ("snapshot_text", "snapshot"):
                 res = snapshot_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     target_id=str(step.get("target_id") or cur_tid),
                     max_elements=int(step.get("max_elements") or 80),
                     include_text=bool(step.get("include_text", True)),
@@ -762,7 +766,7 @@ def run_browser_steps(
                 continue
             elif act == "click":
                 res = click_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     selector=tgt,
                     x=step.get("x"),
                     y=step.get("y"),
@@ -777,11 +781,11 @@ def run_browser_steps(
                 if step.get("switch_to_popup") and isinstance(res.get("popups"), list) and res["popups"]:
                     pop_tid = str(res["popups"][0].get("target_id") or "")
                     if pop_tid:
-                        activate_page(profile_id=pid, target_id=pop_tid)
+                        activate_page(profile_id=step_profile_id, target_id=pop_tid)
                         cur_tid = pop_tid
             elif act in ("fill", "select_option"):
                 res = fill_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     selector=tgt,
                     value=str(step.get("value") if step.get("value") is not None else step.get("option") or ""),
                     target_id=str(step.get("target_id") or cur_tid),
@@ -794,7 +798,7 @@ def run_browser_steps(
                 )
             elif act == "hover":
                 res = hover_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     selector=tgt,
                     x=step.get("x"),
                     y=step.get("y"),
@@ -803,7 +807,7 @@ def run_browser_steps(
                 )
             elif act == "scroll":
                 res = scroll_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     delta_x=float(step.get("delta_x", 0.0)),
                     delta_y=float(step.get("delta_y", 600.0)),
                     selector=tgt,
@@ -814,7 +818,7 @@ def run_browser_steps(
                 )
             elif act == "press":
                 res = press_key(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     key=str(step.get("key") or ""),
                     target_id=str(step.get("target_id") or cur_tid),
                     input_mode=step_mode,
@@ -823,7 +827,7 @@ def run_browser_steps(
                 )
             elif act == "wait_for":
                 res = wait_for_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     selector=tgt,
                     text=str(step.get("text") or ""),
                     url_contains=str(step.get("url_contains") or ""),
@@ -838,14 +842,14 @@ def run_browser_steps(
                 if isinstance(files, str):
                     files = [files]
                 res = upload_file_to_page(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     file_paths=[str(f) for f in files],
                     selector=tgt or "input[type='file']",
                     target_id=str(step.get("target_id") or cur_tid),
                 )
             elif act == "handle_dialog":
                 res = handle_dialog(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     accept=bool(step.get("accept", False)),
                     prompt_text=str(step.get("prompt_text") or ""),
                     target_id=str(step.get("target_id") or cur_tid),
@@ -853,7 +857,7 @@ def run_browser_steps(
             elif act in ("go_back", "go_forward", "reload"):
                 hist_act = {"go_back": "back", "go_forward": "forward", "reload": "reload"}[act]
                 res = navigate_history(
-                    profile_id=pid,
+                    profile_id=step_profile_id,
                     action=hist_act,
                     target_id=str(step.get("target_id") or cur_tid),
                 )

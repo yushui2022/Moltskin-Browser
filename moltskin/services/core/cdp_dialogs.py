@@ -81,6 +81,7 @@ class _ProfileDialogWatcher:
         self._target_to_session: dict[str, str] = {}
         self._session_to_target: dict[str, str] = {}
         self._pending: dict[str, dict[str, Any]] = {}
+        self._next_pending_token = 0
         self._waiters: dict[int, tuple[threading.Event, list[Any]]] = {}
         self._thread = threading.Thread(
             target=self._reader_loop,
@@ -167,6 +168,7 @@ class _ProfileDialogWatcher:
             with self._lock:
                 tid = self._session_to_target.get(sid)
                 if tid:
+                    self._next_pending_token += 1
                     self._pending[tid] = {
                         "type": str(params.get("type") or ""),
                         "message": str(params.get("message") or ""),
@@ -174,6 +176,7 @@ class _ProfileDialogWatcher:
                         "url": str(params.get("url") or ""),
                         "session_id": sid,
                         "opened_at": time.monotonic(),
+                        "token": self._next_pending_token,
                     }
         elif method == "Page.javascriptDialogClosed" and sid:
             with self._lock:
@@ -299,6 +302,10 @@ class _ProfileDialogWatcher:
             item = self._pending.get(target_id)
             return dict(item) if item else None
 
+    def pending_targets(self) -> list[str]:
+        with self._lock:
+            return list(self._pending)
+
     def first_pending_target(self) -> str:
         with self._lock:
             for tid in self._pending:
@@ -308,6 +315,33 @@ class _ProfileDialogWatcher:
     def mark_closed(self, target_id: str) -> None:
         with self._lock:
             self._pending.pop(target_id, None)
+
+    def mark_closed_if_same(self, target_id: str, expected: dict[str, Any] | None) -> bool:
+        """Clear a pending dialog only if it is still the exact entry identified by ``expected``.
+
+        A page may synchronously open a second dialog while the first one is being handled;
+        that new entry carries a fresh token and must survive the post-handle cleanup.
+        """
+        if not expected:
+            return False
+        with self._lock:
+            current = self._pending.get(target_id)
+            if current is None:
+                return False
+            expected_token = expected.get("token")
+            if expected_token is not None:
+                same = current.get("token") == expected_token
+            else:
+                same = (
+                    current.get("opened_at") == expected.get("opened_at")
+                    and current.get("message") == expected.get("message")
+                    and current.get("type") == expected.get("type")
+                    and current.get("session_id") == expected.get("session_id")
+                )
+            if not same:
+                return False
+            self._pending.pop(target_id, None)
+            return True
 
     def sync_session(self, session_id: str, timeout: float = 1.0) -> None:
         """Issue a browser-process FIFO roundtrip so queued dialogClosed events arrive first."""
@@ -412,18 +446,59 @@ def pending_dialog(
     }
 
 
+def _clear_if_same_pending(watcher: Any, target_id: str, expected: dict[str, Any] | None) -> None:
+    """Drop a tracked dialog only when the same pending entry is still registered."""
+    if not expected:
+        return
+    clear_same = getattr(watcher, "mark_closed_if_same", None)
+    if callable(clear_same):
+        clear_same(target_id, expected)
+        return
+    current = watcher.get_pending(target_id)
+    if current is None:
+        return
+    expected_token = expected.get("token")
+    if expected_token is not None or current.get("token") is not None:
+        same = expected_token is not None and current.get("token") == expected_token
+    else:
+        same = (
+            current.get("opened_at") == expected.get("opened_at")
+            and current.get("message") == expected.get("message")
+            and current.get("type") == expected.get("type")
+            and current.get("session_id") == expected.get("session_id")
+        )
+    if same:
+        watcher.mark_closed(target_id)
+
+
 def first_pending_target(profile_dir: str | Path) -> str:
-    """Return target_id of the first currently open tracked dialog for profile_dir, if any."""
+    """Return target_id of the first genuinely open tracked dialog for profile_dir, if any."""
     watcher = _get_live_watcher(profile_dir, create=False)
     if watcher is None:
         return ""
-    tid = watcher.first_pending_target()
-    if not tid:
-        return ""
-    # Confirm it wasn't just closed by the user or a synchronous handler.
-    if pending_dialog(profile_dir, tid, sync=True) is None:
-        return ""
-    return tid
+    lister = getattr(watcher, "pending_targets", None)
+    if callable(lister):
+        candidates = list(lister())
+    else:
+        pending_map = getattr(watcher, "_pending", None)
+        if isinstance(pending_map, dict):
+            candidates = list(pending_map.keys())
+        else:
+            first = watcher.first_pending_target() if callable(getattr(watcher, "first_pending_target", None)) else ""
+            candidates = [first] if first else []
+    for tid in candidates:
+        info = watcher.get_pending(tid)
+        if info is None:
+            continue
+        # Confirm this candidate wasn't just closed by the user or a synchronous handler;
+        # stale entries are dropped and later blocked tabs are still considered.
+        watcher.sync_session(info.get("session_id", ""), timeout=1.0)
+        current = watcher.get_pending(tid)
+        if current is None:
+            _clear_if_same_pending(watcher, tid, info)
+            continue
+        return tid
+    return ""
 
 
 def handle_pending(
@@ -452,10 +527,10 @@ def handle_pending(
         )
     except CDPError as exc:
         if "No dialog is showing" in exc.message:
-            watcher.mark_closed(target_id)
+            _clear_if_same_pending(watcher, target_id, prev)
             return None
         raise
-    watcher.mark_closed(target_id)
+    _clear_if_same_pending(watcher, target_id, prev)
     out: dict[str, Any] = {
         "target_id": target_id,
         "handled": True,

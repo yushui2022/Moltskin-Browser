@@ -540,7 +540,7 @@ def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float 
 
 def trusted_clear_focused_op(sid: str, *, humanized: bool = True):
     """Clear the focused input/textarea/contenteditable using persona-consistent hardware key commands."""
-    is_apple = (yield from _is_apple_persona_op(sid)) if humanized else (sys.platform == "darwin")
+    is_apple = yield from _is_apple_persona_op(sid)
     mod_bit, mod_vk, mod_key, mod_code = (
         (4, 91, "Meta", "MetaLeft") if is_apple else (2, 17, "Control", "ControlLeft")
     )
