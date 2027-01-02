@@ -815,11 +815,11 @@ function _classifyTakeoverContext(title, reason, instructions, proxyRaw) {
       isCloudflare: true,
       hudIconHtml: _CF_BRAND_SVG,
       hudLabel: "需要过 Cloudflare",
-      capText: `${host ? `${host} 需要过 Cloudflare` : "需要过 Cloudflare 人机验证"}${proxyTag}`,
-      step1Title: "在大屏中通过 Cloudflare 人机验证",
-      step1Sub: reason || "自动等待未通过，请在大屏手动勾选或完成滑块验证",
-      step2Title: "验证通过后交还 AI 继续",
-      step2Sub: "我将立即复核页面状态并继续后续任务",
+      capText: `${host ? `${host} 需要过 Cloudflare` : "需要过 Cloudflare 验证"}${proxyTag}`,
+      step1Title: "去大屏完成 Cloudflare 验证",
+      step1Sub: reason || "自动等待未通过，请在大屏勾选或完成滑块验证",
+      step2Title: "完成后点「已完成，继续」",
+      step2Sub: "会自动确认页面，接着往下执行",
     };
   }
   if (/扫码|二维码|\bqr\b/i.test(combined)) {
@@ -827,11 +827,11 @@ function _classifyTakeoverContext(title, reason, instructions, proxyRaw) {
       isCloudflare: false,
       hudIconHtml: `<svg class="i" aria-hidden="true"><use href="#i-shield"></use></svg>`,
       hudLabel: "需要扫码登录",
-      capText: `${host ? `${host} 需要扫码登录` : "请在大屏完成扫码登录"}${proxyTag}`,
-      step1Title: "在接管大屏中完成扫码登录",
-      step1Sub: reason || instructions || "扫描页面二维码并确认登录状态",
-      step2Title: "登录完成后交还 AI 继续",
-      step2Sub: "我将自动确认登录态并继续执行任务",
+      capText: `${host ? `${host} 需要扫码登录` : "请去大屏扫码登录"}${proxyTag}`,
+      step1Title: "去大屏扫码登录",
+      step1Sub: reason || instructions || "扫描页面二维码完成登录",
+      step2Title: "登录后点「已完成，继续」",
+      step2Sub: "会自动确认登录状态，接着往下执行",
     };
   }
   if (/2fa|二次验证|短信|验证码|人机|滑块|captcha|recaptcha|hcaptcha|totp|otp|风控/i.test(combined)) {
@@ -839,23 +839,23 @@ function _classifyTakeoverContext(title, reason, instructions, proxyRaw) {
     return {
       isCloudflare: false,
       hudIconHtml: `<svg class="i" aria-hidden="true"><use href="#i-shield"></use></svg>`,
-      hudLabel: is2fa ? "需要二次安全验证" : "需要过人机验证",
-      capText: `${host ? `${host} ` : ""}${is2fa ? "需要二次安全验证" : "需要过人机安全验证"}${proxyTag}`,
-      step1Title: is2fa ? "在大屏中完成二次安全验证" : "在大屏中完成人机安全验证",
-      step1Sub: reason || instructions || "请在大屏手动完成当前安全校验",
-      step2Title: "验证通过后交还 AI 继续",
-      step2Sub: "我将立即复核页面状态并继续后续任务",
+      hudLabel: is2fa ? "需要二次验证" : "需要过安全验证",
+      capText: `${host ? `${host} ` : ""}${is2fa ? "需要二次验证" : "需要安全验证"}${proxyTag}`,
+      step1Title: is2fa ? "去大屏完成二次验证" : "去大屏完成安全验证",
+      step1Sub: reason || instructions || "请在大屏手动完成页面校验",
+      step2Title: "验证完点「已完成，继续」",
+      step2Sub: "会自动确认页面，接着往下执行",
     };
   }
   return {
     isCloudflare: false,
     hudIconHtml: `<svg class="i" aria-hidden="true"><use href="#i-window"></use></svg>`,
-    hudLabel: host ? `${host} · 等待接管` : "等待人工接管",
-    capText: `${title || "等待人工接管处理"}${proxyTag}`,
-    step1Title: "在接管大屏中完成当前操作",
-    step1Sub: reason || instructions || "AI 已暂停执行，请在大屏完成所需操作",
-    step2Title: "完成后交还 AI 继续",
-    step2Sub: "我将立即复核页面状态并继续后续任务",
+    hudLabel: host ? `${host} · 需手动操作` : "需手动操作",
+    capText: `${title || "请在大屏处理"}${proxyTag}`,
+    step1Title: "去大屏完成当前操作",
+    step1Sub: reason || instructions || "已暂停自动执行，请在大屏处理",
+    step2Title: "弄完点「已完成，继续」",
+    step2Sub: "会自动确认页面，接着往下执行",
   };
 }
 
@@ -1056,14 +1056,14 @@ function buildInteractiveConfirmCard(ev, botContainer) {
           </div>
         </div>
         <div class="tk-note-wrap" data-tk-note-wrap>
-          <input type="text" class="agent-takeover-note" data-takeover-note placeholder="可选备注（如：已过 Cloudflare / 已扫码），回车直接继续" autocomplete="off">
+          <input type="text" class="agent-takeover-note" data-takeover-note placeholder="带句话给 AI（可选，如：已过验证 / 已登录），回车继续" autocomplete="off">
         </div>
       </div>
       <div class="agent-card-foot agent-confirm-btns tk-foot">
-        <button type="button" class="btn small agent-takeover-abort" data-cfm="no"><svg class="i" aria-hidden="true"><use href="#i-x"></use></svg><span>中止任务</span></button>
+        <button type="button" class="btn small agent-takeover-abort" data-cfm="no">停止</button>
         <div class="tk-foot-right">
-          <button type="button" class="btn small tk-note-toggle" data-tk-note-toggle aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-edit"></use></svg><span>附言</span></button>
-          <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes"><span>交还 AI 继续</span><svg class="i" aria-hidden="true"><use href="#i-right"></use></svg></button>
+          <button type="button" class="btn small tk-note-toggle" data-tk-note-toggle aria-expanded="false">备注</button>
+          <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes">已完成，继续</button>
         </div>
       </div>`;
 
@@ -1149,8 +1149,8 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         if (foot) foot.innerHTML = agentResolvedHtml(okFlag, labelText);
       };
       const resolvedText = approved
-        ? (note ? `已交还 AI 继续（${note}）` : "已交还 AI 继续")
-        : "已中止当前任务";
+        ? (note ? `已继续执行（${note}）` : "已继续执行")
+        : "已停止任务";
       const res = await consumeAgentSSE("/agent/confirm", {
         session_id: agentState.sessionId,
         confirm_id: ev.confirm_id,

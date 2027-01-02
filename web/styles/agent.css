@@ -1150,50 +1150,41 @@
   display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; flex: none;
 }
 .agent-dock .btn.small.agent-takeover-abort {
-  margin-inline-start: -7px;
-  height: 29px; padding: 0 8px; border-radius: 999px; gap: 4.5px;
+  margin-inline-start: -8px;
+  height: 29px; padding: 0 8px; border-radius: 7px;
   background: transparent; border-color: transparent; color: #64748b;
-  font-size: 11.5px; font-weight: 530;
-  transition: background-color .15s ease, color .15s ease;
+  font-size: 12px; font-weight: 520;
+  transition: background-color .14s ease, color .14s ease;
 }
-.agent-dock .btn.small.agent-takeover-abort .i { width: 12px; height: 12px; opacity: .78; }
 .agent-dock .btn.small.agent-takeover-abort:hover:not(:disabled) {
   background: rgba(220, 38, 38, 0.08); border-color: transparent; color: #dc2626;
 }
-.agent-dock .btn.small.agent-takeover-abort:hover:not(:disabled) .i { opacity: 1; }
 .agent-dock .btn.small.tk-note-toggle {
-  height: 30px; padding: 0 11px; border-radius: 999px; gap: 5px;
+  height: 30px; padding: 0 11px; border-radius: 7.5px;
   background: #ffffff; border: 1px solid #dde3ee; color: #475569;
-  font-size: 11.5px; font-weight: 550;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
-  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
+  font-size: 12px; font-weight: 540;
+  box-shadow: 0 1px 1.5px rgba(15, 23, 42, .035);
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
 }
-.agent-dock .btn.small.tk-note-toggle .i { width: 11.5px; height: 11.5px; color: #64748b; }
 .agent-dock .btn.small.tk-note-toggle:hover:not(:disabled) {
   background: #f8fafc; border-color: #cbd5e1; color: #0f172a;
 }
-.agent-dock .btn.small.tk-note-toggle:hover:not(:disabled) .i { color: #0f172a; }
 .agent-dock .btn.small.tk-note-toggle.is-active {
   background: #f1f5f9; border-color: #94a3b8; color: #0f172a;
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, .06);
 }
-.agent-dock .btn.small.tk-note-toggle.is-active .i { color: #0f172a; }
 .agent-dock .btn.small.primary.agent-takeover-resume {
-  height: 30px; padding: 0 13px 0 15px; border-radius: 999px; gap: 5px;
-  font-size: 12px; font-weight: 590; letter-spacing: -.005em;
-  background: linear-gradient(180deg, #1e293b 0%, #0b1120 100%);
-  border: 1px solid #0b1120; color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 4px 12px -4px rgba(15, 23, 42, .38), 0 1px 2px rgba(15, 23, 42, .18);
-  transition: transform .15s ease, box-shadow .16s ease, filter .15s ease;
-}
-.agent-dock .btn.small.primary.agent-takeover-resume .i {
-  width: 12.5px; height: 12.5px; opacity: .88; transition: transform .16s ease;
+  height: 30px; padding: 0 13px; border-radius: 7.5px;
+  font-size: 12px; font-weight: 580; letter-spacing: -.005em;
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border: 1px solid #0f172a; color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 2px 6px -2px rgba(15, 23, 42, .28);
+  transition: filter .14s ease, box-shadow .14s ease;
 }
 .agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 6px 16px -4px rgba(15, 23, 42, .45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 4px 10px -3px rgba(15, 23, 42, .36);
 }
-.agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) .i { transform: translateX(1.5px); }
 @media (prefers-reduced-motion: reduce) {
   .tk-launch-pill::before { animation: none; }
 }
