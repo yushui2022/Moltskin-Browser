@@ -839,14 +839,15 @@ if ($("agentInputModeSelect")) {
     ctx.clearRect(0, 0, w, h);
 
     const isDark = document.documentElement.dataset.mode === "dark";
-    const r = isDark ? 226 : 30;
-    const g = isDark ? 232 : 41;
-    const b = isDark ? 240 : 59;
-    const isAuto = card.dataset.effort === "auto";
+    const effNow = card.dataset.effort || "auto";
+    const isAuto = effNow === "auto";
     const lvl = _rsWaveLevel;
 
-    // Subtle precision oscilloscope grid hairlines
-    ctx.strokeStyle = `rgba(${r},${g},${b},${isDark ? 0.08 : 0.06})`;
+    // Subtle precision oscilloscope grid hairlines (neutral ink)
+    const gr = isDark ? 226 : 30;
+    const gg = isDark ? 232 : 41;
+    const gb = isDark ? 240 : 59;
+    ctx.strokeStyle = `rgba(${gr},${gg},${gb},${isDark ? 0.08 : 0.06})`;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, h / 2);
@@ -857,6 +858,19 @@ if ($("agentInputModeSelect")) {
       ctx.lineTo(gx, h - 6);
     }
     ctx.stroke();
+
+    // Harmonized Swiss Mineral Ceramic waveform ink:
+    // calm slate for auto/off/low -> Prussian mineral blue for medium -> Smoked Iris for high/xhigh
+    let r = gr, g = gg, b = gb;
+    if (!isAuto && (effNow === "high" || effNow === "xhigh" || lvl >= 2.6)) {
+      r = isDark ? 178 : 94;
+      g = isDark ? 163 : 75;
+      b = isDark ? 226 : 142;
+    } else if (!isAuto && (effNow === "medium" || lvl >= 1.6)) {
+      r = isDark ? 108 : 44;
+      g = isDark ? 164 : 82;
+      b = isDark ? 220 : 130;
+    }
 
     // Subtle vertical scrub hairline while dragging across the oscilloscope
     if (_rsDragging && _rsDragRatio >= 0) {
@@ -1011,6 +1025,10 @@ if ($("agentInputModeSelect")) {
     }
     const rangeEl = $("agentRsRange");
     if (rangeEl) rangeEl.value = String(meta.valIdx);
+
+    if (typeof window.syncAgentReasoningBtnVisual === "function") {
+      window.syncAgentReasoningBtnVisual(effort);
+    }
 
     _rsTargetPos = targetPos;
     _rsTargetWaveLevel = targetPos;

@@ -32,13 +32,59 @@ const AGENT_EXEC_MODE_LABELS = {
 };
 const AGENT_REASONING_STOPS = ["off", "low", "medium", "high", "xhigh"];
 const AGENT_REASONING_META = {
-  auto: { label: "思考", title: "自动", desc: "跟随模型原生默认思考深度" },
+  auto: { label: "自动", title: "自动", desc: "跟随模型原生默认思考深度" },
   off: { label: "关闭", title: "关闭", desc: "关闭思考，响应最快最省 Token" },
   low: { label: "低", title: "低", desc: "轻量思考，兼顾速度与准确度" },
   medium: { label: "中", title: "中", desc: "均衡思考深度，适合日常多步任务" },
   high: { label: "高", title: "高", desc: "深度推演，适合复杂网页与排错" },
   xhigh: { label: "极高", title: "极高", desc: "最大思考预算，攻克复杂长链任务" },
 };
+const AGENT_REASONING_WAVES = {
+  off: {
+    main: "M1.2 6 L16.8 6",
+    ghost: "",
+  },
+  auto: {
+    main: "M1.2 6 C4.2 2.7 6.8 2.7 9 6 C11.2 9.3 13.8 9.3 16.8 6",
+    ghost: "",
+  },
+  low: {
+    main: "M1.2 6 C4.4 3.8 6.8 3.8 9 6 C11.2 8.2 13.6 8.2 16.8 6",
+    ghost: "",
+  },
+  medium: {
+    main: "M1.2 6 C2.9 2.3 4.6 2.3 6.4 6 C8.1 9.7 9.9 9.7 11.6 6 C13.4 2.3 15.1 2.3 16.8 6",
+    ghost: "M1.2 6 C4.2 3.3 6.8 3.3 9 6 C11.2 8.7 13.8 8.7 16.8 6",
+  },
+  high: {
+    main: "M1.2 6 C2.5 1.7 3.8 1.7 5.1 6 C6.4 10.3 7.7 10.3 9 6 C10.3 1.7 11.6 1.7 12.9 6 C14.2 10.3 15.5 10.3 16.8 6",
+    ghost: "M1.2 6 C3.2 2.8 5.1 2.8 7.0 6 C9.0 9.2 10.9 9.2 12.9 6 C14.4 3.6 15.6 3.6 16.8 6",
+  },
+  xhigh: {
+    main: "M1.2 6 C2.1 1.4 2.9 1.4 3.8 6 C4.7 10.6 5.5 10.6 6.4 6 C7.3 1.4 8.1 1.4 9 6 C9.9 10.6 10.7 10.6 11.6 6 C12.5 1.4 13.3 1.4 14.2 6 C15.1 10.6 15.9 10.6 16.8 6",
+    ghost: "M1.2 6 C2.7 2.2 4.1 2.2 5.6 6 C7.1 9.8 8.6 9.8 10.1 6 C11.6 2.2 13.0 2.2 14.5 6 C15.4 8.2 16.1 8.2 16.8 6",
+  },
+};
+
+function syncAgentReasoningBtnVisual(effortRaw) {
+  const effort = AGENT_REASONING_META[effortRaw] ? effortRaw : "auto";
+  const effortMeta = AGENT_REASONING_META[effort];
+  const wave = AGENT_REASONING_WAVES[effort] || AGENT_REASONING_WAVES.auto;
+  if ($("agentReasoningLabel")) {
+    $("agentReasoningLabel").textContent = effortMeta.label;
+  }
+  if ($("agentReasoningWavePath")) {
+    $("agentReasoningWavePath").setAttribute("d", wave.main);
+  }
+  if ($("agentReasoningWaveGhost")) {
+    $("agentReasoningWaveGhost").setAttribute("d", wave.ghost || wave.main);
+  }
+  if ($("agentReasoningBtn")) {
+    $("agentReasoningBtn").dataset.reasoning = effort;
+    $("agentReasoningBtn").title = `推理强度：${effortMeta.title}（${effortMeta.desc}）`;
+  }
+}
+window.syncAgentReasoningBtnVisual = syncAgentReasoningBtnVisual;
 
 const AGENT_PLATFORMS = {
   x: ["x", "#09090b"],
@@ -552,14 +598,7 @@ function syncAgentModeUI() {
   });
   const effort = AGENT_REASONING_META[agentState.reasoningEffort] ? agentState.reasoningEffort : "auto";
   agentState.reasoningEffort = effort;
-  const effortMeta = AGENT_REASONING_META[effort];
-  if ($("agentReasoningLabel")) {
-    $("agentReasoningLabel").textContent = effortMeta.label;
-  }
-  if ($("agentReasoningBtn")) {
-    $("agentReasoningBtn").dataset.reasoning = effort;
-    $("agentReasoningBtn").title = `推理强度：${effortMeta.title}（${effortMeta.desc}）`;
-  }
+  syncAgentReasoningBtnVisual(effort);
   document.querySelectorAll("#sAgentReasoningChips [data-ai-reasoning]").forEach((btn) => {
     const on = btn.dataset.aiReasoning === effort;
     btn.classList.toggle("active", on);

@@ -90,12 +90,13 @@
           <div class="agent-pin-bar" id="agentPinnedChips"></div>
           <div class="agent-mode-wrap agent-reasoning-wrap" id="agentReasoningWrap">
             <button type="button" class="ag-cpill ag-cpill-reasoning" id="agentReasoningBtn" data-cpop="reasoning" data-reasoning="auto" aria-haspopup="dialog" aria-expanded="false" title="思考深度（自动跟随模型默认，点击或滑动调节）">
-              <svg class="ag-rs-btn-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect class="rs-s1" x="1.75" y="9.5" width="2.75" height="4.5" rx="1" fill="currentColor"/>
-                <rect class="rs-s2" x="6.5" y="6.25" width="2.75" height="7.75" rx="1" fill="currentColor"/>
-                <rect class="rs-s3" x="11.25" y="2.75" width="2.75" height="11.25" rx="1" fill="currentColor"/>
+              <svg class="ag-rs-btn-ico" viewBox="0 0 18 12" fill="none" aria-hidden="true">
+                <path class="rs-w-ghost" id="agentReasoningWaveGhost" d="M1.2 6 C4.2 2.6 6.8 2.6 9 6 C11.2 9.4 13.8 9.4 16.8 6" stroke="currentColor" stroke-width="1.05" stroke-linecap="round"/>
+                <path class="rs-w-main" id="agentReasoningWavePath" d="M1.2 6 C4.2 2.6 6.8 2.6 9 6 C11.2 9.4 13.8 9.4 16.8 6" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span class="ag-cpill-label" id="agentReasoningLabel">思考</span>
+              <span class="ag-rs-btn-k">思考</span>
+              <span class="ag-rs-btn-sep" aria-hidden="true"></span>
+              <span class="ag-cpill-label ag-rs-btn-v" id="agentReasoningLabel">自动</span>
               <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
             </button>
           </div>
