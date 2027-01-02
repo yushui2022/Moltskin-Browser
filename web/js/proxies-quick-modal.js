@@ -224,17 +224,20 @@ $("qpPasteText").addEventListener("paste", () => {
 
 $("qpRefreshDirectBtn").onclick = async (e) => {
   const btn = e.currentTarget;
+  const lbl = btn.querySelector("span") || btn;
   btn.disabled = true;
-  btn.textContent = "检测中…";
+  btn.classList.add("is-busy");
+  lbl.textContent = "检测中…";
   const res = await loadDirectIp($("qpChannel").value);
   if (res) {
     const status = $("qpCheckStatus");
     status.hidden = false;
-    status.className = "proxy-check-pill " + (res.exit_ip ? "ok" : "err");
+    status.className = "proxy-check-pill qp-check-pill " + (res.exit_ip ? "ok" : "err");
     status.textContent = formatProbeSummary(res, true);
   }
   btn.disabled = false;
-  btn.textContent = "刷新本机 IP";
+  btn.classList.remove("is-busy");
+  lbl.textContent = "刷新本机 IP";
 };
 
 $("qpTestBtn").onclick = async () => {
