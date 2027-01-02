@@ -293,20 +293,23 @@ function renderSchedules() {
   $("scheduleEmpty").style.display = list.length ? "none" : "block";
   $("scheduleRows").innerHTML = list.map((s) => {
     const cfg = s.task_config || {};
-    const days = s.mode === "interval"
-      ? "循环间隔"
-      : s.mode === "once"
-        ? "单次定时"
-        : (s.weekdays.length === 7
-          ? "每天"
-          : (JSON.stringify(s.weekdays.toSorted()) === "[1,2,3,4,5]" ? "周一至周五" : "周" + s.weekdays.map((d) => WEEK_NAMES[d]).join("、")));
+    const days = s.mode === "manual"
+      ? "不自动定时"
+      : (s.mode === "interval"
+        ? "循环间隔"
+        : (s.mode === "once"
+          ? "单次定时"
+          : (s.weekdays.length === 7
+            ? "每天"
+            : (JSON.stringify(s.weekdays.toSorted()) === "[1,2,3,4,5]" ? "周一至周五" : "周" + s.weekdays.map((d) => WEEK_NAMES[d]).join("、")))));
 
     let triggerMain = s.time_of_day || "09:00";
-    if (s.mode === "interval") triggerMain = `每 ${s.interval_minutes} 分钟`;
+    if (s.mode === "manual") triggerMain = "手动按需";
+    else if (s.mode === "interval") triggerMain = `每 ${s.interval_minutes} 分钟`;
     else if (s.mode === "multi_time") triggerMain = (cfg.run_times && cfg.run_times.length) ? cfg.run_times.join(", ") : s.time_of_day;
     else if (s.mode === "once") triggerMain = (cfg.run_at || "").replace("T", " ") || "单次";
     else if (cfg.jitter_minutes > 0) triggerMain = `${s.time_of_day} ±${cfg.jitter_minutes}m`;
-    const tzBadge = s.mode !== "interval"
+    const tzBadge = (s.mode !== "interval" && s.mode !== "manual")
       ? (cfg.timezone_mode === "proxy" ? " · 跟随代理时区" : (cfg.timezone_mode === "custom" && cfg.timezone ? ` · ${cfg.timezone}` : ""))
       : "";
     const retryCfgBadge = Number(cfg.retry_max_attempts || 0) > 0
@@ -326,7 +329,7 @@ function renderSchedules() {
 
     const actMap = {
       ai_agent: { label: "AI 智能体", cls: "launch" },
-      custom_flow: { label: "自定义动作流", cls: "launch" },
+      custom_flow: { label: "多步动作流", cls: "launch" },
       social_warmup: { label: "阶梯养号", cls: "warmup" },
       warmup: { label: "Cookie 预热", cls: "warmup" },
       launch: { label: "打开窗口", cls: "launch" },
@@ -338,8 +341,12 @@ function renderSchedules() {
     let detailSub = "";
     if (s.action === "ai_agent" && cfg.agent_prompt) {
       detailSub = cfg.agent_prompt.slice(0, 32);
-    } else if (s.action === "custom_flow" && Array.isArray(cfg.custom_urls) && cfg.custom_urls.length) {
-      detailSub = `${cfg.custom_urls.length} 个网址 · 滑动 ${cfg.scroll_rounds ?? 2} 轮`;
+    } else if (s.action === "custom_flow") {
+      if (Array.isArray(cfg.steps) && cfg.steps.length) {
+        detailSub = `${cfg.steps.length} 步动作流${cfg.ai_fallback ? " · AI 救场" : " · 0 Token"}`;
+      } else if (Array.isArray(cfg.custom_urls) && cfg.custom_urls.length) {
+        detailSub = `${cfg.custom_urls.length} 个网址 · 滑动 ${cfg.scroll_rounds ?? 2} 轮`;
+      }
     } else if (s.action === "social_warmup") {
       detailSub = cfg.warmup_template_key ? `模版 ${cfg.warmup_template_key}` : "按窗口养号计划推进";
     } else if (s.action === "warmup") {
@@ -349,13 +356,16 @@ function renderSchedules() {
     }
     const subHtml = detailSub ? `<span class="proxy-detail" title="${esc(detailSub)}">${esc(detailSub)}</span>` : "";
     const tgt = s.action === "proxy_check" && s.target_type === "all" ? "全部代理节点" : scheduleTargetLabel(s);
+    const nextRunLabel = s.mode === "manual"
+      ? (s.enabled && s.next_run_at ? esc(fmtTime(s.next_run_at)) : "点击右侧运行")
+      : (s.enabled && s.next_run_at ? esc(fmtTime(s.next_run_at)) : "已暂停");
 
     return `<tr>
       <td><div class="proxy-lines"><button type="button" class="group-name-btn" data-sch-edit="${s.id}" title="${esc(s.name)}">${esc(s.name)}</button><span class="proxy-detail" title="${esc(tgt)}">${esc(tgt)}</span></div></td>
       <td><div class="proxy-lines"><span class="sch-act-pill ${actInfo.cls}">${esc(actInfo.label)}</span>${subHtml}</div></td>
       <td>${schedulePermBadgeHtml(s)}</td>
       <td><div class="proxy-lines"><span class="mono">${esc(triggerMain)}</span><span class="proxy-detail">${esc(days + tzBadge + retryCfgBadge)}</span></div></td>
-      <td><div class="proxy-lines"><span class="mono">${s.enabled && s.next_run_at ? esc(fmtTime(s.next_run_at)) : "已暂停"}</span><span class="proxy-detail" title="${esc(result)}">${esc(result)}</span></div></td>
+      <td><div class="proxy-lines"><span class="mono">${nextRunLabel}</span><span class="proxy-detail" title="${esc(result)}">${esc(result)}</span></div></td>
       <td><div class="action-cell" style="gap:7px">
         <label class="switch" title="${s.enabled ? "已启用" : "已暂停"}"><input type="checkbox" data-sch-toggle="${s.id}" data-version="${s.version}" ${s.enabled ? "checked" : ""}><span></span></label>
         <button class="btn small" type="button" data-sch-run="${s.id}" data-version="${s.version}">运行</button>
@@ -373,6 +383,427 @@ function isSocialPluginActive() {
 let editingSchedule = null;
 let editingScheduleVersion = null;
 let editingScheduleOrigTrigger = null;
+let flowStepsState = [];
+let flowDryRunTraceMap = new Map();
+let flowRecActive = false;
+let flowRecPollTimer = null;
+
+const FLOW_STEP_TYPE_OPTIONS = [
+  { value: "navigate", label: "打开网址" },
+  { value: "click", label: "点击按钮" },
+  { value: "fill", label: "拟人输入" },
+  { value: "wait", label: "等待加载" },
+  { value: "press", label: "按下按键" },
+  { value: "scroll", label: "拟人滑动" },
+  { value: "extract", label: "提取文本" },
+];
+
+function legacyConfigToClientSteps(cfg = {}) {
+  if (Array.isArray(cfg.steps) && cfg.steps.length) {
+    return cfg.steps.map((s) => ({ ...s }));
+  }
+  const steps = [];
+  const urls = Array.isArray(cfg.custom_urls)
+    ? cfg.custom_urls
+    : String(cfg.custom_urls || "").replace(/,/g, "\n").split("\n").map((s) => s.trim()).filter(Boolean);
+  const dwell = Number(cfg.dwell_seconds ?? 2.5);
+  const rounds = Number(cfg.scroll_rounds ?? 2);
+  for (const u of urls) {
+    steps.push({ type: "navigate", url: u, ...(dwell > 0 ? { wait_seconds: dwell } : {}) });
+    if (rounds > 0) steps.push({ type: "scroll", rounds, delta_y: 520 });
+  }
+  if (cfg.fill_selector && cfg.fill_text) {
+    steps.push({ type: "fill", selector: cfg.fill_selector, text: "", value: cfg.fill_text, clear: true });
+  }
+  if (cfg.click_selector) {
+    steps.push({ type: "click", selector: cfg.click_selector, text: "" });
+  }
+  if (cfg.extract_selector) {
+    steps.push({ type: "extract", selector: cfg.extract_selector });
+  }
+  return steps;
+}
+
+function populateFlowProfileSelector(preferredId = "") {
+  const sel = $("scFlowProfileSel");
+  if (!sel) return;
+  const all = (state.profiles || []).toSorted((a, b) => {
+    const aRun = a.status === "running" ? 0 : 1;
+    const bRun = b.status === "running" ? 0 : 1;
+    if (aRun !== bRun) return aRun - bRun;
+    return profileSeq(a.id) - profileSeq(b.id);
+  });
+  if (!all.length) {
+    sel.innerHTML = `<option value="">请先创建浏览器窗口</option>`;
+    return;
+  }
+  const prevVal = preferredId || sel.value;
+  sel.innerHTML = all.map((p) => {
+    const tag = p.status === "running" ? "运行中" : "未打开";
+    return `<option value="${esc(p.id)}">#${profileSeq(p.id)} ${esc(p.name)}（${tag}）</option>`;
+  }).join("");
+  if (prevVal && all.some((p) => p.id === prevVal)) {
+    sel.value = prevVal;
+  }
+}
+
+function setFlowDryRunBanner(text = "", kind = "") {
+  const el = $("scFlowDryRunBanner");
+  if (!el) return;
+  if (!text) {
+    el.hidden = true;
+    el.textContent = "";
+    el.className = "flow-dryrun-banner";
+    return;
+  }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = `flow-dryrun-banner${kind ? " is-" + kind : ""}`;
+}
+
+function formatStepTargetDisplay(step) {
+  if (step.selector) return step.selector;
+  if (step.text) return step.text;
+  if (step.rx != null && step.ry != null) return `坐标(${Math.round(step.rx * 100)}%, ${Math.round(step.ry * 100)}%)`;
+  return "";
+}
+
+function applyStepTargetInput(step, rawVal) {
+  const v = String(rawVal || "").trim();
+  if (!v) {
+    step.selector = "";
+    step.text = "";
+    return;
+  }
+  if (/^text=/i.test(v)) {
+    step.selector = "";
+    step.text = v.slice(5).trim();
+    return;
+  }
+  // Treat obvious CSS/shadow selectors as selector; plain visible button copy goes to `text`.
+  const looksLikeCss = /^[#.\[]|>>>|\w+\[|:\w+|\s>\s/.test(v);
+  if (looksLikeCss) {
+    step.selector = v;
+  } else {
+    step.selector = "";
+    step.text = v;
+  }
+}
+
+function renderFlowSteps() {
+  const box = $("scFlowStepsList");
+  if (!box) return;
+  if (!flowStepsState.length) {
+    box.innerHTML = `<div class="flow-steps-empty">暂无步骤：可点上方「窗口录制」亲自操作一遍，或点「添加步骤」手动编排。</div>`;
+    return;
+  }
+  box.innerHTML = flowStepsState.map((st, idx) => {
+    const tr = flowDryRunTraceMap.get(idx + 1);
+    let badgeHtml = `<span class="flow-step-idx">${idx + 1}</span>`;
+    if (tr) {
+      const iconMap = { ok: "✓", skipped: "⏭", ai_healed: "AI", awaiting_approval: "审", failed: "✕" };
+      badgeHtml = `<span class="flow-trace-badge is-${esc(tr.status)}" title="${esc(tr.detail || "")}">${iconMap[tr.status] || (idx + 1)}</span>`;
+    }
+    const typeOpts = FLOW_STEP_TYPE_OPTIONS.map(
+      (o) => `<option value="${o.value}"${st.type === o.value ? " selected" : ""}>${o.label}</option>`
+    ).join("");
+    let fieldsHtml = "";
+    if (st.type === "navigate") {
+      fieldsHtml = `
+        <input class="input flow-in-main" data-flow-field="url" data-idx="${idx}" dir="ltr" spellcheck="false" placeholder="https:// 目标网页地址" value="${esc(st.url || "")}">
+        <input class="input flow-in-num" data-flow-field="wait_seconds" data-idx="${idx}" type="number" min="0" max="30" step="0.5" placeholder="停留秒" title="打开后额外停留秒数（选填）" value="${st.wait_seconds ?? ""}">`;
+    } else if (st.type === "click") {
+      const targetStr = formatStepTargetDisplay(st);
+      const subHint = st.selector && st.text ? `兜底文字：${st.text}` : "";
+      fieldsHtml = `
+        <input class="input flow-in-main" data-flow-field="target" data-idx="${idx}" placeholder="按钮文字（如 立即签到）或 CSS 选择器" title="${esc(subHint || targetStr)}" value="${esc(targetStr)}">
+        <button type="button" class="btn small ghost flow-pick-btn" data-flow-pick="${idx}" title="去已打开的窗口里直接点一下目标按钮/图标">吸管</button>`;
+    } else if (st.type === "fill") {
+      const targetStr = formatStepTargetDisplay(st);
+      fieldsHtml = `
+        <input class="input flow-in-half" data-flow-field="target" data-idx="${idx}" placeholder="输入框文字或选择器" value="${esc(targetStr)}">
+        <input class="input flow-in-half" data-flow-field="value" data-idx="${idx}" placeholder="要拟人输入的内容" value="${esc(st.value || "")}">
+        <button type="button" class="btn small ghost flow-pick-btn" data-flow-pick="${idx}" title="去已打开的窗口里直接点一下输入框">吸管</button>`;
+    } else if (st.type === "wait") {
+      const targetStr = st.selector || st.text || "";
+      fieldsHtml = `
+        <input class="input flow-in-main" data-flow-field="target" data-idx="${idx}" placeholder="等待某文字/选择器出现（留空则按秒等）" value="${esc(targetStr)}">
+        <input class="input flow-in-num" data-flow-field="seconds" data-idx="${idx}" type="number" min="0.5" max="60" step="0.5" placeholder="秒" title="等待秒数或超时秒数" value="${esc(st.seconds ?? st.timeout ?? 2)}">`;
+    } else if (st.type === "press") {
+      fieldsHtml = `
+        <input class="input flow-in-main" data-flow-field="key" data-idx="${idx}" dir="ltr" placeholder="按键名（Enter / Escape / Tab）" value="${esc(st.key || "Enter")}">`;
+    } else if (st.type === "scroll") {
+      fieldsHtml = `
+        <input class="input flow-in-num" data-flow-field="rounds" data-idx="${idx}" type="number" min="1" max="15" title="滑动轮数" value="${esc(st.rounds ?? 2)}">
+        <span class="flow-unit">轮 · 距离</span>
+        <input class="input flow-in-num" data-flow-field="delta_y" data-idx="${idx}" type="number" min="-3000" max="3000" step="100" title="每轮纵向像素（正数向下）" value="${esc(st.delta_y ?? 520)}">`;
+    } else if (st.type === "extract") {
+      fieldsHtml = `
+        <input class="input flow-in-main" data-flow-field="selector" data-idx="${idx}" placeholder="要提取的选择器（留空提取页面摘要）" value="${esc(st.selector || "")}">`;
+    }
+
+    return `<div class="flow-step-row${tr ? " is-" + esc(tr.status) : ""}" data-step-idx="${idx}">
+      ${badgeHtml}
+      <select class="select flow-type-sel" data-flow-type="${idx}">${typeOpts}</select>
+      <div class="flow-fields">${fieldsHtml}</div>
+      <label class="flow-opt-chk" title="勾选后：该步若未找到元素将自动跳过，不中断后续步骤（适合关闭偶发弹窗）">
+        <input type="checkbox" data-flow-opt="${idx}"${st.optional ? " checked" : ""}><span>跳过</span>
+      </label>
+      <div class="flow-row-ops">
+        <button type="button" class="icon-btn" data-flow-move="${idx}:-1" title="上移"${idx === 0 ? " disabled" : ""}><svg class="i"><use href="#i-up"/></svg></button>
+        <button type="button" class="icon-btn" data-flow-move="${idx}:1" title="下移"${idx === flowStepsState.length - 1 ? " disabled" : ""}><svg class="i"><use href="#i-down"/></svg></button>
+        <button type="button" class="icon-btn danger" data-flow-del="${idx}" title="删除步骤"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function stopFlowRecPolling() {
+  if (flowRecPollTimer) {
+    clearInterval(flowRecPollTimer);
+    flowRecPollTimer = null;
+  }
+}
+
+function syncFlowRecUi(active, stepCount = 0) {
+  flowRecActive = Boolean(active);
+  const btn = $("scFlowRecordBtn");
+  const txt = $("scFlowRecordBtnText");
+  if (btn) btn.classList.toggle("recording", flowRecActive);
+  if (txt) txt.textContent = flowRecActive ? `停止录制（已录 ${stepCount} 步）` : "窗口录制";
+}
+
+async function stopFlowRecordingIfActive({ silent = false } = {}) {
+  stopFlowRecPolling();
+  if (!flowRecActive) return;
+  try {
+    const res = await api("/schedules/flow/record/stop", { method: "POST" });
+    if (Array.isArray(res?.steps) && res.steps.length) {
+      flowStepsState = res.steps.map((s) => ({ ...s }));
+      flowDryRunTraceMap.clear();
+      renderFlowSteps();
+      if (!silent) toast(`录制完成，已导入 ${flowStepsState.length} 个步骤`);
+    } else if (!silent) {
+      toast("录制已停止（未捕获到可保存步骤）");
+    }
+  } catch (err) {
+    if (!silent) toast(err.message, true);
+  } finally {
+    syncFlowRecUi(false, 0);
+  }
+}
+
+$("scFlowAddStepBtn")?.addEventListener("click", () => {
+  if (flowStepsState.length >= 30) return toast("最多支持 30 个步骤", true);
+  const next = flowStepsState.length === 0
+    ? { type: "navigate", url: "" }
+    : { type: "click", selector: "", text: "" };
+  flowStepsState.push(next);
+  flowDryRunTraceMap.clear();
+  setFlowDryRunBanner("");
+  renderFlowSteps();
+});
+
+$("scFlowRecordBtn")?.addEventListener("click", async () => {
+  if (flowRecActive) {
+    await stopFlowRecordingIfActive();
+    return;
+  }
+  const pid = $("scFlowProfileSel")?.value || "";
+  if (!pid) return toast("请先选择一个已打开的浏览器窗口", true);
+  try {
+    const res = await api("/schedules/flow/record/start", {
+      method: "POST",
+      body: JSON.stringify({ profile_id: pid }),
+    });
+    flowDryRunTraceMap.clear();
+    setFlowDryRunBanner("");
+    if (Array.isArray(res?.steps)) {
+      flowStepsState = res.steps.map((s) => ({ ...s }));
+      renderFlowSteps();
+    }
+    syncFlowRecUi(true, res?.step_count || flowStepsState.length);
+    toast("已开始录制：请在目标浏览器窗口中正常点击与输入，完成后点「停止录制」");
+    stopFlowRecPolling();
+    flowRecPollTimer = setInterval(async () => {
+      try {
+        const st = await api("/schedules/flow/record/status");
+        if (Array.isArray(st?.steps)) {
+          flowStepsState = st.steps.map((s) => ({ ...s }));
+          renderFlowSteps();
+        }
+        syncFlowRecUi(Boolean(st?.active), st?.step_count || flowStepsState.length);
+        if (!st?.active) {
+          stopFlowRecPolling();
+          if (st?.last_error) toast(st.last_error, true);
+        }
+      } catch (_) {
+        stopFlowRecPolling();
+      }
+    }, 550);
+  } catch (err) {
+    syncFlowRecUi(false, 0);
+    toast(err.message, true);
+  }
+});
+
+$("scFlowDryRunBtn")?.addEventListener("click", async () => {
+  if (flowRecActive) await stopFlowRecordingIfActive({ silent: true });
+  const pid = $("scFlowProfileSel")?.value || "";
+  if (!pid) return toast("请先选择用于试跑的浏览器窗口", true);
+  if (!flowStepsState.length) return toast("请先录制或添加至少 1 个步骤", true);
+  const btn = $("scFlowDryRunBtn");
+  btn.disabled = true;
+  flowDryRunTraceMap.clear();
+  renderFlowSteps();
+  setFlowDryRunBanner("正在目标窗口逐步试跑，请稍候…", "running");
+  try {
+    const res = await api("/schedules/flow/dry-run", {
+      method: "POST",
+      body: JSON.stringify({
+        profile_id: pid,
+        steps: flowStepsState,
+        ai_fallback: Boolean($("scFlowAiFallback")?.checked),
+        permissions: {
+          window_lifecycle: Boolean($("scPermLifecycle")?.checked),
+          page_read: Boolean($("scPermRead")?.checked),
+          interact: Boolean($("scPermInteract")?.checked),
+          publish: Boolean($("scPermPublish")?.checked),
+          respect_ip_guard: true,
+        },
+      }),
+    });
+    for (const item of res?.trace || []) {
+      flowDryRunTraceMap.set(item.step, item);
+    }
+    renderFlowSteps();
+    const kind = res?.status === "ok" ? "ok" : (res?.status === "awaiting_approval" ? "warn" : "err");
+    setFlowDryRunBanner(`${res?.profile_name || pid} 试跑结果：${res?.summary || res?.error || res?.status}`, kind);
+    toast(res?.summary || "试跑完成", res?.status === "failed");
+  } catch (err) {
+    setFlowDryRunBanner(`试跑失败：${err.message}`, "err");
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("scFlowStepsList")?.addEventListener("change", (e) => {
+  const typeSel = e.target.closest("[data-flow-type]");
+  if (typeSel) {
+    const idx = Number(typeSel.dataset.flowType);
+    const nextType = typeSel.value;
+    const prevOpt = Boolean(flowStepsState[idx]?.optional);
+    const defaults = {
+      navigate: { type: "navigate", url: "" },
+      click: { type: "click", selector: "", text: "" },
+      fill: { type: "fill", selector: "", text: "", value: "", clear: true },
+      wait: { type: "wait", seconds: 2, selector: "", text: "" },
+      press: { type: "press", key: "Enter" },
+      scroll: { type: "scroll", rounds: 2, delta_y: 520 },
+      extract: { type: "extract", selector: "" },
+    };
+    flowStepsState[idx] = { ...(defaults[nextType] || { type: nextType }), ...(prevOpt ? { optional: true } : {}) };
+    flowDryRunTraceMap.clear();
+    renderFlowSteps();
+    return;
+  }
+  const optChk = e.target.closest("[data-flow-opt]");
+  if (optChk) {
+    const idx = Number(optChk.dataset.flowOpt);
+    if (flowStepsState[idx]) flowStepsState[idx].optional = Boolean(optChk.checked);
+  }
+});
+
+$("scFlowStepsList")?.addEventListener("input", (e) => {
+  const inp = e.target.closest("[data-flow-field]");
+  if (!inp) return;
+  const idx = Number(inp.dataset.idx);
+  const field = inp.dataset.flowField;
+  const step = flowStepsState[idx];
+  if (!step) return;
+  if (field === "target") {
+    applyStepTargetInput(step, inp.value);
+  } else if (["wait_seconds", "seconds", "rounds", "delta_y"].includes(field)) {
+    const num = Number(inp.value);
+    if (field === "seconds" && (step.selector || step.text)) {
+      step.timeout = Number.isFinite(num) ? num : 10;
+    } else if (inp.value === "") {
+      delete step[field];
+    } else if (Number.isFinite(num)) {
+      step[field] = num;
+    }
+  } else {
+    step[field] = inp.value;
+  }
+});
+
+$("scFlowStepsList")?.addEventListener("click", async (e) => {
+  const delBtn = e.target.closest("[data-flow-del]");
+  if (delBtn) {
+    flowStepsState.splice(Number(delBtn.dataset.flowDel), 1);
+    flowDryRunTraceMap.clear();
+    renderFlowSteps();
+    return;
+  }
+  const moveBtn = e.target.closest("[data-flow-move]");
+  if (moveBtn) {
+    const [rawIdx, rawDelta] = moveBtn.dataset.flowMove.split(":");
+    const idx = Number(rawIdx);
+    const dst = idx + Number(rawDelta);
+    if (dst >= 0 && dst < flowStepsState.length) {
+      const [item] = flowStepsState.splice(idx, 1);
+      flowStepsState.splice(dst, 0, item);
+      flowDryRunTraceMap.clear();
+      renderFlowSteps();
+    }
+    return;
+  }
+  const pickBtn = e.target.closest("[data-flow-pick]");
+  if (pickBtn) {
+    const idx = Number(pickBtn.dataset.flowPick);
+    const pid = $("scFlowProfileSel")?.value || "";
+    if (!pid) return toast("请先在上方选择一个已打开的浏览器窗口", true);
+    pickBtn.disabled = true;
+    const orig = pickBtn.textContent;
+    pickBtn.textContent = "等待点选…";
+    toast("请切换到目标浏览器窗口，左键点击想要拾取的按钮或输入框（按 Esc 取消）");
+    try {
+      const res = await api("/schedules/flow/pick-element", {
+        method: "POST",
+        body: JSON.stringify({ profile_id: pid, timeout: 30 }),
+      });
+      if (res?.picked) {
+        const step = flowStepsState[idx];
+        if (step) {
+          step.selector = res.selector || "";
+          step.text = res.text || "";
+          step.label = res.label || res.text || res.selector || "";
+          if (res.rx != null && res.ry != null) {
+            step.rx = res.rx;
+            step.ry = res.ry;
+            if (!step.selector && !step.text) step.use_coord_fallback = true;
+          }
+          renderFlowSteps();
+          toast(`已拾取：${step.label || "目标元素"}`);
+        }
+      } else if (res?.cancelled) {
+        toast("已取消拾取");
+      } else {
+        toast("拾取超时，请重试", true);
+      }
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      pickBtn.disabled = false;
+      pickBtn.textContent = orig;
+    }
+  }
+});
+
+$("scheduleMask")?.addEventListener("close", () => {
+  stopFlowRecordingIfActive({ silent: true });
+});
 
 function formatScheduleOnceInput(rawRunAt, tzMode, customTz) {
   const trimmed = String(rawRunAt || "").trim();
@@ -467,12 +898,13 @@ async function openScheduleModal(schedule = null) {
   $("scAction").value = act;
   if ($("scWarmupPreset")) $("scWarmupPreset").value = schedule?.warmup_preset || "social_global";
   $("scAgentPrompt").value = cfg.agent_prompt || "";
-  $("scCustomUrls").value = Array.isArray(cfg.custom_urls) ? cfg.custom_urls.join("\n") : (cfg.custom_urls || "");
-  $("scDwellSec").value = cfg.dwell_seconds ?? 3;
-  $("scScrollRounds").value = cfg.scroll_rounds ?? 2;
-  $("scClickSel").value = cfg.click_selector || "";
-  $("scFillSel").value = cfg.fill_selector || "";
-  $("scFillText").value = cfg.fill_text || "";
+  flowStepsState = legacyConfigToClientSteps(cfg);
+  flowDryRunTraceMap.clear();
+  setFlowDryRunBanner("");
+  if ($("scFlowAiFallback")) $("scFlowAiFallback").checked = Boolean(cfg.ai_fallback);
+  const preferredFlowPid = Array.isArray(schedule?.target_ids) && schedule.target_type === "ids" ? (schedule.target_ids[0] || "") : "";
+  populateFlowProfileSelector(preferredFlowPid);
+  renderFlowSteps();
 
   $("scMode").value = schedule?.mode || "daily";
   $("scInterval").value = schedule?.interval_minutes || 60;
@@ -586,7 +1018,7 @@ function toggleScheduleMode() {
   $("scIntervalWrap").style.display = mode === "interval" ? "" : "none";
   $("scOnceWrap").style.display = mode === "once" ? "" : "none";
   $("scWeekWrap").style.display = (mode === "daily" || mode === "multi_time") ? "" : "none";
-  const showTz = mode !== "interval";
+  const showTz = mode !== "interval" && mode !== "manual";
   const tzMode = $("scTimezoneMode")?.value || "local";
   if ($("scTzModeWrap")) $("scTzModeWrap").style.display = showTz ? "" : "none";
   if ($("scCustomTzWrap")) $("scCustomTzWrap").style.display = (showTz && tzMode === "custom") ? "" : "none";
@@ -631,18 +1063,21 @@ if ($("schedulePresets")) {
         permissions: { window_lifecycle: true, page_read: true, interact: false, publish: false },
       },
       custom_flow: {
-        name: "多时段自定义网页浏览与签到动作流",
+        name: "每日多步网页签到动作流",
         action: "custom_flow",
-        mode: "multi_time",
+        mode: "daily",
         time_of_day: "09:30",
         weekdays: [1, 2, 3, 4, 5, 6, 7],
         target_type: firstGrp.length ? "group" : "all",
         target_ids: firstGrp,
         task_config: {
-          run_times: ["09:30", "15:30", "21:00"],
-          custom_urls: ["https://www.reddit.com/", "https://x.com/home"],
-          dwell_seconds: 3,
-          scroll_rounds: 3,
+          steps: [
+            { type: "navigate", url: "https://example.com/", wait_seconds: 2 },
+            { type: "click", text: "立即签到" },
+            { type: "scroll", rounds: 2, delta_y: 520 },
+          ],
+          ai_fallback: true,
+          jitter_minutes: 10,
           post_action: "hibernate",
         },
         permissions: { window_lifecycle: true, page_read: true, interact: true, publish: false },
@@ -701,10 +1136,14 @@ $("emptyScheduleAdd").onclick = () => openScheduleModal();
 $("refreshSchedules").onclick = () => loadSchedules();
 
 $("saveSchedule").onclick = async () => {
+  if (flowRecActive) await stopFlowRecordingIfActive({ silent: true });
   const name = $("scName").value.trim();
   if (!name) return toast("请填写任务名称", true);
   const mode = $("scMode").value;
   const action = $("scAction").value;
+  if (action === "custom_flow" && !flowStepsState.length) {
+    return toast("请先录制或添加至少 1 个动作步骤", true);
+  }
   const weekdays = [...$("scWeekdays").querySelectorAll("input")]
     .filter((el) => el.checked)
     .map((el) => Number(el.value));
@@ -751,12 +1190,9 @@ $("saveSchedule").onclick = async () => {
       webhook_url: $("scWebhookUrl")?.value.trim() || "",
       agent_prompt: $("scAgentPrompt")?.value.trim() || "",
       warmup_template_key: $("scSocialWarmupTpl")?.value || "",
-      custom_urls: $("scCustomUrls")?.value || "",
-      dwell_seconds: Number($("scDwellSec")?.value || 3),
-      scroll_rounds: Number($("scScrollRounds")?.value ?? 2),
-      click_selector: $("scClickSel")?.value.trim() || "",
-      fill_selector: $("scFillSel")?.value.trim() || "",
-      fill_text: $("scFillText")?.value || "",
+      steps: action === "custom_flow" ? flowStepsState : [],
+      ai_fallback: action === "custom_flow" ? Boolean($("scFlowAiFallback")?.checked) : false,
+      custom_urls: [],
     },
     permissions: {
       window_lifecycle: Boolean($("scPermLifecycle")?.checked),
@@ -839,4 +1275,57 @@ $("scheduleRows").addEventListener("click", async (e) => {
     } catch (err) { toast(err.message, true); }
   }
 });
+
+window.openScheduleModal = openScheduleModal;
+window.runSavedFlowOnProfiles = async (profileIds) => {
+  const ids = Array.isArray(profileIds) ? profileIds.filter(Boolean) : [];
+  if (!ids.length) return;
+  try {
+    if (!state.schedules || !state.schedules.length) {
+      state.schedules = await api("/schedules");
+    }
+  } catch (err) {
+    return toast(err.message, true);
+  }
+  const flows = (state.schedules || []).filter((s) => s.action === "custom_flow");
+  if (!flows.length) {
+    toast("还没有已保存的多步动作流，先创建一个吧");
+    return openScheduleModal({
+      name: "批量多步网页动作流",
+      action: "custom_flow",
+      mode: "manual",
+      target_type: "ids",
+      target_ids: ids,
+      task_config: { steps: [{ type: "navigate", url: "" }], ai_fallback: false, post_action: "hibernate" },
+      permissions: { window_lifecycle: true, page_read: true, interact: true, publish: false },
+    });
+  }
+  const picked = await askChoose({
+    title: `为选中的 ${ids.length} 个窗口批量运行动作流`,
+    label: "选择已保存的多步动作流（RPA）",
+    options: flows.map((f) => ({
+      value: f.id,
+      label: `${f.name}（${(f.task_config?.steps || []).length || (f.task_config?.custom_urls || []).length} 步）`,
+    })),
+  });
+  if (!picked || !picked.value) return;
+  const targetSch = flows.find((f) => f.id === picked.value);
+  if (!targetSch) return;
+  toast(`正在为 ${ids.length} 个窗口执行「${targetSch.name}」…`);
+  try {
+    const res = await api(`/schedules/${targetSch.id}/run?version=${targetSch.version}`, {
+      method: "POST",
+      body: JSON.stringify({ profile_ids: ids }),
+    });
+    const awaiting = Number(res.awaiting_approval || 0);
+    toast(
+      `动作流执行完毕：成功 ${res.ok ?? 0}${res.failed ? `，失败 ${res.failed}` : ""}${awaiting ? `，待审批 ${awaiting}` : ""}`,
+      (res.failed || 0) > 0,
+    );
+    await loadSchedules();
+    await refresh();
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
 

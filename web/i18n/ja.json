@@ -6243,7 +6243,24 @@
     "Claude / ChatGPT / Gemini / Grok 纯净真机防封稳定窗口、出口 IP 防跳锁、五项防降智体检与跨机加密环境迁移": "Anti-ban clean native windows for Claude / ChatGPT / Gemini / Grok with exit-IP lock, 5-point anti-degradation audit, and encrypted cross-machine migration",
     "一店一固定代理 IP 防关联门禁、代理纯净度检测、老店 Cookie 免登录迁移、防跟卖盯防与跨境利润测算": "Dedicated proxy-per-store anti-association guard, proxy purity check, cookie-based store migration, hijacker monitoring, and cross-border profit calculator",
     "社媒账号窗口集中管理、定时发帖日历（多窗口扇出 / 断路器 / 证据回执）、7/14 天阶梯自动养号与竞品询盘雷达": "Centralized social account windows, scheduled posting calendar (multi-window fan-out / circuit breaker / receipt), 7/14-day tiered warm-up, and competitor inquiry radar",
-    "每行粘贴一条（无前缀按默认协议解析，自带协议前缀优先），也支持端口段或直接粘贴 / 导入 Clash YAML": "1行につき1件貼り付け（プレフィックス省略時は既定プロトコルを適用、明示指定が優先）。ポート範囲や Clash YAML にも対応"
+    "每行粘贴一条（无前缀按默认协议解析，自带协议前缀优先），也支持端口段或直接粘贴 / 导入 Clash YAML": "1行につき1件貼り付け（プレフィックス省略時は既定プロトコルを適用、明示指定が優先）。ポート範囲や Clash YAML にも対応",
+    "AI 异常救场（平时 0 Token）": "AI 自動復旧（通常 0 Token）",
+    "仅当某步网页改版导致按钮找不到时，临时唤起 AI 识别页面补全该步骤，并严格遵循下方权限锁": "画面変更で要素が見つからない場合のみ AI が自動補完します（下の権限設定を厳守）",
+    "先在选中窗口当场试跑一遍，实时查看每一步是否通过": "選択したウィンドウで手順をテスト実行し、各ステップの結果を確認",
+    "单窗试跑": "テスト実行",
+    "固化为动作流": "フローとして保存",
+    "在选中的已打开窗口里亲自操作一遍，自动生成步骤": "開いているウィンドウで操作して手順を自動記録",
+    "多步网页动作流（RPA）": "マルチステップ Web フロー (RPA)",
+    "多步网页动作流（轻量 RPA · 录制 / AI 救场）": "マルチステップ Web フロー（軽量 RPA・録画 / AI 復旧）",
+    "将本轮 AI 网页操作固化为 0 Token 定时动作流": "今回の AI 操作を 0 Token の定期フローとして保存",
+    "录制 / 试跑 · 0 Token + AI 救场": "録画 / テスト・0 Token + AI 復旧",
+    "手动按需运行（不自动定时）": "手動実行（スケジュールなし）",
+    "点击按钮可直接填按钮上的文字（如「立即签到」），无字图标可点右侧「吸管」去已开窗口指一下；点击前默认自动等待加载，支持勾选「跳过」防随机弹窗。": "ボタンの表示文字を入力するか、スポイトでアイコンを選択します。クリック前に自動待機し、「スキップ」で任意のポップアップに対応できます。",
+    "支持窗口录制、吸管拾取按钮、单窗试跑与 AI 异常救场的 0 Token 多步动作流": "録画・要素ピッカー・テスト実行・AI 復旧を備えた 0 Token マルチステップフロー",
+    "添加步骤": "ステップ追加",
+    "窗口录制": "ウィンドウ録画",
+    "统一自动化中枢：支持窗口录制多步动作流（轻量 RPA）、AI 智能体与异常救场、手动按需或代理时区定时调度": "統合自動化ハブ：録画 RPA フロー、AI エージェント自動復旧、手動またはプロキシ時刻スケジュール",
+    "选择用于录制、吸管拾取或单窗试跑的参考窗口": "録画・要素選択・テスト実行に使うウィンドウを選択"
   },
   "tpl": [
     [

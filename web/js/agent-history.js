@@ -1475,6 +1475,36 @@ if ($("sSaveOnlyProviderBtn")) {
 $("sTestDeepseekBtn").onclick = (e) => testAgentProviderFrom("settings", e.currentTarget);
 $("sFetchModelsBtn").onclick = (e) => fetchAgentModelsFrom("settings", e.currentTarget);
 
+$("agentSaveFlowBtn")?.addEventListener("click", async () => {
+  const sid = String(agentState.sessionId || "").trim();
+  if (!sid) return toast("当前还没有可固化的 AI 对话操作记录", true);
+  if (typeof window.openScheduleModal !== "function") return toast("定时任务模块尚未就绪", true);
+  const btn = $("agentSaveFlowBtn");
+  btn.disabled = true;
+  try {
+    const res = await api(`/agent/sessions/${encodeURIComponent(sid)}/extract-flow`, { method: "POST" });
+    const pids = Array.isArray(res?.profile_ids) && res.profile_ids.length ? res.profile_ids : (agentState.pinnedIds || []);
+    await window.openScheduleModal({
+      name: res?.name || "AI 固化多步动作流",
+      action: "custom_flow",
+      mode: "manual",
+      target_type: pids.length ? "ids" : "all",
+      target_ids: pids,
+      task_config: {
+        steps: Array.isArray(res?.steps) ? res.steps : [],
+        ai_fallback: true,
+        post_action: "hibernate",
+      },
+      permissions: { window_lifecycle: true, page_read: true, interact: true, publish: false },
+    });
+    toast(`已提取 ${res?.step_count || 0} 个确定性步骤（0 Token 复跑），可先单窗试跑再保存`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $("agentResetBtn").onclick = async () => {
   ++historySelection;
   if (typeof clearPendingSessionUI === "function") clearPendingSessionUI({ bumpEpoch: true });

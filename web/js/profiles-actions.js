@@ -475,6 +475,7 @@ $("batchMoreBtn")?.addEventListener("click", (e) => {
     <button data-batch-menu="startup">${icon("globe")}批量改启动网址（URL）</button>
     <button data-batch-menu="noise">${icon("shield")}批量切换指纹噪声档位</button>
     <div class="sep"></div>
+    <button data-batch-menu="run-flow">${icon("bolt")}批量运行动作流（RPA）</button>
     <button data-batch-menu="warmup">${icon("cookie")}Cookie Robot 自动养号</button>
     <button data-batch-menu="clear-cache">${icon("bolt")}批量清理缓存（保留登录态）</button>
     <button data-batch-menu="export">${icon("export")}导出配置</button>
@@ -518,6 +519,7 @@ async function runBatch(action) {
   if (action === "clear") { state.selected.clear(); renderList(); return; }
   if (action === "export") return exportProfiles(ids);
   if (action === "warmup") return openWarmupModal(ids);
+  if (action === "run-flow") return window.runSavedFlowOnProfiles?.(ids);
   if (action === "batch-proxy") return openBatchProxyModal(ids);
   if (action === "group" || action === "move") return openQuickGroupModal(ids, { fromBatch: true });
   if (action === "module") return openModulePicker(ids);

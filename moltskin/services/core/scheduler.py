@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from . import bookmarks_warmup, cdp, config, db, geoip, launcher, memory_governor, task_state
+from . import bookmarks_warmup, cdp, config, db, flow_engine, geoip, launcher, memory_governor, task_state
 
 _log = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ SCHEDULE_ACTIONS = (
     "ai_agent",
     "proxy_check",
 )
-SCHEDULE_MODES = ("daily", "multi_time", "interval", "once")
+SCHEDULE_MODES = ("daily", "multi_time", "interval", "once", "manual")
 SCHEDULE_TIMEZONE_MODES = ("local", "proxy", "custom")
 
 _PLUGIN_ACTIONS_LOCK = threading.Lock()
@@ -169,6 +169,8 @@ def normalize_task_config(raw: Any, action: str = "launch") -> dict[str, Any]:
         "fill_selector": str(d.get("fill_selector") or "").strip()[:240],
         "fill_text": str(d.get("fill_text") or "")[:1000],
         "extract_selector": str(d.get("extract_selector") or "").strip()[:240],
+        "steps": flow_engine.normalize_flow_steps(d.get("steps")),
+        "ai_fallback": bool(d.get("ai_fallback", False)),
     }
 
 
@@ -447,7 +449,7 @@ def _due_interval(schedule: dict[str, Any]) -> bool:
 def _uses_proxy_timezone(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
     return (
         str(cfg.get("timezone_mode") or "local") == "proxy"
-        and str(schedule.get("mode") or "daily") != "interval"
+        and str(schedule.get("mode") or "daily") not in ("interval", "manual")
         and str(schedule.get("action") or "") != "proxy_check"
     )
 
@@ -510,6 +512,8 @@ def _due_normal(schedule: dict[str, Any], *, now: datetime | None = None) -> boo
     if not schedule["enabled"]:
         return False
     mode = str(schedule.get("mode") or "daily")
+    if mode == "manual":
+        return False
     cfg = normalize_task_config(schedule.get("task_config"), str(schedule.get("action") or "launch"))
     if mode == "interval":
         return _due_interval(schedule)
@@ -568,14 +572,20 @@ def _warmup_scheduled_profile(profile: dict[str, Any], urls: list[str]) -> None:
 
 
 def _run_custom_flow_on_profile(
+    schedule: dict[str, Any],
     profile: dict[str, Any],
     cfg: dict[str, Any],
     perms: dict[str, bool],
     lease: memory_governor.WindowLease,
-) -> str:
+) -> tuple[str, str]:
+    steps = cfg.get("steps") or []
     if not perms["page_read"]:
         raise PermissionError("当前任务未开启「网页访问与内容读取」权限")
-    if (cfg["click_selector"] or (cfg["fill_selector"] and cfg["fill_text"])) and not perms["interact"]:
+    if steps:
+        needs_interact = any(s.get("type") in ("click", "fill", "press") for s in steps)
+        if needs_interact and not perms["interact"]:
+            raise PermissionError("当前动作流包含点击/输入/按键步骤，请开启「页面点击与拟人输入」权限")
+    elif (cfg["click_selector"] or (cfg["fill_selector"] and cfg["fill_text"])) and not perms["interact"]:
         raise PermissionError("当前任务包含点击/输入步骤，请开启「页面点击与拟人输入」权限")
 
     pid = profile["id"]
@@ -589,12 +599,28 @@ def _run_custom_flow_on_profile(
         launched_temp = True
         time.sleep(0.6)
 
+    paused = False
     extracted = ""
     try:
         with db.session() as conn:
             row = conn.execute("SELECT user_data_dir FROM profiles WHERE id=?", (pid,)).fetchone()
         raw_dir = row["user_data_dir"] if row else profile.get("user_data_dir")
         directory = config.stored_profile_directory(pid, raw_dir)
+
+        if steps:
+            report = flow_engine.execute_flow_steps(
+                directory,
+                profile,
+                steps,
+                perms,
+                ai_fallback=bool(cfg.get("ai_fallback", False)),
+                stop_on_error=False,
+                session_prefix=f"schflow_{schedule.get('id') or 'ad'}",
+            )
+            if report.get("status") == "awaiting_approval":
+                paused = True
+                return "awaiting_approval", str(report.get("summary") or "已暂停等待高敏操作人工审批")
+            return "ok", str(report.get("summary") or f"已完成 {len(steps)} 步动作流")
 
         urls = cfg["custom_urls"]
         for u in urls:
@@ -606,16 +632,16 @@ def _run_custom_flow_on_profile(
                 time.sleep(0.25)
 
         if cfg["fill_selector"] and cfg["fill_text"]:
-            cdp.fill(directory, selector=cfg["fill_selector"], text=cfg["fill_text"], humanize_input=True)
+            cdp.fill(directory, selector=cfg["fill_selector"], value=cfg["fill_text"], humanize_input=True)
         if cfg["click_selector"]:
             cdp.click(directory, selector=cfg["click_selector"], humanize_input=True)
         if cfg["extract_selector"]:
             snap = cdp.snapshot(directory)
             extracted = str(snap.get("title") or snap.get("text") or "")[:180]
     finally:
-        if perms["window_lifecycle"]:
+        if not paused and perms["window_lifecycle"]:
             _apply_post_action(lease, cfg["post_action"], launched_temp)
-    return extracted or f"已完成 {len(cfg['custom_urls'])} 个网址动作流"
+    return "ok", (extracted or f"已完成 {len(cfg['custom_urls'])} 个网址动作流")
 
 
 def _run_ai_agent_on_profile(
@@ -819,7 +845,8 @@ def _execute_profile_in_schedule(
             elif action == "warmup":
                 _warmup_scheduled_profile(profile, warmup_urls)
             elif action == "custom_flow":
-                note = _run_custom_flow_on_profile(profile, cfg, perms, lease) or ""
+                status, note = _run_custom_flow_on_profile(schedule, profile, cfg, perms, lease)
+                return status, (f"{profile['name']}: {note}" if note else "")
             elif action == "ai_agent":
                 status, note = _run_ai_agent_on_profile(schedule, profile, cfg, perms, lease)
                 return status, (f"{profile['name']}: {note}" if note else "")
@@ -850,7 +877,11 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     if action == "proxy_check":
         result = _run_proxy_check_schedule(schedule)
     else:
-        profiles = resolve_profiles(schedule)
+        override_ids = schedule.get("_override_profile_ids")
+        if override_ids is not None:
+            profiles = resolve_profiles({"target_type": "ids", "target_ids": list(override_ids)})
+        else:
+            profiles = resolve_profiles(schedule)
         if target_profile_ids is not None:
             allow_set = set(target_profile_ids)
             profiles = [p for p in profiles if str(p["id"]) in allow_set]
@@ -1167,11 +1198,19 @@ def _finish_schedule(
             raise task_state.TaskConflict("定时任务结果写入失败，请核对后再运行")
 
 
-def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now: datetime | None = None) -> dict[str, Any]:
+def run_schedule(
+    schedule: dict[str, Any],
+    *,
+    scheduled_only: bool = False,
+    now: datetime | None = None,
+    override_profile_ids: list[str] | None = None,
+) -> dict[str, Any]:
     schedule, due_profile_ids = _claim_schedule(schedule, scheduled_only, now=now)
     run_ts = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if now is not None else None
     if due_profile_ids is not None:
         schedule["_due_profile_ids"] = due_profile_ids
+    if override_profile_ids:
+        schedule["_override_profile_ids"] = list(dict.fromkeys(str(x).strip() for x in override_profile_ids if str(x).strip()))
     try:
         result = _execute_schedule(schedule)
     except Exception:
@@ -1191,6 +1230,7 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False, now:
     awaiting_pids = schedule.pop("_awaiting_approval_profile_ids", None)
     failed_pids = schedule.pop("_failed_profile_ids", None)
     schedule.pop("_due_profile_ids", None)
+    schedule.pop("_override_profile_ids", None)
     try:
         _finish_schedule(
             schedule,
@@ -1340,7 +1380,9 @@ def next_run(schedule: dict[str, Any], *, now: datetime | None = None) -> str | 
     retry_cand = retry_dt_utc.astimezone(cur_local.tzinfo) if retry_dt_utc is not None else None
 
     normal_cand: datetime | None = None
-    if mode == "interval":
+    if mode == "manual":
+        normal_cand = None
+    elif mode == "interval":
         minutes = int(schedule.get("interval_minutes") or 0)
         if minutes > 0:
             last = schedule.get("last_run_at") or schedule.get("created_at")

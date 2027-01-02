@@ -8,9 +8,9 @@ import sqlite3
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 
-from ..core import bookmarks_warmup, config, db, scheduler, security, task_state
+from ..core import bookmarks_warmup, config, db, flow_engine, flow_recorder, memory_governor, scheduler, security, task_state
 from .common import ScheduleCreate, ScheduleUpdate, new_id
 
 router = APIRouter(tags=["schedules"])
@@ -124,10 +124,17 @@ def _validate_schedule(fields: dict[str, Any]) -> None:
         if act == "ai_agent" and not str(cfg.get("agent_prompt") or "").strip():
             raise HTTPException(422, detail={"code": "MISSING_AGENT_PROMPT", "message": "请填写 AI 智能体定时指令内容"})
         if act == "custom_flow":
+            raw_steps = cfg.get("steps")
+            has_steps = isinstance(raw_steps, list) and len(raw_steps) > 0
             raw_u = cfg.get("custom_urls") or []
             has_u = bool(raw_u.strip()) if isinstance(raw_u, str) else bool(len(raw_u))
-            if not has_u:
-                raise HTTPException(422, detail={"code": "MISSING_CUSTOM_URLS", "message": "请至少填写 1 个目标网址"})
+            if has_steps:
+                try:
+                    flow_engine.validate_flow_steps(raw_steps)
+                except ValueError as exc:
+                    raise HTTPException(422, detail={"code": "INVALID_FLOW_STEPS", "message": str(exc)}) from exc
+            elif not has_u:
+                raise HTTPException(422, detail={"code": "MISSING_CUSTOM_URLS", "message": "请添加至少 1 个动作步骤或填写目标网址"})
     elif act in ("ai_agent", "custom_flow"):
         raise HTTPException(422, detail={"code": "MISSING_TASK_CONFIG", "message": "请完善定制任务参数"})
 
@@ -395,7 +402,12 @@ def delete_schedule(schedule_id: str, request: Request, version: int | None = No
 
 
 @router.post("/api/v1/schedules/{schedule_id}/run")
-def run_schedule_now(schedule_id: str, request: Request, version: int | None = None):
+def run_schedule_now(
+    schedule_id: str,
+    request: Request,
+    version: int | None = None,
+    payload: dict[str, Any] | None = Body(default=None),
+):
     with db.session() as conn:
         row = conn.execute(
             "SELECT version, action, target_type, target_ids, task_config FROM schedules WHERE id=?",
@@ -405,12 +417,102 @@ def run_schedule_now(schedule_id: str, request: Request, version: int | None = N
         raise HTTPException(404, detail={"code": "SCHEDULE_NOT_FOUND", "message": "定时任务不存在"})
     parsed_ids = json.loads(row["target_ids"] or "[]") if row["target_ids"] else []
     parsed_cfg = scheduler.normalize_task_config(row["task_config"], str(row["action"]))
+    override_ids: list[str] | None = None
+    if isinstance(payload, dict) and payload.get("profile_ids"):
+        raw_ov = payload.get("profile_ids")
+        if isinstance(raw_ov, list):
+            override_ids = [str(x).strip() for x in raw_ov if str(x).strip()]
+    eff_target_type = "ids" if override_ids else str(row["target_type"] or "all")
+    eff_target_ids = override_ids if override_ids else (parsed_ids if isinstance(parsed_ids, list) else [])
     _enforce_schedule_auth(
         request,
         action=str(row["action"] or ""),
-        target_type=str(row["target_type"] or "all"),
-        target_ids=parsed_ids if isinstance(parsed_ids, list) else [],
+        target_type=eff_target_type,
+        target_ids=eff_target_ids,
         task_config=parsed_cfg,
     )
-    result = scheduler.run_schedule({"id": schedule_id, "version": row["version"] if version is None else version})
+    result = scheduler.run_schedule(
+        {"id": schedule_id, "version": row["version"] if version is None else version},
+        override_profile_ids=override_ids,
+    )
     return {"data": result}
+
+
+def _require_flow_tool_auth(request: Request, profile_id: str = "") -> None:
+    _enforce_schedule_auth(
+        request,
+        action="custom_flow",
+        target_type="ids" if profile_id else "all",
+        target_ids=[profile_id] if profile_id else [],
+        task_config={},
+    )
+
+
+@router.post("/api/v1/schedules/flow/dry-run")
+def dry_run_custom_flow(request: Request, payload: dict[str, Any]):
+    profile_id = str(payload.get("profile_id") or "").strip()
+    if not profile_id:
+        raise HTTPException(422, detail={"code": "MISSING_PROFILE_ID", "message": "请选择用于试跑的浏览器窗口"})
+    _require_flow_tool_auth(request, profile_id)
+    steps = payload.get("steps")
+    perms = scheduler.normalize_permissions(payload.get("permissions"), "custom_flow")
+    ai_fallback = bool(payload.get("ai_fallback", False))
+    try:
+        report = flow_engine.dry_run_flow(
+            profile_id,
+            steps if isinstance(steps, list) else [],
+            permissions=perms,
+            ai_fallback=ai_fallback,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc.args[0])}) from exc
+    except memory_governor.ProfileBusy as exc:
+        raise HTTPException(409, detail={"code": "PROFILE_BUSY", "message": "该窗口正被其他任务占用，请稍后再试"}) from exc
+    except PermissionError as exc:
+        raise HTTPException(403, detail={"code": "PERMISSION_DENIED", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_FLOW_STEPS", "message": str(exc)}) from exc
+    return {"data": report}
+
+
+@router.post("/api/v1/schedules/flow/pick-element")
+def pick_flow_element(request: Request, payload: dict[str, Any]):
+    profile_id = str(payload.get("profile_id") or "").strip()
+    if not profile_id:
+        raise HTTPException(422, detail={"code": "MISSING_PROFILE_ID", "message": "请先选择一个已打开的浏览器窗口"})
+    _require_flow_tool_auth(request, profile_id)
+    timeout = float(payload.get("timeout") or 30.0)
+    try:
+        picked = flow_recorder.pick_element_in_profile(profile_id, timeout=timeout)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc.args[0])}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, detail={"code": "PROFILE_NOT_RUNNING", "message": str(exc)}) from exc
+    return {"data": picked}
+
+
+@router.post("/api/v1/schedules/flow/record/start")
+def start_flow_recording(request: Request, payload: dict[str, Any]):
+    profile_id = str(payload.get("profile_id") or "").strip()
+    if not profile_id:
+        raise HTTPException(422, detail={"code": "MISSING_PROFILE_ID", "message": "请先选择一个已打开的浏览器窗口"})
+    _require_flow_tool_auth(request, profile_id)
+    try:
+        state_obj = flow_recorder.flow_recorder.start(profile_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc.args[0])}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, detail={"code": "PROFILE_NOT_RUNNING", "message": str(exc)}) from exc
+    return {"data": state_obj}
+
+
+@router.get("/api/v1/schedules/flow/record/status")
+def get_flow_recording_status(request: Request):
+    _require_flow_tool_auth(request)
+    return {"data": flow_recorder.flow_recorder.status()}
+
+
+@router.post("/api/v1/schedules/flow/record/stop")
+def stop_flow_recording(request: Request):
+    _require_flow_tool_auth(request)
+    return {"data": flow_recorder.flow_recorder.stop()}

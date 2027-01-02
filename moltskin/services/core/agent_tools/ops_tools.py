@@ -408,6 +408,8 @@ def _schedule_fields_from_args(args: dict[str, Any], *, current_mode: str = "") 
 
 def _schedule_trigger_text(sch: dict[str, Any]) -> str:
     cfg = sch["task_config"]
+    if sch["mode"] == "manual":
+        return "手动按需运行（不自动定时）"
     if sch["mode"] == "once":
         return f"单次 {cfg['run_at'].replace('T', ' ')}" if cfg["run_at"] else "单次，未设置时间，不会执行"
     if sch["mode"] == "interval":

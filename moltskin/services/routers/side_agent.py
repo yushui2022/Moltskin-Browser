@@ -11,7 +11,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import agent as side_agent
-from ..core import agent_local_skills, data_export, db, security, social_accounts
+from ..core import agent_local_skills, data_export, db, flow_engine, security, social_accounts
 from ..core.profile_helpers import get_profile_row
 
 router = APIRouter()
@@ -288,6 +288,14 @@ def patch_side_agent_thread(thread_id: str, payload: dict[str, Any]):
 @router.delete("/api/v1/agent/threads/{thread_id}")
 def delete_side_agent_thread(thread_id: str):
     return {"data": side_agent.delete_agent_thread(thread_id)}
+
+
+@router.post("/api/v1/agent/sessions/{session_id}/extract-flow")
+def extract_flow_from_side_agent_session(session_id: str):
+    try:
+        return {"data": flow_engine.extract_flow_from_agent_session(session_id)}
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "FLOW_EXTRACT_EMPTY", "message": str(exc)}) from exc
 
 
 @router.post("/api/v1/agent/preview/{profile_id}")

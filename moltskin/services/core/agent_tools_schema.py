@@ -57,8 +57,8 @@ _SNAPSHOT_READ_PARAMETERS = {
 _SCHEDULE_TRIGGER_PARAMETERS = {
     "mode": {
         "type": "string",
-        "enum": ["daily", "multi_time", "interval", "once"],
-        "description": "触发方式：daily=每天一个时间，multi_time=每天多个时间，interval=固定间隔，once=指定日期只执行一次",
+        "enum": ["daily", "multi_time", "interval", "once", "manual"],
+        "description": "触发方式：daily=每天一个时间，multi_time=每天多个时间，interval=固定间隔，once=指定日期只执行一次，manual=仅手动按需运行（不自动定时）",
     },
     "run_at": {"type": "string", "description": "once 必填：执行日期和时间（按本机时间），格式 YYYY-MM-DDTHH:MM，必须晚于当前时间"},
     "time_of_day": {"type": "string", "description": "daily 触发时间 HH:MM（如 09:00）"},
