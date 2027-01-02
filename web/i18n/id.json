@@ -2628,7 +2628,7 @@
     "已断开": "Terputus",
     "已是最新版本": "Sudah versi terbaru",
     "已暂停": "Dijeda",
-    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Dijeda menunggu persetujuan manual untuk aksi sensitif (lihat di panel Kontrol AI kanan)",
+    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Dijeda menunggu persetujuan manual untuk tindakan sensitif (periksa di panel AI kanan)",
     "已暂停自动回收": "Pelepasan otomatis dijeda",
     "已更新检测结果": "Hasil pemeriksaan diperbarui",
     "已更新窗口记忆": "Memori jendela diperbarui",
@@ -7875,8 +7875,48 @@
       "Grup: ${1}"
     ],
     [
+      "${X} 个窗口已暂停待人工审批（${X} 等）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} jendela dijeda menunggu persetujuan manual (${2}, dll.) (konfirmasi di panel AI)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（${X}）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} jendela dijeda menunggu persetujuan manual (${2}) (konfirmasi di panel AI)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} jendela dijeda menunggu persetujuan manual (konfirmasi di panel AI)"
+    ],
+    [
+      "· 待审批 ${X}",
+      "· Menunggu persetujuan ${1}"
+    ],
+    [
+      "，待审批 ${X}",
+      ", menunggu persetujuan ${1}"
+    ],
+    [
+      "成功 ${X}，${X}",
+      "Berhasil ${1}, ${2}"
+    ],
+    [
       "成功 ${X}${X}${X}",
       "Berhasil ${1}${2}${3}"
+    ],
+    [
+      "成功 ${X}",
+      "Berhasil ${1}"
+    ],
+    [
+      "待审批 ${X}",
+      "Menunggu persetujuan ${1}"
+    ],
+    [
+      "失败 ${X}",
+      "gagal ${1}"
+    ],
+    [
+      "跳过 ${X}",
+      "dilewati ${1}"
     ],
     [
       "模版 ${X}",

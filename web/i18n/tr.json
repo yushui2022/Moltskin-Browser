@@ -2628,7 +2628,7 @@
     "已断开": "Bağlantı kesildi",
     "已是最新版本": "Güncel",
     "已暂停": "Duraklatıldı",
-    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Hassas işlem için manuel onay bekleniyor (sağdaki Yapay Zeka Kontrol panelinden görüntüleyin)",
+    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Hassas işlem için manuel onay bekleniyor (sağdaki AI panelinden inceleyin)",
     "已暂停自动回收": "Otomatik geri kazanım duraklatıldı",
     "已更新检测结果": "Kontrol sonuçları güncellendi",
     "已更新窗口记忆": "Pencere belleği güncellendi",
@@ -7875,8 +7875,48 @@
       "Grup: ${1}"
     ],
     [
+      "${X} 个窗口已暂停待人工审批（${X} 等）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} pencere manuel onay bekliyor (${2} vb.) (sağdaki AI panelinden onaylayın)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（${X}）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} pencere manuel onay bekliyor (${2}) (sağdaki AI panelinden onaylayın)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} pencere manuel onay bekliyor (sağdaki AI panelinden onaylayın)"
+    ],
+    [
+      "· 待审批 ${X}",
+      "· Onay bekliyor ${1}"
+    ],
+    [
+      "，待审批 ${X}",
+      ", onay bekliyor ${1}"
+    ],
+    [
+      "成功 ${X}，${X}",
+      "Başarılı ${1}, ${2}"
+    ],
+    [
       "成功 ${X}${X}${X}",
       "Başarılı ${1}${2}${3}"
+    ],
+    [
+      "成功 ${X}",
+      "Başarılı ${1}"
+    ],
+    [
+      "待审批 ${X}",
+      "Onay bekliyor ${1}"
+    ],
+    [
+      "失败 ${X}",
+      "başarısız ${1}"
+    ],
+    [
+      "跳过 ${X}",
+      "atlandı ${1}"
     ],
     [
       "模版 ${X}",

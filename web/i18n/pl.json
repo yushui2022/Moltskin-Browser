@@ -2628,7 +2628,7 @@
     "已断开": "Rozłączono",
     "已是最新版本": "Wersja aktualna",
     "已暂停": "Wstrzymane",
-    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Wstrzymano w oczekiwaniu na ręczne zatwierdzenie wrażliwej akcji (zobacz w prawym panelu Sterowania AI)",
+    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Wstrzymano w oczekiwaniu na ręczne zatwierdzenie wrażliwej akcji (panel boczny AI)",
     "已暂停自动回收": "Wstrzymano automatyczne odzyskiwanie",
     "已更新检测结果": "Zaktualizowano wyniki sprawdzania",
     "已更新窗口记忆": "Zaktualizowano pamięć okna",
@@ -7875,8 +7875,48 @@
       "Grupa: ${1}"
     ],
     [
+      "${X} 个窗口已暂停待人工审批（${X} 等）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} okien oczekuje na ręczne zatwierdzenie (${2} itd.) (potwierdź w panelu AI)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（${X}）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} okien oczekuje na ręczne zatwierdzenie (${2}) (potwierdź w panelu AI)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} okien oczekuje na ręczne zatwierdzenie (potwierdź w panelu AI)"
+    ],
+    [
+      "· 待审批 ${X}",
+      "· Do zatwierdzenia: ${1}"
+    ],
+    [
+      "，待审批 ${X}",
+      ", do zatwierdzenia: ${1}"
+    ],
+    [
+      "成功 ${X}，${X}",
+      "Sukces ${1}, ${2}"
+    ],
+    [
       "成功 ${X}${X}${X}",
       "Sukces ${1}${2}${3}"
+    ],
+    [
+      "成功 ${X}",
+      "Sukces ${1}"
+    ],
+    [
+      "待审批 ${X}",
+      "Do zatwierdzenia: ${1}"
+    ],
+    [
+      "失败 ${X}",
+      "nieudanych: ${1}"
+    ],
+    [
+      "跳过 ${X}",
+      "pominięto: ${1}"
     ],
     [
       "模版 ${X}",

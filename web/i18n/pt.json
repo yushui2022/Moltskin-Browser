@@ -2628,7 +2628,7 @@
     "已断开": "Desconectado",
     "已是最新版本": "Atualizado",
     "已暂停": "Pausado",
-    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Pausado aguardando aprovação manual para ação sensível (veja no painel Controle de IA à direita)",
+    "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）": "Pausado aguardando aprovação manual para ação sensível (veja no painel lateral de IA)",
     "已暂停自动回收": "Recolhimento automático pausado",
     "已更新检测结果": "Resultados da verificação atualizados",
     "已更新窗口记忆": "Memória da janela atualizada",
@@ -7875,8 +7875,48 @@
       "Grupo: ${1}"
     ],
     [
+      "${X} 个窗口已暂停待人工审批（${X} 等）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} janela(s) aguardando aprovação manual (${2}, etc.) (confirme no painel de IA)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（${X}）（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} janela(s) aguardando aprovação manual (${2}) (confirme no painel de IA)"
+    ],
+    [
+      "${X} 个窗口已暂停待人工审批（高敏操作需在右侧 AI 中控人工确认）",
+      "${1} janela(s) aguardando aprovação manual (confirme no painel de IA)"
+    ],
+    [
+      "· 待审批 ${X}",
+      "· Aguardando aprovação: ${1}"
+    ],
+    [
+      "，待审批 ${X}",
+      ", aguardando aprovação: ${1}"
+    ],
+    [
+      "成功 ${X}，${X}",
+      "Sucesso ${1}, ${2}"
+    ],
+    [
       "成功 ${X}${X}${X}",
       "Sucesso ${1}${2}${3}"
+    ],
+    [
+      "成功 ${X}",
+      "Sucesso ${1}"
+    ],
+    [
+      "待审批 ${X}",
+      "Aguardando aprovação: ${1}"
+    ],
+    [
+      "失败 ${X}",
+      "com falha: ${1}"
+    ],
+    [
+      "跳过 ${X}",
+      "ignorados: ${1}"
     ],
     [
       "模版 ${X}",
