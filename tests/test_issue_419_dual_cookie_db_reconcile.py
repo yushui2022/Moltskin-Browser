@@ -183,6 +183,7 @@ def test_reconcile_does_not_unlink_portable_snapshot_when_sqlite_only_has_sessio
     assert [c["value"] for c in cookies._read_portable_chromium_cookies(pdir, strict=True)] == ["keep_me_alive"]
 
     # 2. Completely empty SQLite DB whose mtime is OLDER than portable snapshot -> must NOT delete snapshot.
+    db_path.unlink()
     _write_cookie_db(db_path, aes_key, [])
     os.utime(snap_path, (now_ts + 20.0, now_ts + 20.0))
     os.utime(db_path, (now_ts + 15.0, now_ts + 15.0))
