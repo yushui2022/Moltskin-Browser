@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
+import time
 
 from fastapi.testclient import TestClient
 
@@ -194,3 +196,210 @@ def test_bounded_turn_lock_returns_session_busy(data_dir, monkeypatch):
     finally:
         sess.turn_lock = threading.Lock()
         _ = orig_acquire
+
+
+def test_stalled_llm_stream_aborts_promptly_so_next_turn_never_hits_session_busy(data_dir, monkeypatch):
+    """Issue #467: a turn blocked in httpx waiting on slow reasoning must abort promptly on a new turn."""
+    db.init_db()
+    monkeypatch.setattr(agent, "maybe_schedule_post_turn_sop_distill", lambda *a, **kw: None)
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+    port = srv.getsockname()[1]
+
+    req1_arrived = threading.Event()
+    stop_srv = threading.Event()
+
+    def _serve_conn(conn: socket.socket, idx: int) -> None:
+        try:
+            conn.settimeout(2.0)
+            try:
+                conn.recv(8192)
+            except OSError:
+                pass
+            if idx == 0:
+                req1_arrived.set()
+                # Stall before sending headers (simulates high-reasoning thinking stall).
+                stop_srv.wait(15.0)
+            else:
+                body = (
+                    b'data: {"choices":[{"delta":{"content":"\xe7\xaa\x97\xe5\x8f\xa3\xe5\xb7\xb2\xe6\x89\x93\xe5\xbc\x80"}}]}\n\n'
+                    b"data: [DONE]\n\n"
+                )
+                resp = (
+                    b"HTTP/1.1 200 OK\r\n"
+                    b"Content-Type: text/event-stream\r\n"
+                    b"Connection: close\r\n"
+                    + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                    + body
+                )
+                conn.sendall(resp)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _accept_loop() -> None:
+        idx = 0
+        srv.settimeout(0.2)
+        while not stop_srv.is_set():
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=_serve_conn, args=(conn, idx), daemon=True).start()
+            idx += 1
+
+    threading.Thread(target=_accept_loop, daemon=True).start()
+
+    try:
+        agent.update_agent_config({
+            "provider": "custom",
+            "base_url": f"http://127.0.0.1:{port}/v1",
+            "model": "mock-reasoner",
+            "api_key": "sk-local-test",
+            "protocol": "openai",
+        })
+        orch = agent.AgentOrchestrator()
+
+        turn1_evts: list[dict] = []
+        turn1_done = threading.Event()
+
+        def _run_turn1() -> None:
+            try:
+                for frame in orch.stream_user_turn(session_id="sess_stall_467", user_message="first turn"):
+                    if frame.startswith("data:"):
+                        turn1_evts.append(json.loads(frame.removeprefix("data:")))
+            finally:
+                turn1_done.set()
+
+        t1 = threading.Thread(target=_run_turn1, daemon=True)
+        t1.start()
+        assert req1_arrived.wait(5.0), "turn 1 never reached mock LLM server"
+
+        t0 = time.monotonic()
+        turn2_evts = [
+            json.loads(frame.removeprefix("data:"))
+            for frame in orch.stream_user_turn(session_id="sess_stall_467", user_message="你开好几个窗口我看看")
+            if frame.startswith("data:")
+        ]
+        elapsed = time.monotonic() - t0
+
+        assert elapsed < 2.5, f"turn 2 took too long ({elapsed:.2f}s); old LLM stream did not abort promptly"
+        assert not any(e.get("code") == "SESSION_BUSY" for e in turn2_evts), turn2_evts
+        assert "".join(e.get("delta", "") for e in turn2_evts if e.get("type") == "text") == "窗口已打开"
+        assert turn2_evts[-1]["type"] == "done"
+        assert turn1_done.wait(2.0), "turn 1 thread did not exit promptly after cancellation"
+    finally:
+        stop_srv.set()
+        try:
+            srv.close()
+        except OSError:
+            pass
+
+
+def test_stalled_mid_stream_openai_and_anthropic_cancel_promptly(data_dir, monkeypatch):
+    """Issue #467: mid-stream SSE stalls on both OpenAI and Anthropic protocols abort cleanly on cancel_event."""
+    from moltskin.services.core import agent_stream
+
+    db.init_db()
+    for proto, sse_chunk in (
+        ("openai", b'data: {"choices":[{"delta":{"reasoning_content":"thinking..."}}]}\n\n'),
+        ("anthropic", b'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"thinking..."}}\n\n'),
+    ):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(2)
+        port = srv.getsockname()[1]
+        stop_srv = threading.Event()
+
+        def _server(s=srv, chunk=sse_chunk, ev=stop_srv) -> None:
+            conn = None
+            try:
+                conn, _ = s.accept()
+                conn.recv(8192)
+                conn.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    + f"{len(chunk):x}\r\n".encode()
+                    + chunk
+                    + b"\r\n"
+                )
+                ev.wait(15.0)
+            except OSError:
+                pass
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                try:
+                    s.close()
+                except OSError:
+                    pass
+
+        threading.Thread(target=_server, daemon=True).start()
+        try:
+            monkeypatch.setattr(
+                agent_stream,
+                "resolve_model_target",
+                lambda *a, p=proto, pt=port, **kw: {
+                    "provider": "custom",
+                    "provider_name": "Mock",
+                    "protocol": p,
+                    "base_url": f"http://127.0.0.1:{pt}/v1",
+                    "model": "mock-m",
+                    "api_key": "sk-test",
+                },
+            )
+            cancel_ev = threading.Event()
+            seen = []
+            t0 = time.monotonic()
+            raised = None
+            try:
+                for ev in agent_stream.stream_deepseek_completion(
+                    [{"role": "user", "content": "hi"}],
+                    model="mock-m",
+                    api_key="sk-test",
+                    cancel_event=cancel_ev,
+                ):
+                    seen.append(ev)
+                    # Trigger cancel as soon as first reasoning delta arrives; server now stalls for 15s
+                    threading.Timer(0.05, cancel_ev.set).start()
+            except agent.AgentError as exc:
+                raised = str(exc)
+            elapsed = time.monotonic() - t0
+            assert seen and seen[0]["type"] == "reasoning"
+            assert raised == "已手动停止当前 Agent 任务", f"[{proto}] unexpected error: {raised}"
+            assert elapsed < 1.5, f"[{proto}] mid-stream cancel took {elapsed:.2f}s"
+        finally:
+            stop_srv.set()
+
+
+def test_browser_cli_sleep_step_honors_cancel_event_immediately():
+    """Issue #467: batch sleep step must wake up immediately when cancel_event is set."""
+    from moltskin._browser_cli.runner import execute_steps
+
+    class _DummySession:
+        active_target_id = "tab_1"
+
+    cancel_ev = threading.Event()
+    threading.Timer(0.12, cancel_ev.set).start()
+    t0 = time.monotonic()
+    res = execute_steps(
+        _DummySession(),  # type: ignore[arg-type]
+        [{"action": "sleep", "seconds": 5.0}],
+        cancel_event=cancel_ev,
+        return_on_error=True,
+    )
+    elapsed = time.monotonic() - t0
+    assert res["ok"] is False and res["cancelled"] is True
+    assert elapsed < 1.0, f"sleep step did not honor cancel_event ({elapsed:.2f}s)"

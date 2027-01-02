@@ -258,7 +258,23 @@ def execute_steps(
                 results.append({"step": idx, "action": action, "ok": True, "target_id": session.active_target_id})
             elif action == "sleep":
                 secs = max(0.0, min(5.0, float(step.get("seconds", 0.5))))
-                time.sleep(secs)
+                wait_fn = getattr(cancel_event, "wait", None) if cancel_event is not None else None
+                if callable(wait_fn):
+                    if wait_fn(secs):
+                        if return_on_error:
+                            return {
+                                "ok": False,
+                                "cancelled": True,
+                                "failed_step": idx,
+                                "steps_executed": len(results),
+                                "active_target_id": session.active_target_id,
+                                "results": results,
+                                "last_snapshot": last_snapshot,
+                                "error": "Batch cancelled by user.",
+                            }
+                        raise BrowserCLIError("CANCELLED", "Batch cancelled by user.", transient=False)
+                else:
+                    time.sleep(secs)
                 results.append({"step": idx, "action": action, "seconds": secs})
         except Exception as exc:  # noqa: BLE001
             if return_on_error:
