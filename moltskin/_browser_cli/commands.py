@@ -26,9 +26,11 @@ from .profiles import (
     _call_social_calendar,
     _compute_serial_map,
     _filter_profile_summaries,
+    _format_flows_table,
     _format_profile_summary,
     _format_social_calendar_table,
     _list_all_full_profiles,
+    _parse_steps_json,
     _read_text_arg,
     _resolve_profile_id,
     _resolve_profile_ids,
@@ -473,6 +475,145 @@ def _cmd_social(args: argparse.Namespace) -> int:
         raise ValueError(f"Unsupported social subcommand: {action}")
 
 
+def _resolve_default_or_profile_id(client: MoltskinClient, profile_ref: str) -> str:
+    ref = str(profile_ref or "").strip()
+    if ref:
+        return _resolve_profile_id(client, ref)
+    st = client.get_default_browser()
+    prof = st.get("profile") if isinstance(st, dict) else None
+    if isinstance(prof, dict) and prof.get("id"):
+        if not st.get("running"):
+            client.launch_default_browser()
+        return str(prof["id"])
+    launched = client.launch_default_browser()
+    prof2 = launched.get("profile") if isinstance(launched, dict) else None
+    if isinstance(prof2, dict) and prof2.get("id"):
+        return str(prof2["id"])
+    raise ValueError("Provide --profile <name|id|#seq> or enable the Default Main Browser.")
+
+
+def _cmd_flow(args: argparse.Namespace) -> int:
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    action = args.flow_action
+    with _facade_attr("MoltskinClient", MoltskinClient)(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        if action == "list":
+            rows = client.list_schedules()
+            if not args.all:
+                rows = [r for r in rows if isinstance(r, dict) and r.get("action") == "custom_flow"]
+            if args.format == "table":
+                print(_format_flows_table(rows))
+            else:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "create":
+            steps = _parse_steps_json(args.steps, args.file)
+            pids = _resolve_profile_ids(client, args.profiles) if args.profiles else []
+            run_times = [t.strip() for t in str(args.run_times or "").replace("，", ",").split(",") if t.strip()]
+            mode = str(args.mode or "").strip()
+            if not mode:
+                if args.at:
+                    mode = "once"
+                elif run_times:
+                    mode = "multi_time"
+                elif args.interval is not None:
+                    mode = "interval"
+                elif args.time is not None:
+                    mode = "daily"
+                else:
+                    mode = "manual"
+            task_config: dict[str, Any] = {
+                "steps": steps,
+                "ai_fallback": bool(args.ai_fallback),
+            }
+            if args.at:
+                task_config["run_at"] = args.at
+            if run_times:
+                task_config["run_times"] = run_times
+            if args.post_action:
+                task_config["post_action"] = args.post_action
+            created = client.create_schedule(
+                args.name,
+                action="custom_flow",
+                time_of_day=args.time or "09:00",
+                target_type="ids",
+                target_ids=pids,
+                mode=mode,
+                interval_minutes=args.interval if args.interval is not None else 60,
+                task_config=task_config,
+            )
+            if args.run_now:
+                run_res = client.run_schedule(created["id"], profile_ids=pids or None)
+                print(json.dumps({"schedule": created, "run": run_res}, ensure_ascii=False, indent=2))
+            else:
+                print(json.dumps(created, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "dry-run":
+            pid = _resolve_default_or_profile_id(client, args.profile)
+            eff_ai = bool(args.ai_fallback)
+            if args.id:
+                rows = client.list_schedules()
+                match = next((r for r in rows if isinstance(r, dict) and r.get("id") == args.id), None)
+                if match is None:
+                    raise ValueError(f"Flow schedule '{args.id}' not found.")
+                tcfg = match.get("task_config") if isinstance(match.get("task_config"), dict) else {}
+                steps = tcfg.get("steps")
+                if not isinstance(steps, list) or not steps:
+                    raise ValueError(f"Schedule '{args.id}' does not contain structured flow steps.")
+                if not args.ai_fallback and "ai_fallback" in tcfg:
+                    eff_ai = bool(tcfg.get("ai_fallback"))
+            else:
+                steps = _parse_steps_json(args.steps, args.file)
+            res = client.dry_run_flow(pid, steps, ai_fallback=eff_ai)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "run":
+            pids = _resolve_profile_ids(client, args.profiles) if args.profiles else None
+            res = client.run_schedule(args.schedule_id, profile_ids=pids)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "delete":
+            res = client.delete_schedule(args.schedule_id)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "record":
+            rec_op = args.record_action
+            if rec_op == "start":
+                pid = _resolve_default_or_profile_id(client, args.profile)
+                res = client.start_flow_recording(pid)
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if rec_op == "status":
+                res = client.flow_recording_status()
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if rec_op == "stop":
+                rec = client.stop_flow_recording()
+                if args.save_name:
+                    rec_steps = rec.get("steps") if isinstance(rec, dict) else []
+                    if not isinstance(rec_steps, list) or not rec_steps:
+                        raise ValueError("Recording stopped with 0 steps; nothing saved.")
+                    pids = _resolve_profile_ids(client, args.profiles) if args.profiles else []
+                    saved = client.create_schedule(
+                        args.save_name,
+                        action="custom_flow",
+                        mode="manual",
+                        target_type="ids",
+                        target_ids=pids,
+                        task_config={"steps": rec_steps, "ai_fallback": bool(args.ai_fallback)},
+                    )
+                    print(json.dumps({"recording": rec, "schedule": saved}, ensure_ascii=False, indent=2))
+                else:
+                    print(json.dumps(rec, ensure_ascii=False, indent=2))
+                return 0
+
+        raise ValueError(f"Unsupported flow subcommand: {action}")
+
+
 def _scopes_for_mcp_toolset(toolset: str) -> list[str]:
     mode = _normalize_mcp_toolset(toolset, default="safe")
     if mode == "full":
@@ -806,6 +947,75 @@ def main(argv: list[str] | None = None) -> int:
 
     p_s_resume = social_sub.add_parser("resume", help="Resume emergency-paused Social Calendar tasks")
     p_s_resume.set_defaults(func=_cmd_social)
+
+    p_flow = sub.add_parser("flow", help="Lightweight RPA flows (0-token replay + AI fallback): list, create, dry-run, run, record & delete")
+    flow_sub = p_flow.add_subparsers(dest="flow_action", required=True)
+
+    p_f_list = flow_sub.add_parser("list", help="List saved RPA flows (pass --all to include all schedule types)")
+    p_f_list.add_argument("--all", action="store_true", help="Include non-RPA schedule actions")
+    p_f_list.add_argument("--format", "-f", choices=("json", "table"), default="json", help="Output format (default json)")
+    p_f_list.set_defaults(func=_cmd_flow)
+
+    p_f_create = flow_sub.add_parser("create", help="Create a manual or scheduled RPA flow from JSON steps")
+    p_f_create.add_argument("--name", required=True, help="Flow task name")
+    p_f_create.add_argument("--steps", default=None, help="JSON array of step objects (navigate/click/fill/press/wait/scroll/extract)")
+    p_f_create.add_argument("--file", "-f", default="", help="Read steps JSON from file (use '-' for stdin)")
+    p_f_create.add_argument(
+        "--profiles",
+        "--profile",
+        "-p",
+        dest="profiles",
+        action="append",
+        default=[],
+        help="Target profile names, IDs, or #seq (repeatable or comma-separated)",
+    )
+    p_f_create.add_argument("--mode", choices=("manual", "daily", "multi_time", "interval", "once"), default="", help="Trigger mode (default manual unless schedule timing flags are set)")
+    p_f_create.add_argument("--time", default=None, help="Daily trigger time HH:MM")
+    p_f_create.add_argument("--run-times", default="", help="Comma-separated HH:MM times for multi_time")
+    p_f_create.add_argument("--interval", type=int, default=None, help="Repeat interval in minutes (1-1440)")
+    p_f_create.add_argument("--at", default="", help="One-shot trigger time YYYY-MM-DDTHH:MM")
+    p_f_create.add_argument("--ai-fallback", action="store_true", help="Enable Side Agent self-healing only when a deterministic step fails")
+    p_f_create.add_argument("--post-action", choices=("hibernate", "keep", "stop"), default="", help="Window cleanup after execution")
+    p_f_create.add_argument("--run-now", action="store_true", help="Run the flow immediately after creating it")
+    p_f_create.set_defaults(func=_cmd_flow)
+
+    p_f_dry = flow_sub.add_parser("dry-run", help="Live-test flow steps on a single window and print per-step trace")
+    p_f_dry.add_argument("--profile", "-p", default="", help="Target profile name, ID, or #seq (omit for Default Main Browser)")
+    p_f_dry.add_argument("--id", default="", help="Dry-run an existing saved flow schedule ID")
+    p_f_dry.add_argument("--steps", default=None, help="Inline JSON array of step objects")
+    p_f_dry.add_argument("--file", "-f", default="", help="Read steps JSON from file ('-' for stdin)")
+    p_f_dry.add_argument("--ai-fallback", action="store_true", help="Enable AI fallback during dry-run")
+    p_f_dry.set_defaults(func=_cmd_flow)
+
+    p_f_run = flow_sub.add_parser("run", help="Run a saved RPA flow immediately (optionally overriding target profiles)")
+    p_f_run.add_argument("schedule_id", help="Flow schedule ID (sch_...)")
+    p_f_run.add_argument(
+        "--profiles",
+        "--profile",
+        "-p",
+        dest="profiles",
+        action="append",
+        default=[],
+        help="Optional target profile names, IDs, or #seq overriding the flow's saved targets",
+    )
+    p_f_run.set_defaults(func=_cmd_flow)
+
+    p_f_del = flow_sub.add_parser("delete", help="Delete a saved RPA flow schedule")
+    p_f_del.add_argument("schedule_id", help="Flow schedule ID (sch_...)")
+    p_f_del.set_defaults(func=_cmd_flow)
+
+    p_f_rec = flow_sub.add_parser("record", help="Control stealth isolated-world recording on an open browser window")
+    rec_sub = p_f_rec.add_subparsers(dest="record_action", required=True)
+    p_f_rec_start = rec_sub.add_parser("start", help="Start recording clicks, inputs, keys and navigation in an open window")
+    p_f_rec_start.add_argument("--profile", "-p", default="", help="Open profile name, ID, or #seq (omit for Default Main Browser)")
+    p_f_rec_start.set_defaults(func=_cmd_flow)
+    p_f_rec_status = rec_sub.add_parser("status", help="Inspect current recording status and captured steps")
+    p_f_rec_status.set_defaults(func=_cmd_flow)
+    p_f_rec_stop = rec_sub.add_parser("stop", help="Stop recording and print captured steps (optionally saving as a manual flow)")
+    p_f_rec_stop.add_argument("--save-name", default="", help="Save recorded steps immediately as a reusable manual RPA flow")
+    p_f_rec_stop.add_argument("--profiles", "--profile", "-p", dest="profiles", action="append", default=[], help="Optional target profiles when saving")
+    p_f_rec_stop.add_argument("--ai-fallback", action="store_true", help="Enable AI fallback when saving")
+    p_f_rec_stop.set_defaults(func=_cmd_flow)
 
     p_skill = sub.add_parser("skill", help="Print the live version-matched AI agent usage guide")
     p_skill.set_defaults(func=_cmd_skill)

@@ -53,8 +53,9 @@ Common `moltskin launch` options also include `--language <tag>`, `--timezone <I
 | `moltskin-browser broadcast <navigate\|paste_same\|paste_unique\|scroll> [--profiles <refs>]` | Synchronize navigation, per-window unique captions, or scrolling across multiple open windows (multi-tab aware) | `~0.4–2.5 s` |
 | `moltskin-browser arrange [--layout grid\|horizontal\|cascade] [--profiles <refs>]` | Tile or cascade open browser windows on screen | `~80 ms` |
 | `moltskin-browser social <stage\|schedule\|fanout\|batch\|list\|run\|pause\|resume\|delete>` | Stage local media and schedule or stagger-fanout posts in the Social Operations Calendar | `~40–300 ms` |
+| `moltskin-browser flow <list\|create\|dry-run\|run\|record\|delete>` | Create, live dry-run, stealth-record, and batch-replay 0-token lightweight RPA flows (with optional `--ai-fallback`) | `~40 ms–5 s` |
 | `moltskin-browser install-skills [--with-mcp] [--toolset core\|full]` | Install `~/.local/bin/moltskin-browser`, configure user `PATH`, and register Skill + MCP across coding agents | `~50 ms` |
-| `moltskin-browser install-mcp` / `moltskin-browser help [topic]` | Configure standalone MCP server entries or print the heredoc batch helper API (`profiles\|tabs\|inspect\|interact\|social\|util`) | `~20 ms` |
+| `moltskin-browser install-mcp` / `moltskin-browser help [topic]` | Configure standalone MCP server entries or print the heredoc batch helper API (`profiles\|tabs\|inspect\|interact\|social\|flow\|util`) | `~20 ms` |
 
 **Common output formats (`site` commands)**:
 - `--format json` (default): structured JSON for compact AI token usage;

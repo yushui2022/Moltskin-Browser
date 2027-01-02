@@ -747,12 +747,12 @@ claude mcp add moltskin -- /path/to/Moltskin/.venv/bin/python /path/to/Moltskin/
 
 Supports `--toolset safe|core|full` (`safe`: 29 least-privilege page-control tools; `core`: 32 tools; `full`: all built-in tools + enabled plugin MCP tools), `--transport stdio|streamable-http|sse`, and `--auto-start`.
 
-75 tools exposed:
+76 tools exposed:
 - **Profiles & Fingerprints**: `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `trash_profile`, `batch_profiles`, `launch_profile`, `stop_profile`, `profile_status`, `verify_profile`, `run_self_test`, `reset_fingerprint`, `engine_info`, `get_cdp_endpoint`, `default_browser_status`, `launch_default_browser`, `focus_default_browser`
 - **Smart Proxy & Network**: `parse_proxy_text`, `test_proxy`, `get_direct_ip`, `assign_profile_proxy`, `align_profile_proxy`, `list_proxies`, `create_proxy`, `check_proxy`
 - **Stealth & Humanized Page Control**: `list_pages`, `new_page`, `open_or_reuse_tab`, `activate_page`, `close_page`, `navigate_page`, `navigate_history`, `wait_for_page`, `snapshot_page` (compact `@N` digest default), `run_browser_steps`, `move_mouse`, `click_page`, `hover_page`, `drag_page`, `scroll_page`, `fill_page`, `press_key`, `handle_dialog`, `upload_file_to_page`, `download_click` (supports `stage_to_media_vault=True`), `capture_network_json`, `evaluate_page`, `screenshot_page` (returns native MCP `Image` content)
 - **Social Media, Calendar, Synchronizer & Warm-Up**: `get_profile_totp`, `autofill_profile_login`, `paste_as_human`, `arrange_windows`, `broadcast_windows`, `warmup_profile`, `manage_bookmarks`, `stage_social_media`, `schedule_social_post`, `fanout_social_post`, `batch_schedule_social_posts`, `list_social_calendar`, `run_social_calendar_task`
-- **Cookies, Sync, Extensions & Schedules**: `get_cookies`, `set_cookies`, `copy_cookies`, `sync_profile_state`, `list_extensions`, `set_profile_extensions`, `list_schedules`, `create_schedule`, `update_schedule`, `delete_schedule`, `run_schedule`, `list_activity_logs`, `list_groups`, `create_group`, `list_tags`, `stats`
+- **Cookies, Sync, Extensions & Schedules**: `get_cookies`, `set_cookies`, `copy_cookies`, `sync_profile_state`, `list_extensions`, `set_profile_extensions`, `list_schedules`, `create_schedule`, `update_schedule`, `delete_schedule`, `run_schedule`, `dry_run_flow`, `list_activity_logs`, `list_groups`, `create_group`, `list_tags`, `stats`
 - **Dynamic Plugin MCP Tools (`--toolset full`)**: `ai_accounts` (`ai_accounts_list`, `ai_accounts_refresh_quotas`, `ai_accounts_smart_switch`, `ai_accounts_cooldown`), `social` (`social_analytics_summary`, `social_list_warmup_plans`), `ai_web` (`ai_web_dashboard`, `ai_web_check_window`), `ecommerce` (`ecommerce_dashboard`, `ecommerce_preflight_store`), `scraper` (`scraper_dashboard`, `scraper_site_cli_directory`, `scraper_run_site_cli`).
 
 ## Python SDK

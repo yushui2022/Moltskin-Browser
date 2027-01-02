@@ -48,8 +48,9 @@
 | `moltskin-browser broadcast <navigate\|paste_same\|paste_unique\|scroll> [--profiles <窗口列表>]` | 多窗口同步跳转、按窗口差异化拟人输入或同步滚动（支持多标签页自动寻址） | `~0.4–2.5 s` |
 | `moltskin-browser arrange [--layout grid\|horizontal\|cascade] [--profiles <窗口列表>]` | 将运行中浏览器窗口按网格、横排或层叠自动排布 | `~80 ms` |
 | `moltskin-browser social <stage\|schedule\|fanout\|batch\|list\|run\|pause\|resume\|delete>` | 社媒日历媒体入库、单窗定时发帖、多窗错峰群发（`fanout`）与紧急暂停/恢复 | `~40–300 ms` |
+| `moltskin-browser flow <list\|create\|dry-run\|run\|record\|delete>` | 轻量 RPA 多步动作流：查看、创建定时/手动流程、单窗试跑、无痕录制与多窗批量执行（支持 `--ai-fallback`） | `~40 ms–5 s` |
 | `moltskin-browser install-skills [--with-mcp] [--toolset core\|full]` | 一键安装 `~/.local/bin/moltskin-browser`、配置用户 `PATH`，并向各大 Agent 注册 Skill + MCP | `~50 ms` |
-| `moltskin-browser install-mcp` / `moltskin-browser help [模块]` | 单独写入 MCP 配置或打印批处理脚本 API 速查（`profiles\|tabs\|inspect\|interact\|social\|util`） | `~20 ms` |
+| `moltskin-browser install-mcp` / `moltskin-browser help [模块]` | 单独写入 MCP 配置或打印批处理脚本 API 速查（`profiles\|tabs\|inspect\|interact\|social\|flow\|util`） | `~20 ms` |
 
 **通用输出格式参数（`site` 命令）**：
 - `--format json`（默认）：结构化 JSON，最省 AI Token；

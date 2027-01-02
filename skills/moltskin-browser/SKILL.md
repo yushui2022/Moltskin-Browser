@@ -178,6 +178,30 @@ moltskin-browser social run <task_id>
 moltskin-browser social pause && moltskin-browser social resume
 ```
 
+## Lightweight RPA Flows (`flow` — 0-Token Replay + AI Fallback)
+
+Build, live dry-run, save (manual or scheduled), and batch-replay deterministic multi-step flows (`navigate` / `click` / `fill` / `press` / `wait` / `scroll` / `extract`, with optional per-step `"optional": true` popup skip and `--ai-fallback` self-healing that spends 0 tokens on normal runs):
+
+```bash
+# Dry-run steps on one window (omit --profile for Default Main Browser) and inspect per-step trace
+moltskin-browser flow dry-run --profile "xhs-01" --steps '[{"type":"navigate","url":"https://example.com"},{"type":"click","text":"Sign in","optional":true},{"type":"extract","selector":"h1"}]'
+
+# Save as a reusable manual RPA template or daily schedule (pass --run-now to execute immediately)
+moltskin-browser flow create --name "Daily Check-in" --profiles "xhs-01,xhs-02" --time 09:30 --ai-fallback --file steps.json
+moltskin-browser flow list --format table
+
+# Replay a saved flow immediately across arbitrary target windows (or delete it)
+moltskin-browser flow run sch_xxx --profiles "xhs-01,xhs-02"
+moltskin-browser flow delete sch_xxx
+
+# Stealth isolated-world recording on an open window (optional --save-name saves directly as a manual flow)
+moltskin-browser flow record start --profile "xhs-01"
+moltskin-browser flow record status
+moltskin-browser flow record stop --save-name "Recorded Checkout"
+```
+
+Also callable inside `moltskin-browser run` heredocs (`list_flows()`, `create_flow(...)`, `dry_run_flow(...)`, `run_flow(...)` — see `moltskin-browser help flow`) and via MCP `--toolset full` (`create_schedule(action="custom_flow", steps=...)`, `dry_run_flow`, `run_schedule(schedule_id, profile_ids=...)`).
+
 ## Core Rules
 
 1. **Batch steps in one heredoc** — combine `open_or_reuse_tab`, `snapshot_text`, `click`, `fill`, `wait_for`, and `js` in one invocation to save tokens and round-trips.

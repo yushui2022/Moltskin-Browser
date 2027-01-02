@@ -89,6 +89,31 @@ _SCHEDULE_RETRY_PARAMETERS = {
         "description": "可选：自动重试间隔分钟数（1–1440，默认 5）",
     },
 }
+_FLOW_STEPS_SCHEMA = {
+    "type": "array",
+    "maxItems": 30,
+    "description": "action=custom_flow 时的有序轻量 RPA 动作步骤列表（最多 30 步），正常按 0 Token 确定性执行。",
+    "items": {
+        "type": "object",
+        "properties": {
+            "type": {
+                "type": "string",
+                "enum": ["navigate", "click", "fill", "press", "wait", "scroll", "extract"],
+                "description": "步骤动作类型",
+            },
+            "url": {"type": "string", "description": "navigate 目标网址（http/https）"},
+            "selector": {"type": "string", "description": "元素 CSS / Shadow 选择器（支持 >>> 穿透）"},
+            "text": {"type": "string", "description": "按钮/链接可见文字（click 兜底定位或无选择器时直接按文字点）"},
+            "value": {"type": "string", "description": "fill 输入内容"},
+            "key": {"type": "string", "description": "press 按键名，如 Enter / Escape / Tab"},
+            "seconds": {"type": "number", "description": "wait 等待秒数（0.1–30）"},
+            "delta_y": {"type": "number", "description": "scroll 纵向滚动像素（默认 600）"},
+            "optional": {"type": "boolean", "description": "设为 true 时元素不存在自动跳过不报错（适合偶发弹窗）"},
+            "label": {"type": "string", "description": "可选步骤备注"},
+        },
+        "required": ["type"],
+    },
+}
 
 AGENT_TOOLS: list[dict[str, Any]] = [
     {
@@ -849,15 +874,21 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "create_recurring_schedule",
-            "description": "在「定时任务」模块创建一条自动定时调度（支持每日/每日多时段/固定间隔/指定日期单次，以及可选的失败自动重试次数与间隔；可执行养号、AI 指令、启动、休眠、关闭或代理批量检测）。",
+            "description": "在「定时任务」模块创建一条自动定时调度或手动按需轻量 RPA 动作流（支持 daily/multi_time/interval/once/manual 触发与失败自动重试；可执行 custom_flow 多步 RPA、养号、AI 指令、启动、休眠、关闭或代理批量检测）。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "定时任务名称，如「每日早9点美区号养号」"},
-                    "action": {"type": "string", "enum": ["warmup", "ai_agent", "launch", "hibernate", "stop", "proxy_check"], "description": "执行动作类型"},
+                    "name": {"type": "string", "description": "定时任务名称，如「每日早9点自动签到」"},
+                    "action": {
+                        "type": "string",
+                        "enum": ["custom_flow", "warmup", "ai_agent", "launch", "hibernate", "stop", "proxy_check"],
+                        "description": "执行动作类型（custom_flow 为 0 Token 多步网页动作流 RPA）",
+                    },
                     **_SCHEDULE_TRIGGER_PARAMETERS,
                     "target_ids": {"type": "array", "items": {"type": "string"}, "description": "目标窗口 ID 列表（不填则作用于全部窗口）"},
                     "agent_prompt": {"type": "string", "description": "action=ai_agent 时让 AI 定时执行的自然语言指令"},
+                    "steps": _FLOW_STEPS_SCHEMA,
+                    "ai_fallback": {"type": "boolean", "description": "action=custom_flow 时开启 AI 异常救场：正常 0 Token，仅某步确定性失败时临时唤起 AI 救场"},
                     "post_action": _SCHEDULE_POST_ACTION_SCHEMA,
                     **_SCHEDULE_RETRY_PARAMETERS,
                 },
@@ -869,7 +900,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_schedules",
-            "description": "查看「定时任务」模块里的已有任务（返回 schedule_id、触发方式、目标窗口、是否启用、重试配置与待重试状态、下次与上次执行情况），并返回当前本机时间 now。修改、暂停、恢复或删除任务前先调用它获取 schedule_id。发帖排期请用 list_calendar_posts。",
+            "description": "查看「定时任务」模块里的已有任务与已保存 RPA 动作流（返回 schedule_id、触发方式、目标窗口、steps 摘要、是否启用、重试配置与待重试状态、下次与上次执行情况），并返回当前本机时间 now。修改、暂停、恢复、立即执行或删除前先调用它获取 schedule_id。发帖排期请用 list_calendar_posts。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -882,20 +913,39 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "manage_schedule",
-            "description": "管理「定时任务」模块里的已有任务：修改（update，只传要改的字段，含失败重试次数 retry_max_attempts 与重试间隔 retry_delay_minutes）、暂停（pause）、恢复（resume）或删除（delete）。已执行过的单次任务要再次执行，先 update 新的 run_at，再 resume。",
+            "description": "管理「定时任务」或已保存 RPA 动作流：修改（update，只传要改的字段，支持修改 steps/ai_fallback 与重试配置）、立即执行（run_now，可传 target_ids 临时覆盖目标窗口）、暂停（pause）、恢复（resume）或删除（delete）。已执行过的单次任务要再次执行，先 update 新的 run_at，再 resume。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["update", "pause", "resume", "delete"]},
+                    "action": {"type": "string", "enum": ["update", "run_now", "pause", "resume", "delete"]},
                     "schedule_id": {"type": "string", "description": "定时任务 ID（先调用 list_schedules 获取）"},
                     "name": {"type": "string", "description": "update 时新的任务名称"},
                     **_SCHEDULE_TRIGGER_PARAMETERS,
-                    "target_ids": {"type": "array", "items": {"type": "string"}, "description": "update 时新的目标窗口 ID 列表"},
+                    "target_ids": {"type": "array", "items": {"type": "string"}, "description": "update 时新的目标窗口 ID 列表，或 run_now 时临时覆盖本次要运行的窗口列表"},
                     "agent_prompt": {"type": "string", "description": "update 时新的 AI 指令"},
+                    "steps": _FLOW_STEPS_SCHEMA,
+                    "ai_fallback": {"type": "boolean", "description": "update 时开启或关闭 custom_flow 的 AI 异常救场"},
                     "post_action": _SCHEDULE_POST_ACTION_SCHEMA,
                     **_SCHEDULE_RETRY_PARAMETERS,
                 },
                 "required": ["action", "schedule_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "dry_run_flow",
+            "description": "在单个浏览器窗口实时试跑一条轻量 RPA 动作流（传入 steps 或已保存的 schedule_id），返回每一步的 ok/skipped/ai_fallback/failed 执行轨迹与耗时，便于保存或批量运行前验收。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string", "description": "用于单窗试跑的浏览器窗口 ID 或名称/#序号"},
+                    "steps": _FLOW_STEPS_SCHEMA,
+                    "schedule_id": {"type": "string", "description": "可选：直接试跑已保存的 custom_flow 定时任务 ID（与 steps 二选一）"},
+                    "ai_fallback": {"type": "boolean", "description": "试跑时是否启用 AI 异常救场（默认 false）"},
+                },
+                "required": ["profile_id"],
             },
         },
     },

@@ -125,9 +125,15 @@ API_SCHEMA: dict[str, dict[str, str]] = {
         "list_social_calendar(month='', profile='', status='all')": "List scheduled or completed Social Calendar tasks.",
         "run_social_calendar_task(task_id)": "Immediately execute a scheduled Social Calendar task inside a managed time-slice.",
     },
+    "flow": {
+        "list_flows()": "List saved lightweight RPA flows (`action='custom_flow'`).",
+        "create_flow(name, steps, profiles=None, mode='manual', time_of_day='09:00', run_times=None, run_at='', interval_minutes=60, ai_fallback=False, post_action='hibernate')": "Save a reusable 0-token multi-step RPA flow (manual or scheduled, optional AI fallback).",
+        "dry_run_flow(steps=None, profile='', schedule_id='', ai_fallback=False)": "Live-test RPA steps on a single window and return per-step status trace.",
+        "run_flow(schedule_id, profiles=None)": "Run a saved RPA flow immediately across its configured targets or explicit profiles.",
+    },
     "util": {
         "log(*args)": "Print structured message to stdout.",
-        "help(topic='')": "Print API reference (topics: profiles, tabs, inspect, interact, social, util).",
+        "help(topic='')": "Print API reference (topics: profiles, tabs, inspect, interact, social, flow, util).",
         "sleep(seconds)": "Pause briefly between steps.",
         "set_input_mode(mode)": "Set input mode: 'auto' (social/high-risk biometric, normal fast), 'fast', or 'human'.",
         "set_pace(enabled)": "Override randomized inter-action human pacing on/off.",

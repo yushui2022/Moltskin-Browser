@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from .. import db, proxy_checker, scheduler
+from .. import db, flow_engine, proxy_checker, scheduler
 from ..agent_providers import AgentError
 from .common import _is_cloud_llm_active, coerce_bool, coerce_int, resolve_profile_ref
 
@@ -379,6 +379,16 @@ def _schedule_fields_from_args(args: dict[str, Any], *, current_mode: str = "") 
         tcfg["post_action"] = post
     if "agent_prompt" in given:
         tcfg["agent_prompt"] = str(given["agent_prompt"])
+    if "steps" in given:
+        raw_steps = given["steps"]
+        if not isinstance(raw_steps, list):
+            raise AgentError("steps 必须是非空动作步骤列表")
+        try:
+            tcfg["steps"] = flow_engine.validate_flow_steps(raw_steps)
+        except ValueError as exc:
+            raise AgentError(str(exc)) from exc
+    if "ai_fallback" in args and args.get("ai_fallback") is not None:
+        tcfg["ai_fallback"] = coerce_bool(args["ai_fallback"], False)
     if "retry_max_attempts" in given:
         tcfg["retry_max_attempts"] = coerce_int(
             given["retry_max_attempts"], 0, min_val=0, max_val=scheduler.MAX_RETRY_ATTEMPTS
@@ -445,6 +455,11 @@ def _schedule_brief(sch: dict[str, Any]) -> dict[str, Any]:
         "last_run_at": sch["last_run_at"],
         "last_result": log_redaction.redact_log_text(str(last_res.get("summary") or "")),
     }
+    if sch["action"] == "custom_flow":
+        steps = cfg.get("steps") if isinstance(cfg.get("steps"), list) else []
+        out["steps_count"] = len(steps)
+        out["ai_fallback"] = bool(cfg.get("ai_fallback", False))
+        out["steps"] = log_redaction.redact_log_value(steps)
     if raw_errs:
         out["last_errors"] = [log_redaction.redact_log_text(str(e)) for e in raw_errs[:5]]
     if isinstance(rstate, dict) and rstate.get("next_at"):
@@ -492,13 +507,35 @@ def _tool_manage_schedule(args: dict[str, Any]) -> dict[str, Any]:
 
     act = str(args.get("action") or "").strip().lower()
     sid = str(args.get("schedule_id") or "").strip()
-    if act not in ("update", "pause", "resume", "delete"):
+    if act not in ("update", "run_now", "pause", "resume", "delete"):
         raise AgentError(f"不支持的定时任务操作：{act}")
     if not sid:
         raise AgentError("该操作需要提供 schedule_id（可先调用 list_schedules 查询）")
     current = next((r for r in sch_router.list_schedule_records() if r["id"] == sid), None)
     if current is None:
         raise AgentError("定时任务不存在（可先调用 list_schedules 查询）")
+
+    if act == "run_now":
+        override_ids: list[str] | None = None
+        if args.get("target_ids"):
+            raw_ids = args["target_ids"] if isinstance(args["target_ids"], list) else [args["target_ids"]]
+            override_ids = list(dict.fromkeys(resolve_profile_ref(x) for x in raw_ids if str(x or "").strip()))
+            if override_ids:
+                with db.session() as conn:
+                    marks = ",".join("?" for _ in override_ids)
+                    known = {str(r["id"]) for r in conn.execute(f"SELECT id FROM profiles WHERE id IN ({marks})", override_ids)}
+                missing = [x for x in override_ids if x not in known]
+                if missing:
+                    raise AgentError(f"找不到目标窗口：{'、'.join(missing)}（可先调用 list_profiles 查询）")
+        try:
+            res = scheduler.run_schedule(
+                {"id": sid, "version": current["version"]},
+                override_profile_ids=override_ids,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise _schedule_error(exc) from exc
+        summary = str((res or {}).get("summary") or f"已执行定时任务「{current['name']}」")
+        return {"result": res, "summary": summary, "preview_image": None, "card": None}
 
     if act == "update":
         fields = _schedule_fields_from_args(
@@ -611,6 +648,40 @@ def _tool_export_data_table(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _tool_dry_run_flow(args: dict[str, Any]) -> dict[str, Any]:
+    from ...routers import schedules as sch_router
+
+    raw_pid = str(args.get("profile_id") or "").strip()
+    if not raw_pid:
+        raise AgentError("请提供用于试跑的浏览器窗口 profile_id（可先调用 list_profiles 查询）")
+    pid = resolve_profile_ref(raw_pid)
+    steps = args.get("steps") if isinstance(args.get("steps"), list) else None
+    eff_ai_fallback = coerce_bool(args.get("ai_fallback"), False)
+    sid = str(args.get("schedule_id") or "").strip()
+    if not steps and sid:
+        current = next((r for r in sch_router.list_schedule_records() if r["id"] == sid), None)
+        if current is None:
+            raise AgentError(f"找不到定时任务 {sid}（可先调用 list_schedules 查询）")
+        tcfg = current.get("task_config") if isinstance(current.get("task_config"), dict) else {}
+        steps = tcfg.get("steps") if isinstance(tcfg.get("steps"), list) else None
+        if args.get("ai_fallback") is None and "ai_fallback" in tcfg:
+            eff_ai_fallback = bool(tcfg.get("ai_fallback"))
+    if not steps:
+        raise AgentError("请传入非空的 steps 步骤列表，或提供已保存的 custom_flow schedule_id")
+    try:
+        report = flow_engine.dry_run_flow(
+            pid,
+            steps,
+            permissions=scheduler.normalize_permissions(None, "custom_flow"),
+            ai_fallback=eff_ai_fallback,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _schedule_error(exc) from exc
+    ok_label = "通过" if report.get("ok") else "存在失败步骤"
+    summary = f"动作流单窗试跑{ok_label}：{report.get('summary') or ''}".strip("：")
+    return {"result": report, "summary": summary, "preview_image": None, "card": None}
+
+
 HANDLERS = {
     "list_calendar_posts": _tool_list_calendar_posts,
     "schedule_calendar_post": _tool_schedule_calendar_post,
@@ -621,6 +692,7 @@ HANDLERS = {
     "create_recurring_schedule": _tool_create_recurring_schedule,
     "list_schedules": _tool_list_schedules,
     "manage_schedule": _tool_manage_schedule,
+    "dry_run_flow": _tool_dry_run_flow,
     "read_activity_logs": _tool_read_activity_logs,
     "export_data_table": _tool_export_data_table,
 }

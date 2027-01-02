@@ -216,6 +216,8 @@ def _schedule_task_config(
     post_action: str,
     retry_max_attempts: int | None = None,
     retry_delay_minutes: int | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    ai_fallback: bool | None = None,
 ) -> dict[str, Any]:
     supplied: dict[str, Any] = {
         "run_at": run_at,
@@ -228,6 +230,10 @@ def _schedule_task_config(
         cfg["retry_max_attempts"] = int(retry_max_attempts)
     if retry_delay_minutes is not None:
         cfg["retry_delay_minutes"] = int(retry_delay_minutes)
+    if steps is not None:
+        cfg["steps"] = steps
+    if ai_fallback is not None:
+        cfg["ai_fallback"] = bool(ai_fallback)
     return cfg
 
 
@@ -247,12 +253,17 @@ def create_schedule(
     post_action: Literal["", "hibernate", "keep", "stop"] = "",
     retry_max_attempts: int | None = None,
     retry_delay_minutes: int | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    ai_fallback: bool | None = None,
 ) -> dict[str, Any]:
-    """Create a scheduled task.
+    """Create a scheduled task or reusable lightweight RPA flow (`action='custom_flow'`).
 
-    - `action`: launch|stop|hibernate|warmup|proxy_check|ai_agent (`ai_agent` needs `agent_prompt` and an admin token).
+    - `action`: launch|stop|hibernate|warmup|proxy_check|ai_agent|custom_flow (`ai_agent` needs `agent_prompt`;
+      `custom_flow` needs `steps`; both require an admin token).
     - `mode`: `daily` (`time_of_day`), `multi_time` (`run_times`, e.g. `["09:00", "21:00"]`), `interval`
-      (`interval_minutes`), or `once` (`run_at`, future local time `YYYY-MM-DDTHH:MM`).
+      (`interval_minutes`), `once` (`run_at`, future local time `YYYY-MM-DDTHH:MM`), or `manual` (on-demand RPA template).
+    - `steps`: ordered RPA steps for `action='custom_flow'`, each `{type: 'navigate'|'click'|'fill'|'press'|'wait'|'scroll'|'extract', url?, selector?, text?, value?, key?, seconds?, delta_y?, optional?, label?}`.
+    - `ai_fallback`: when True on `custom_flow`, runs 0-token deterministic steps first and invokes Side Agent only if a step fails.
     - `retry_max_attempts`: optional automatic retry count on failure (0-10; 0 disables retries).
     - `retry_delay_minutes`: optional retry interval in minutes (1-1440; default 5).
     - `target_type`: all|group|ids. External agents must use `ids`.
@@ -276,6 +287,8 @@ def create_schedule(
                 post_action,
                 retry_max_attempts=retry_max_attempts,
                 retry_delay_minutes=retry_delay_minutes,
+                steps=steps,
+                ai_fallback=ai_fallback,
             ),
         },
     )
@@ -297,11 +310,13 @@ def update_schedule(
     post_action: Literal["", "hibernate", "keep", "stop"] = "",
     retry_max_attempts: int | None = None,
     retry_delay_minutes: int | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    ai_fallback: bool | None = None,
 ) -> dict[str, Any]:
-    """Edit, pause (`enabled=False`) or resume (`enabled=True`) a scheduled task; omitted fields stay unchanged.
+    """Edit, pause (`enabled=False`) or resume (`enabled=True`) a scheduled task or RPA flow; omitted fields stay unchanged.
 
     To run a finished `once` task again, pass a new `run_at` together with `enabled=True`.
-    Pass `retry_max_attempts` (0-10) and `retry_delay_minutes` (1-1440) to configure automatic failure retries.
+    Pass `steps` / `ai_fallback` to update a `custom_flow` RPA task; pass `retry_max_attempts` (0-10) and `retry_delay_minutes` (1-1440) for automatic failure retries.
     """
     fields: dict[str, Any] = {
         "name": name,
@@ -316,6 +331,8 @@ def update_schedule(
             post_action,
             retry_max_attempts=retry_max_attempts,
             retry_delay_minutes=retry_delay_minutes,
+            steps=steps,
+            ai_fallback=ai_fallback,
         ),
     }
     payload = {k: v for k, v in fields.items() if v}
@@ -359,9 +376,46 @@ def delete_schedule(schedule_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def run_schedule(schedule_id: str) -> dict[str, Any]:
-    """Run a scheduled task immediately."""
-    return _mcp_facade_attr("_request", _request)("POST", f"/schedules/{schedule_id}/run")
+def run_schedule(schedule_id: str, profile_ids: list[str] | None = None) -> dict[str, Any]:
+    """Run a scheduled task or saved RPA flow immediately (optionally overriding target windows via `profile_ids`)."""
+    req = _mcp_facade_attr("_request", _request)
+    if profile_ids:
+        return req("POST", f"/schedules/{schedule_id}/run", json={"profile_ids": list(profile_ids)})
+    return req("POST", f"/schedules/{schedule_id}/run")
+
+
+@mcp.tool()
+def dry_run_flow(
+    profile_id: str = "",
+    steps: list[dict[str, Any]] | None = None,
+    schedule_id: str = "",
+    ai_fallback: bool = False,
+) -> dict[str, Any]:
+    """Live-test a lightweight RPA flow on one browser window and return a per-step execution trace.
+
+    Pass either `steps` directly or an existing `schedule_id` (`action='custom_flow'`).
+    Omit `profile_id` to target the Default Main Browser. Requires an admin token.
+    """
+    req = _mcp_facade_attr("_request", _request)
+    pid = _mcp_facade_attr("_resolve_profile_id", _resolve_profile_id)(profile_id, auto_launch=True)
+    eff_steps = steps
+    eff_ai_fallback = bool(ai_fallback)
+    if not eff_steps and schedule_id:
+        rows = req("GET", "/schedules")
+        match = next((r for r in (rows or []) if isinstance(r, dict) and r.get("id") == schedule_id), None)
+        if match is None:
+            raise ToolError(f"[SCHEDULE_NOT_FOUND] Flow schedule '{schedule_id}' was not found.")
+        tcfg = match.get("task_config") if isinstance(match.get("task_config"), dict) else {}
+        eff_steps = tcfg.get("steps") if isinstance(tcfg.get("steps"), list) else None
+        if not ai_fallback and "ai_fallback" in tcfg:
+            eff_ai_fallback = bool(tcfg.get("ai_fallback"))
+    if not isinstance(eff_steps, list) or not eff_steps:
+        raise ToolError("[INVALID_FLOW_STEPS] Provide non-empty `steps` or a `custom_flow` `schedule_id`.")
+    return req(
+        "POST",
+        "/schedules/flow/dry-run",
+        json={"profile_id": pid, "steps": eff_steps, "ai_fallback": eff_ai_fallback},
+    )
 
 
 @mcp.tool()

@@ -236,6 +236,72 @@ class _SessionSocialMixin:
     def run_social_calendar_task(self, task_id: str) -> dict[str, Any]:
         return _call_social_calendar(lambda: self.client.run_social_calendar_task(task_id))
 
+    def list_flows(self) -> list[dict[str, Any]]:
+        rows = self.client.list_schedules()
+        return [r for r in rows if isinstance(r, dict) and r.get("action") == "custom_flow"]
+
+    def create_flow(
+        self,
+        name: str,
+        steps: list[dict[str, Any]],
+        *,
+        profiles: list[str] | str | None = None,
+        mode: str = "manual",
+        time_of_day: str = "09:00",
+        run_times: list[str] | None = None,
+        run_at: str = "",
+        interval_minutes: int = 60,
+        ai_fallback: bool = False,
+        post_action: str = "hibernate",
+    ) -> dict[str, Any]:
+        raw_refs = [profiles] if isinstance(profiles, str) else list(profiles or [])
+        pids = _resolve_profile_ids(self.client, raw_refs) if raw_refs else []
+        tcfg: dict[str, Any] = {"steps": list(steps), "ai_fallback": bool(ai_fallback)}
+        if run_at:
+            tcfg["run_at"] = run_at
+        if run_times:
+            tcfg["run_times"] = list(run_times)
+        if post_action:
+            tcfg["post_action"] = post_action
+        return self.client.create_schedule(
+            name,
+            action="custom_flow",
+            time_of_day=time_of_day,
+            target_type="ids",
+            target_ids=pids,
+            mode=mode or "manual",
+            interval_minutes=interval_minutes,
+            task_config=tcfg,
+        )
+
+    def dry_run_flow(
+        self,
+        steps: list[dict[str, Any]] | None = None,
+        *,
+        profile: str = "",
+        schedule_id: str = "",
+        ai_fallback: bool = False,
+    ) -> dict[str, Any]:
+        pid = _resolve_profile_id(self.client, profile) if profile else self._require_profile()
+        eff_steps = steps
+        eff_ai = bool(ai_fallback)
+        if not eff_steps and schedule_id:
+            match = next((r for r in self.client.list_schedules() if isinstance(r, dict) and r.get("id") == schedule_id), None)
+            if match is None:
+                raise ValueError(f"Flow schedule '{schedule_id}' not found.")
+            tcfg = match.get("task_config") if isinstance(match.get("task_config"), dict) else {}
+            eff_steps = tcfg.get("steps")
+            if not ai_fallback and "ai_fallback" in tcfg:
+                eff_ai = bool(tcfg.get("ai_fallback"))
+        if not isinstance(eff_steps, list) or not eff_steps:
+            raise ValueError("Provide non-empty `steps` or a saved `schedule_id`.")
+        return self.client.dry_run_flow(pid, eff_steps, ai_fallback=eff_ai)
+
+    def run_flow(self, schedule_id: str, *, profiles: list[str] | str | None = None) -> dict[str, Any]:
+        raw_refs = [profiles] if isinstance(profiles, str) else list(profiles or [])
+        pids = _resolve_profile_ids(self.client, raw_refs) if raw_refs else None
+        return self.client.run_schedule(schedule_id, profile_ids=pids)
+
     def api_help(self, topic: str = "") -> str:
         text = format_api_help(topic)
         self.log(text)
@@ -296,6 +362,10 @@ class _SessionSocialMixin:
             "batch_schedule_social_posts": self.batch_schedule_social_posts,
             "list_social_calendar": self.list_social_calendar,
             "run_social_calendar_task": self.run_social_calendar_task,
+            "list_flows": self.list_flows,
+            "create_flow": self.create_flow,
+            "dry_run_flow": self.dry_run_flow,
+            "run_flow": self.run_flow,
             "log": self.log,
             "help": self.api_help,
             "sleep": time.sleep,

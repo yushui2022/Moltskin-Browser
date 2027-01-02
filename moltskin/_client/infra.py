@@ -80,7 +80,7 @@ class _InfraMixin:
         self._check_api_response(response)
         return response.json()["data"]
 
-    # Schedules ---------------------------------------------------------------
+    # Schedules & Lightweight RPA Flows ---------------------------------------
 
     def list_schedules(self) -> list[dict[str, Any]]:
         return self._request("GET", "/schedules")
@@ -93,25 +93,73 @@ class _InfraMixin:
         weekdays: list[int] | None = None,
         target_type: str = "all",
         target_ids: list[str] | None = None,
+        *,
+        mode: str = "daily",
+        interval_minutes: int = 60,
+        task_config: dict[str, Any] | None = None,
+        permissions: dict[str, Any] | None = None,
+        enabled: bool = True,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            "/schedules",
-            json={
-                "name": name,
-                "action": action,
-                "time_of_day": time_of_day,
-                "weekdays": weekdays or [1, 2, 3, 4, 5, 6, 7],
-                "target_type": target_type,
-                "target_ids": target_ids or [],
-            },
-        )
+        payload: dict[str, Any] = {
+            "name": name,
+            "action": action,
+            "mode": mode or "daily",
+            "interval_minutes": interval_minutes,
+            "time_of_day": time_of_day,
+            "weekdays": weekdays or [1, 2, 3, 4, 5, 6, 7],
+            "target_type": target_type,
+            "target_ids": target_ids or [],
+            "enabled": bool(enabled),
+        }
+        if task_config:
+            payload["task_config"] = task_config
+        if permissions is not None:
+            payload["permissions"] = permissions
+        return self._request("POST", "/schedules", json=payload)
 
-    def run_schedule(self, schedule_id: str) -> dict[str, Any]:
+    def update_schedule(self, schedule_id: str, **fields: Any) -> dict[str, Any]:
+        return self._request("PATCH", f"/schedules/{schedule_id}", json=fields)
+
+    def run_schedule(self, schedule_id: str, *, profile_ids: list[str] | None = None) -> dict[str, Any]:
+        if profile_ids:
+            return self._request("POST", f"/schedules/{schedule_id}/run", json={"profile_ids": list(profile_ids)})
         return self._request("POST", f"/schedules/{schedule_id}/run")
 
     def delete_schedule(self, schedule_id: str) -> dict[str, Any]:
         return self._request("DELETE", f"/schedules/{schedule_id}")
+
+    def dry_run_flow(
+        self,
+        profile_id: str,
+        steps: list[dict[str, Any]],
+        *,
+        ai_fallback: bool = False,
+        permissions: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "profile_id": profile_id,
+            "steps": list(steps),
+            "ai_fallback": bool(ai_fallback),
+        }
+        if permissions is not None:
+            payload["permissions"] = permissions
+        return self._request("POST", "/schedules/flow/dry-run", json=payload)
+
+    def pick_flow_element(self, profile_id: str, *, timeout: float = 30.0) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/schedules/flow/pick-element",
+            json={"profile_id": profile_id, "timeout": float(timeout)},
+        )
+
+    def start_flow_recording(self, profile_id: str) -> dict[str, Any]:
+        return self._request("POST", "/schedules/flow/record/start", json={"profile_id": profile_id})
+
+    def flow_recording_status(self) -> dict[str, Any]:
+        return self._request("GET", "/schedules/flow/record/status")
+
+    def stop_flow_recording(self) -> dict[str, Any]:
+        return self._request("POST", "/schedules/flow/record/stop")
 
     # Proxies & smart proxy parser --------------------------------------------
 

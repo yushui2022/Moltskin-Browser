@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 from pathlib import Path
 import re
 import sys
@@ -328,6 +329,55 @@ def _format_social_calendar_table(tasks: list[dict[str, Any]]) -> str:
         )
         for t in tasks
     ]
+    widths = [max(_display_width(h), *(_display_width(r[i]) for r in rows)) for i, h in enumerate(headers)]
+    sep = "  ".join("-" * w for w in widths)
+    out = ["  ".join(_pad_cell(h, widths[i]) for i, h in enumerate(headers)), sep]
+    for r in rows:
+        out.append("  ".join(_pad_cell(r[i], widths[i]) for i in range(len(headers))))
+    return "\n".join(out)
+
+
+def _parse_steps_json(inline: str | None, file_path: str | None) -> list[dict[str, Any]]:
+    raw = ""
+    if inline is not None and inline.strip():
+        raw = inline.lstrip("\ufeff")
+    elif file_path:
+        raw = (
+            sys.stdin.read().lstrip("\ufeff")
+            if file_path == "-"
+            else Path(file_path).expanduser().read_text(encoding="utf-8-sig")
+        )
+    elif not sys.stdin.isatty():
+        raw = sys.stdin.read().lstrip("\ufeff")
+    if not raw.strip():
+        raise ValueError("Provide flow steps as a JSON array via --steps, --file, or stdin.")
+    parsed = json.loads(raw)
+    items = parsed.get("steps") if isinstance(parsed, dict) else parsed
+    if not isinstance(items, list) or not items or not all(isinstance(x, dict) for x in items):
+        raise ValueError("Flow steps must be a non-empty JSON array of step objects (or {\"steps\": [...]}).")
+    return items
+
+
+def _format_flows_table(flows: list[dict[str, Any]]) -> str:
+    if not flows:
+        return "(no saved RPA flows)"
+    headers = ("ID", "MODE", "STEPS", "AI_FALLBACK", "ENABLED", "NAME", "LAST_RESULT")
+    rows = []
+    for s in flows:
+        tcfg = s.get("task_config") if isinstance(s.get("task_config"), dict) else {}
+        steps = tcfg.get("steps") if isinstance(tcfg.get("steps"), list) else []
+        last = s.get("last_result") if isinstance(s.get("last_result"), dict) else {}
+        rows.append(
+            (
+                str(s.get("id") or ""),
+                str(s.get("mode") or "daily"),
+                str(len(steps)),
+                "yes" if tcfg.get("ai_fallback") else "no",
+                "yes" if s.get("enabled") else "no",
+                str(s.get("name") or "")[:32],
+                str(last.get("summary") or "")[:36],
+            )
+        )
     widths = [max(_display_width(h), *(_display_width(r[i]) for r in rows)) for i, h in enumerate(headers)]
     sep = "  ".join("-" * w for w in widths)
     out = ["  ".join(_pad_cell(h, widths[i]) for i, h in enumerate(headers)), sep]

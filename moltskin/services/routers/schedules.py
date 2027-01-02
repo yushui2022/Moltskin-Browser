@@ -439,11 +439,12 @@ def run_schedule_now(
 
 
 def _require_flow_tool_auth(request: Request, profile_id: str = "") -> None:
+    eff_pid = str(profile_id or "").strip()
     _enforce_schedule_auth(
         request,
         action="custom_flow",
-        target_type="ids" if profile_id else "all",
-        target_ids=[profile_id] if profile_id else [],
+        target_type="ids",
+        target_ids=[eff_pid] if eff_pid else [],
         task_config={},
     )
 
@@ -508,11 +509,13 @@ def start_flow_recording(request: Request, payload: dict[str, Any]):
 
 @router.get("/api/v1/schedules/flow/record/status")
 def get_flow_recording_status(request: Request):
-    _require_flow_tool_auth(request)
-    return {"data": flow_recorder.flow_recorder.status()}
+    st = flow_recorder.flow_recorder.status()
+    _require_flow_tool_auth(request, str(st.get("profile_id") or ""))
+    return {"data": st}
 
 
 @router.post("/api/v1/schedules/flow/record/stop")
 def stop_flow_recording(request: Request):
-    _require_flow_tool_auth(request)
+    st = flow_recorder.flow_recorder.status()
+    _require_flow_tool_auth(request, str(st.get("profile_id") or ""))
     return {"data": flow_recorder.flow_recorder.stop()}

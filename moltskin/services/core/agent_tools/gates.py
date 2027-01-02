@@ -23,7 +23,7 @@ from .common import (
 )
 
 _AT_REF_RE = re.compile(r"^@e?(\d+)$")
-_SCHEDULE_OP_LABELS = {"update": "修改", "pause": "暂停", "resume": "恢复", "delete": "删除"}
+_SCHEDULE_OP_LABELS = {"update": "修改", "run_now": "立即执行", "pause": "暂停", "resume": "恢复", "delete": "删除"}
 
 
 def _lookup_agent_at_ref_hint(profile_id: str, ref_str: str) -> str:
@@ -128,6 +128,28 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
                     return True
                 if not hint and tgt and is_publish_or_irreversible_hint(tgt):
                     return True
+    if tool_name == "dry_run_flow":
+        steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+        if not steps and args.get("schedule_id"):
+            with db.session() as conn:
+                row = conn.execute("SELECT task_config FROM schedules WHERE id=?", (str(args["schedule_id"]),)).fetchone()
+            if row and row["task_config"]:
+                try:
+                    tcfg = json.loads(row["task_config"])
+                    if isinstance(tcfg, dict) and isinstance(tcfg.get("steps"), list):
+                        steps = tcfg["steps"]
+                except Exception:  # noqa: BLE001
+                    pass
+        for st in steps:
+            if not isinstance(st, dict):
+                continue
+            st_type = str(st.get("type") or "").strip().lower()
+            if st_type == "press" and _is_enter_submit_key(st.get("key") or "Enter"):
+                return True
+            if st_type == "click":
+                hint_str = f"{st.get('selector') or ''} {st.get('text') or ''} {st.get('label') or ''}".strip()
+                if hint_str and is_publish_or_irreversible_hint(hint_str):
+                    return True
     if tool_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
         from ..cdp_common import lookup_snapshot_ref_hint
 
@@ -199,6 +221,9 @@ def _summarize_gate_chip(tool_name: str, args: dict[str, Any]) -> str:
     if tool_name == "manage_schedule":
         act_key = str(args.get("action") or "").strip().lower()
         return f"{_SCHEDULE_OP_LABELS.get(act_key, '管理')}定时任务"
+    if tool_name == "dry_run_flow":
+        steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+        return f"试跑动作流（{len(steps)} 步）" if steps else "试跑网页动作流"
     if tool_name == "read_verification_code":
         return "读取验证码"
     if tool_name == "get_profile_totp":
@@ -319,6 +344,11 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
         with db.session() as conn:
             row = conn.execute("SELECT name FROM schedules WHERE id=?", (sid,)).fetchone()
         return (f"{_SCHEDULE_OP_LABELS.get(act_key, '管理')}定时任务", row["name"] if row else sid, prof)
+    if tool_name == "dry_run_flow":
+        steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+        sid = str(args.get("schedule_id") or "").strip()
+        detail = f"共 {len(steps)} 步" if steps else (f"动作流 {sid}" if sid else "单窗试跑")
+        return (f"试跑网页动作流 · {p_tag}", detail, prof)
     if tool_name == "handle_dialog":
         return (f"处理页面弹窗 · {p_tag}", "确认" if coerce_bool(args.get("accept"), True) else "取消", prof)
     if tool_name == "upload_file":
@@ -428,6 +458,7 @@ _CURATED_DESCRIBE_TOOLS = frozenset(
         "create_recurring_schedule",
         "list_schedules",
         "manage_schedule",
+        "dry_run_flow",
         "read_activity_logs",
         "handle_dialog",
         "upload_file",

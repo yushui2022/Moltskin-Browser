@@ -415,3 +415,253 @@ def test_native_chromium_rpa_record_pick_and_replay_zero_fingerprint_leak(tmp_pa
             proc.kill()
         server.shutdown()
         server.server_close()
+
+
+def test_rpa_mcp_tools_create_update_dry_run_and_run_override(monkeypatch):
+    """MCP server exposes full RPA flow lifecycle: create/update steps, dry_run_flow, run_schedule(profile_ids)."""
+    from moltskin.services.core import mcp_server
+
+    calls: list[tuple[str, str, dict]] = []
+    saved_schedule = {
+        "id": "sch_mcp_rpa",
+        "name": "MCP Flow",
+        "action": "custom_flow",
+        "mode": "manual",
+        "task_config": {
+            "steps": [{"type": "navigate", "url": "https://example.com"}, {"type": "click", "text": "Go"}],
+            "ai_fallback": True,
+        },
+    }
+
+    def fake_request(method: str, path: str, **kwargs):
+        calls.append((method, path, kwargs))
+        if method == "POST" and path == "/schedules":
+            return saved_schedule
+        if method == "PATCH" and path == "/schedules/sch_mcp_rpa":
+            return {**saved_schedule, "name": kwargs["json"].get("name", "MCP Flow")}
+        if method == "GET" and path == "/schedules":
+            return [saved_schedule]
+        if method == "POST" and path == "/schedules/flow/dry-run":
+            return {"ok": True, "summary": "2/2 通过", "steps": []}
+        if method == "POST" and path == "/schedules/sch_mcp_rpa/run":
+            return {"ok": True, "summary": "执行完成", "profile_ids": (kwargs.get("json") or {}).get("profile_ids")}
+        return {}
+
+    monkeypatch.setattr(mcp_server, "_request", fake_request)
+    monkeypatch.setattr(mcp_server, "_resolve_profile_id", lambda pid, auto_launch=True: pid or "pf_default")
+
+    created = mcp_server.create_schedule(
+        name="MCP Flow",
+        action="custom_flow",
+        mode="manual",
+        target_type="ids",
+        target_ids=["pf_1"],
+        steps=saved_schedule["task_config"]["steps"],
+        ai_fallback=True,
+    )
+    assert created["id"] == "sch_mcp_rpa"
+    post_body = calls[0][2]["json"]
+    assert post_body["action"] == "custom_flow"
+    assert post_body["mode"] == "manual"
+    assert post_body["task_config"]["steps"] == saved_schedule["task_config"]["steps"]
+    assert post_body["task_config"]["ai_fallback"] is True
+
+    mcp_server.update_schedule(
+        "sch_mcp_rpa",
+        steps=[{"type": "navigate", "url": "https://example.org"}],
+        ai_fallback=False,
+    )
+    patch_body = calls[1][2]["json"]
+    assert patch_body["task_config"]["steps"] == [{"type": "navigate", "url": "https://example.org"}]
+    assert patch_body["task_config"]["ai_fallback"] is False
+
+    dry = mcp_server.dry_run_flow(schedule_id="sch_mcp_rpa")
+    assert dry["ok"] is True
+    dry_body = calls[-1][2]["json"]
+    assert dry_body["profile_id"] == "pf_default"
+    assert dry_body["ai_fallback"] is True
+    assert len(dry_body["steps"]) == 2
+
+    run_res = mcp_server.run_schedule("sch_mcp_rpa", profile_ids=["pf_1", "pf_2"])
+    assert run_res["profile_ids"] == ["pf_1", "pf_2"]
+
+
+def test_rpa_browser_cli_flow_subcommands_and_external_agent_auth(api, monkeypatch, capsys):
+    """`moltskin-browser flow` CLI works end-to-end with external AI caller header (X-Moltskin-Agent)."""
+    from moltskin import browser_cli
+    from moltskin.client import MoltskinClient
+
+    token = security.get_token()
+    p1 = api.post("/api/v1/profiles", json={"name": "CliFlow1"}).json()["data"]
+    p2 = api.post("/api/v1/profiles", json={"name": "CliFlow2"}).json()["data"]
+
+    monkeypatch.setattr(
+        flow_engine,
+        "dry_run_flow",
+        lambda pid, steps, **kw: {
+            "ok": True,
+            "profile_id": pid,
+            "ai_fallback": kw.get("ai_fallback", False),
+            "steps": [{"step": 1, "type": steps[0]["type"], "status": "ok"}],
+            "summary": f"{len(steps)}/{len(steps)} 通过",
+        },
+    )
+    ran_overrides: list[list[str] | None] = []
+    monkeypatch.setattr(
+        scheduler,
+        "run_schedule",
+        lambda sch, *, override_profile_ids=None, **kw: (
+            ran_overrides.append(override_profile_ids)
+            or {"ok": True, "summary": f"ok {override_profile_ids}", "schedule_id": sch["id"]}
+        ),
+    )
+    rec_steps = [{"type": "navigate", "url": "https://example.com"}, {"type": "click", "text": "Go"}]
+    monkeypatch.setattr(flow_recorder.flow_recorder, "start", lambda pid: {"active": True, "profile_id": pid, "steps": []})
+    monkeypatch.setattr(flow_recorder.flow_recorder, "status", lambda: {"active": True, "profile_id": p1["id"], "steps": rec_steps})
+    monkeypatch.setattr(flow_recorder.flow_recorder, "stop", lambda: {"active": False, "profile_id": p1["id"], "steps": rec_steps})
+
+    # Route MoltskinClient requests synchronously through FastAPI TestClient with real auth + X-Moltskin-Agent headers
+    orig_init = MoltskinClient.__init__
+
+    def patched_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        self._client.close()
+        headers = {"Authorization": f"Bearer {token}"}
+        if kwargs.get("agent_source"):
+            headers["X-Moltskin-Agent"] = str(kwargs["agent_source"])
+        self._client = TestClient(main.app, base_url="http://testserver/api/v1", headers=headers)
+
+    monkeypatch.setattr(MoltskinClient, "__init__", patched_init)
+
+    steps_json = json.dumps([{"type": "navigate", "url": "https://example.com"}, {"type": "click", "text": "Sign in"}])
+
+    # 1. flow create (manual reusable flow via external AI agent)
+    assert browser_cli.main(["--agent", "antigravity", "flow", "create", "--name", "AGY Checkin", "--profiles", "CliFlow1", "--ai-fallback", "--steps", steps_json]) == 0
+    created = json.loads(capsys.readouterr().out)
+    assert created["action"] == "custom_flow"
+    assert created["mode"] == "manual"
+    assert created["task_config"]["ai_fallback"] is True
+    sid = created["id"]
+
+    # 2. flow list --format table
+    assert browser_cli.main(["--agent", "antigravity", "flow", "list", "--format", "table"]) == 0
+    tbl = capsys.readouterr().out
+    assert sid in tbl and "AGY Checkin" in tbl and "manual" in tbl
+
+    # 3. flow dry-run by saved schedule ID
+    assert browser_cli.main(["--agent", "antigravity", "flow", "dry-run", "--profile", "CliFlow1", "--id", sid]) == 0
+    dry_out = json.loads(capsys.readouterr().out)
+    assert dry_out["ok"] is True
+    assert dry_out["profile_id"] == p1["id"]
+    assert dry_out["ai_fallback"] is True
+
+    # 4. flow run with explicit multi-profile override
+    assert browser_cli.main(["--agent", "antigravity", "flow", "run", sid, "--profiles", "CliFlow1,CliFlow2"]) == 0
+    _ = json.loads(capsys.readouterr().out)
+    assert ran_overrides[-1] == [p1["id"], p2["id"]]
+
+    # 5. flow record start / status / stop --save-name (all under X-Moltskin-Agent!)
+    assert browser_cli.main(["--agent", "antigravity", "flow", "record", "start", "--profile", "CliFlow1"]) == 0
+    assert json.loads(capsys.readouterr().out)["active"] is True
+    assert browser_cli.main(["--agent", "antigravity", "flow", "record", "status"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["steps"]) == 2
+    assert browser_cli.main(["--agent", "antigravity", "flow", "record", "stop", "--save-name", "Saved Rec", "--profiles", "CliFlow2"]) == 0
+    stop_out = json.loads(capsys.readouterr().out)
+    assert stop_out["schedule"]["name"] == "Saved Rec"
+    assert stop_out["schedule"]["target_ids"] == [p2["id"]]
+
+    # 6. `moltskin-browser help flow` + `run` heredoc flow helpers
+    assert browser_cli.main(["help", "flow"]) == 0
+    assert "dry_run_flow" in capsys.readouterr().out
+    from moltskin._browser_cli.runner import run_script
+    from moltskin._browser_cli.session_social import MoltskinBrowserSession
+
+    with MoltskinClient(agent_source="antigravity") as c:
+        sess = MoltskinBrowserSession(c, profile_id=p1["id"])
+        run_script(
+            """
+f = create_flow("HeredocFlow", [{"type": "navigate", "url": "https://example.com"}], profiles=["CliFlow1"])
+assert any(x["id"] == f["id"] for x in list_flows())
+dr = dry_run_flow(schedule_id=f["id"], profile="CliFlow1")
+assert dr["ok"] is True
+run_flow(f["id"], profiles=["CliFlow2"])
+""",
+            sess,
+        )
+    assert ran_overrides[-1] == [p2["id"]]
+
+    # 7. flow delete
+    assert browser_cli.main(["--agent", "antigravity", "flow", "delete", sid]) == 0
+    assert json.loads(capsys.readouterr().out)["deleted"] is True
+
+
+def test_rpa_side_agent_tools_and_confirmation_gates(api, monkeypatch):
+    """Built-in Side Agent can create, list, dry-run, and run_now custom_flow schedules with proper safety gates."""
+    from moltskin.services.core import agent_tools
+    from moltskin.services.core.agent_tools.gates import (
+        _is_high_impact_or_publish,
+        describe_tool_call,
+        is_safe_mode_permitted_tool,
+    )
+
+    p_created = api.post("/api/v1/profiles", json={"name": "SideRPAWin"}).json()["data"]
+    pid = p_created["id"]
+
+    # 1. create_recurring_schedule with custom_flow + manual + steps + ai_fallback
+    created_res = agent_tools.execute_agent_tool(
+        "create_recurring_schedule",
+        {
+            "name": "内置助手签到流",
+            "action": "custom_flow",
+            "mode": "manual",
+            "target_ids": [pid],
+            "steps": [{"type": "navigate", "url": "https://example.com"}, {"type": "click", "text": "签到"}],
+            "ai_fallback": True,
+        },
+    )
+    sid = created_res["result"]["id"]
+    assert created_res["result"]["action"] == "custom_flow"
+    assert created_res["result"]["mode"] == "manual"
+    assert created_res["result"]["task_config"]["ai_fallback"] is True
+
+    # 2. list_schedules returns steps_count and steps summary
+    listed = agent_tools.execute_agent_tool("list_schedules", {})
+    found = next(s for s in listed["result"]["schedules"] if s["schedule_id"] == sid)
+    assert found["steps_count"] == 2
+    assert found["ai_fallback"] is True
+    assert len(found["steps"]) == 2
+
+    # 3. dry_run_flow via schedule_id + gate verification
+    monkeypatch.setattr(
+        flow_engine,
+        "dry_run_flow",
+        lambda profile_id, steps, **kw: {"ok": True, "profile_id": profile_id, "steps": steps, "summary": "2/2 通过"},
+    )
+    dry_res = agent_tools.execute_agent_tool("dry_run_flow", {"profile_id": pid, "schedule_id": sid})
+    assert dry_res["result"]["ok"] is True
+    assert "通过" in dry_res["summary"]
+
+    # Confirmation gates: safe read-only blocks dry_run_flow; publish click triggers high-impact gate
+    assert is_safe_mode_permitted_tool("dry_run_flow", {"profile_id": pid}) is False
+    assert _is_high_impact_or_publish("dry_run_flow", {"profile_id": pid, "steps": [{"type": "click", "text": "确认发布"}]}) is True
+    assert _is_high_impact_or_publish("dry_run_flow", {"profile_id": pid, "steps": [{"type": "click", "text": "展开详情"}]}) is False
+    assert _is_high_impact_or_publish("manage_schedule", {"action": "run_now", "schedule_id": sid}) is True
+    title, detail, _ = describe_tool_call("dry_run_flow", {"profile_id": pid, "schedule_id": sid})
+    assert "试跑网页动作流" in title and sid in detail
+
+    # 4. manage_schedule(action='run_now', target_ids=[pid])
+    seen: list[list[str] | None] = []
+    monkeypatch.setattr(
+        scheduler,
+        "run_schedule",
+        lambda sch, *, override_profile_ids=None, **kw: (
+            seen.append(override_profile_ids) or {"ok": True, "summary": "单窗完成"}
+        ),
+    )
+    run_out = agent_tools.execute_agent_tool(
+        "manage_schedule",
+        {"action": "run_now", "schedule_id": sid, "target_ids": [pid]},
+    )
+    assert run_out["result"]["ok"] is True
+    assert seen == [[pid]]
+
