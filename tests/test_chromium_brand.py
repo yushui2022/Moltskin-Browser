@@ -20,7 +20,6 @@ def test_launcher_adds_chrome_brand_for_chrome_uas(tmp_path, monkeypatch):
     monkeypatch.setattr(chromium, "chromium_owns_directory", lambda path: False)
     args, _ = chromium.prepare_launch(
         tmp_path, "standard", True,
-        chromium_version="158.0.8127.88",
         chromium_user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                             "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
     )
@@ -30,7 +29,6 @@ def test_launcher_adds_chrome_brand_for_chrome_uas(tmp_path, monkeypatch):
 
     args, _ = chromium.prepare_launch(
         tmp_path, "standard", True,
-        chromium_version="158.0.8127.88",
         chromium_user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                             "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
     )

@@ -273,11 +273,49 @@ function resolveCrossOsFontsDir(binary) {
   return "";
 }
 
+const MIN_MOLTSKIN_KERNEL_MAJOR = 156;
+
 function syncAutoKernelUserAgent(userAgent, launchedVersion) {
   if (!userAgent || !launchedVersion) return String(userAgent || "");
   const major = String(launchedVersion).split(".", 1)[0];
   if (!/^\d+$/.test(major)) return String(userAgent);
-  return String(userAgent).replace(/\b(Chrome|CriOS)\/\d+\.0\.0\.0\b/g, `$1/${major}.0.0.0`);
+  return String(userAgent).replace(/\b(Chrome|CriOS)\/(\d+)\.0\.0\.0\b/g, (full, token, uaMajor) => {
+    if (Number.parseInt(uaMajor, 10) < MIN_MOLTSKIN_KERNEL_MAJOR || uaMajor === major) {
+      return full;
+    }
+    return `${token}/${major}.0.0.0`;
+  });
+}
+
+function iosReducedUaVersion(chromiumPlatform) {
+  const parts = String(chromiumPlatform || "").split(":");
+  if (parts.length >= 2 && parts[0].trim().toLowerCase() === "ios") {
+    const version = parts[1].trim();
+    if (/^\d+(?:\.\d+){0,3}$/.test(version)) {
+      return version.replaceAll(".", "_");
+    }
+  }
+  return "18_2";
+}
+
+function defaultTargetReducedUa(targetOs, reducedVersion, chromiumPlatform = "") {
+  if (targetOs === "macos") {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedVersion} Safari/537.36`;
+  }
+  if (targetOs === "windows") {
+    return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedVersion} Safari/537.36`;
+  }
+  if (targetOs === "linux") {
+    return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedVersion} Safari/537.36`;
+  }
+  if (targetOs === "android") {
+    return `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedVersion} Mobile Safari/537.36`;
+  }
+  if (targetOs === "ios") {
+    const iosVer = iosReducedUaVersion(chromiumPlatform);
+    return `Mozilla/5.0 (iPhone; CPU iPhone OS ${iosVer} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/${reducedVersion} Mobile/15E148 Safari/604.1`;
+  }
+  return "";
 }
 
 function webgpuProfile(webglPreset) {
@@ -358,15 +396,19 @@ function hostMatchesLocal(host, localHostname = os.hostname()) {
   return norm === local || norm.split(".", 1)[0] === local.split(".", 1)[0];
 }
 
-function processAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 1) return false;
+function probeProcessState(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return "dead";
   try {
     process.kill(pid, 0);
-    return true;
+    return "alive";
   } catch (err) {
-    // EPERM means the process exists but belongs to another user: fail closed.
-    return Boolean(err && err.code === "EPERM");
+    if (err && err.code === "EPERM") return "eperm";
+    return "dead";
   }
+}
+
+function processAlive(pid) {
+  return probeProcessState(pid) !== "dead";
 }
 
 function candidateUserDataPaths(profileDir) {
@@ -541,7 +583,9 @@ async function isSingletonSocketAlive(profileDir, timeoutMs = 200) {
 }
 
 async function classifySingletonLockOwner(target, checks = {}) {
-  const pidAlive = checks.pidAlive || processAlive;
+  const pidState =
+    checks.pidState ||
+    (checks.pidAlive ? (pid) => (checks.pidAlive(pid) ? "alive" : "dead") : probeProcessState);
   const pidUsesProfileDir = checks.pidUsesProfileDir || (() => null);
   const socketAlive = checks.socketAlive || (async () => false);
   const hostMatches = checks.hostMatchesLocal || (() => false);
@@ -549,7 +593,15 @@ async function classifySingletonLockOwner(target, checks = {}) {
   const parsed = parseSingletonLockTarget(target);
   if (parsed) {
     const { host, pid } = parsed;
-    if (pidAlive(pid)) {
+    const state = pidState(pid);
+    if (state === "eperm") {
+      // PID exists under a different OS user (e.g. root/system daemon reusing a
+      // pre-reboot PID). Match Python PosixPlatformAdapter: check live socket or
+      // readable local process list so hidepid/unreadable /proc/<pid>/cmdline
+      // never permanently wedges a stale profile lock.
+      return Boolean((await socketAlive()) || anyUses());
+    }
+    if (state === "alive" || state === true) {
       const verdict = pidUsesProfileDir(pid);
       if (verdict === true) return true;
       if (verdict === null || verdict === undefined) return true;
@@ -608,7 +660,8 @@ async function chromiumOwnsDirectory(profileDir, options = {}) {
     return true;
   }
   return await classifySingletonLockOwner(target, {
-    pidAlive: options.pidAlive || processAlive,
+    pidState: options.pidState || (options.pidAlive ? undefined : probeProcessState),
+    pidAlive: options.pidAlive,
     pidUsesProfileDir: options.pidUsesProfileDir || ((pid) => processUsesProfileDir(pid, profileDir)),
     socketAlive: options.socketAlive || (() => isSingletonSocketAlive(profileDir)),
     hostMatchesLocal:
@@ -942,8 +995,15 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
     args.push(`--moltskin-webrtc-public-ip=${webrtcIp}`);
   }
 
-  if (fp.chromium_user_agent) {
-    args.push(`--user-agent=${syncAutoKernelUserAgent(fp.chromium_user_agent, build.version)}`);
+  const reducedMajor = `${build.version.split(".")[0] || "159"}.0.0.0`;
+  let effUserAgent = fp.chromium_user_agent
+    ? syncAutoKernelUserAgent(fp.chromium_user_agent, build.version)
+    : "";
+  if (!effUserAgent && (crossOs || targetOs === "android" || targetOs === "ios")) {
+    effUserAgent = defaultTargetReducedUa(targetOs, reducedMajor, fp.chromium_platform || "");
+  }
+  if (effUserAgent) {
+    args.push(`--user-agent=${effUserAgent}`);
   }
   if (fp.chromium_platform && caps.has("moltskin-platform")) {
     args.push(`--moltskin-platform=${fp.chromium_platform}`);
@@ -1358,4 +1418,5 @@ export {
   chromiumOwnsDirectory as _chromiumOwnsDirectory,
   cleanupStaleChromiumLocks as _cleanupStaleChromiumLocks,
   prepareDevToolsActivePort as _prepareDevToolsActivePort,
+  SCREEN_AVAIL_BY_OS as _SCREEN_AVAIL_BY_OS,
 };

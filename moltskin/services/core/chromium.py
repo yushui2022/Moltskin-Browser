@@ -1083,6 +1083,10 @@ def _default_cross_os_gpu(
     return None
 
 
+# Moltskin shipped kernels begin at Chromium 156; only rebase auto-generated
+# Moltskin kernel majors (>= 156) so user-supplied legacy reduced UAs (e.g.
+# Chrome/126.0.0.0 or Chrome/134.0.0.0) are never silently overwritten.
+_MIN_MOLTSKIN_KERNEL_MAJOR = 156
 _AUTO_KERNEL_UA_RE = re.compile(r"\b(Chrome|CriOS)/(\d+)\.0\.0\.0\b")
 
 
@@ -1096,7 +1100,7 @@ def sync_auto_kernel_user_agent(user_agent: str, launched_version: str) -> str:
 
     def _replace(match: re.Match[str]) -> str:
         token, ua_major = match.group(1), match.group(2)
-        if ua_major == launched_major:
+        if int(ua_major) < _MIN_MOLTSKIN_KERNEL_MAJOR or ua_major == launched_major:
             return match.group(0)
         return f"{token}/{launched_major}.0.0.0"
 

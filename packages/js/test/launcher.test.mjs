@@ -673,11 +673,13 @@ test("buildChromiumArgs maps Android/iOS explicit WebGL/WebGPU profiles and sync
   assert.ok(macArgs.includes("--moltskin-webgpu-vendor=apple"));
   assert.ok(macArgs.includes("--moltskin-webgpu-architecture=metal-3"));
 
-  // UA sync helper: Chrome/CriOS reduced majors rebase; full pinned versions stay.
+  // UA sync helper: Moltskin kernel majors (>= 156) rebase; pre-156 custom reduced & full pinned versions stay.
   assert.equal(_syncAutoKernelUserAgent("Chrome/159.0.0.0", "160.0.9000.1"), "Chrome/160.0.0.0");
   assert.equal(_syncAutoKernelUserAgent("CriOS/159.0.0.0", "160.0.9000.1"), "CriOS/160.0.0.0");
+  assert.equal(_syncAutoKernelUserAgent("Chrome/126.0.0.0", "160.0.9000.1"), "Chrome/126.0.0.0");
   assert.equal(_syncAutoKernelUserAgent("Chrome/126.0.6478.126", "160.0.9000.1"), "Chrome/126.0.6478.126");
   assert.equal(_syncAutoKernelUserAgent("CustomAgent/1.0", "160.0.9000.1"), "CustomAgent/1.0");
+  assert.ok(adrenoArgs.some((a) => a.startsWith("--user-agent=") && a.includes("Android 10; K") && a.includes("Chrome/159.0.0.0")));
 });
 
 test("buildChromiumArgs clamps windowSize to screen avail and honors restrictLocalFonts (#427)", () => {
@@ -788,12 +790,32 @@ test("profile lock helpers refuse active instances and only clean stale locks be
     }),
     true,
   );
-  // Unverifiable live PID fails closed.
+  // Unverifiable same-user live PID fails closed.
   assert.equal(
     await _classifySingletonLockOwner("host-100", {
       pidAlive: () => true,
       pidUsesProfileDir: () => null,
       socketAlive: deadSocket,
+    }),
+    true,
+  );
+  // Cross-user PID reuse (EPERM, e.g. system daemon on Linux with hidepid): does not
+  // wedge when SingletonSocket is dead and no readable local process uses the profile.
+  assert.equal(
+    await _classifySingletonLockOwner("host-100", {
+      pidState: () => "eperm",
+      pidUsesProfileDir: () => null,
+      socketAlive: deadSocket,
+      anyProcessUsesProfileDir: () => false,
+    }),
+    false,
+  );
+  assert.equal(
+    await _classifySingletonLockOwner("host-100", {
+      pidState: () => "eperm",
+      pidUsesProfileDir: () => null,
+      socketAlive: liveSocket,
+      anyProcessUsesProfileDir: () => false,
     }),
     true,
   );

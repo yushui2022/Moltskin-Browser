@@ -472,8 +472,9 @@ def build_kernel_args(
 
     raw_ua = str(fp.get("chromium_user_agent") or "")
     auto_ua = chromium.sync_auto_kernel_user_agent(raw_ua, version) if raw_ua else ""
+    emit_target_ua = bool(fp.get("cross_os_simulated") or cross_os or target_family in ("android", "ios"))
     brand_versions = chromium._brand_versions(
-        auto_ua if fp.get("cross_os_simulated") else "",
+        auto_ua if emit_target_ua else "",
         version,
     )
     if brand_versions and _has_cap(chromium_native.BRAND_CAPABILITY):
@@ -484,8 +485,13 @@ def build_kernel_args(
     if platform_spec and _has_cap(chromium_native.PLATFORM_CAPABILITY):
         args.append("--" + chromium_native.PLATFORM_CAPABILITY + "=" + platform_spec)
 
-    if fp.get("cross_os_simulated") and auto_ua:
-        args.append(f"--user-agent={auto_ua}")
+    eff_ua = auto_ua if emit_target_ua else ""
+    if not eff_ua and (cross_os or target_family in ("android", "ios")) and brand_versions:
+        eff_ua = chromium._default_target_reduced_ua(
+            target_family, brand_versions[0], platform_spec
+        ) or ""
+    if eff_ua:
+        args.append(f"--user-agent={eff_ua}")
 
     webgl_spec = str(fp.get("chromium_webgl") or "")
     if webgl_spec and "|" in webgl_spec:

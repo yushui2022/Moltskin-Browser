@@ -103,7 +103,12 @@ def test_auto_kernel_ua_sync_generalizes_to_future_majors():
     assert "CPU iPhone OS 17_6 like Mac OS X" in synced_ios
     assert "CriOS/160.0.0.0" in synced_ios
 
-    # Manually pinned full versions and non-Chrome tokens stay untouched.
+    # Manually pinned legacy reduced (< 156), full versions, and non-Chrome tokens stay untouched.
+    legacy_reduced = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    )
+    assert chromium.sync_auto_kernel_user_agent(legacy_reduced, "160.0.9000.1") == legacy_reduced
     pinned_full = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/126.0.6478.126 Safari/537.36"
@@ -720,3 +725,82 @@ def test_python_js_launcher_flag_matrix_parity(tmp_path: Path, monkeypatch):
     ]
     assert by_name["basic_linux_cross_os_empty_webgl"]["moltskin-webgl-profile"] == ["linux-mesa"]
     assert by_name["basic_linux_cross_os_empty_webgl"]["moltskin-webgpu-vendor"] == ["intel"]
+
+
+def test_js_screen_avail_table_and_empty_cross_os_ua_parity(tmp_path: Path, monkeypatch):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    repo_root = Path(__file__).resolve().parents[1]
+    from moltskin.services.core import config
+
+    js_probe = """
+import { _SCREEN_AVAIL_BY_OS, _buildChromiumArgs } from "./packages/js/src/launcher.mjs";
+Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+const caps = new Set(["moltskin-brand", "moltskin-platform", "moltskin-webgl-info", "moltskin-webgl-params", "moltskin-webgl-gpu-families", "moltskin-webgpu"]);
+const iosEmptyUaArgs = _buildChromiumArgs(
+  { binary: "/fake/chrome", version: "159.0.8154.113", capabilities: caps },
+  "/tmp/pf_ios_empty_ua",
+  { os_family: "ios", chromium_platform: "ios:17.6:arm64", chromium_webgl: "", chromium_user_agent: "" },
+  { headless: true },
+  "",
+);
+process.stdout.write(JSON.stringify({ screenAvail: _SCREEN_AVAIL_BY_OS, iosEmptyUaArgs }));
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", js_probe],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    out = json.loads(proc.stdout)
+    assert out["screenAvail"] == config.CHROMIUM_SCREEN_AVAIL
+
+    _stub_prepare(tmp_path, monkeypatch, version="159.0.8154.113")
+    monkeypatch.setattr(
+        chromium_native,
+        "resolve_build",
+        lambda _v="": chromium_native.InstalledBuild(tmp_path / "Chromium", "159.0.8154.113", ALL_CAPS),
+    )
+    empty_ios_fp = _case_profile(
+        os_family="ios",
+        platform="ios:17.6:arm64",
+        webgl="",
+        screen="390x844x24@3",
+        window="390x844",
+        ua="",
+        cores=6,
+        memory=4,
+        seed=42799,
+    )
+    monkeypatch.setattr(
+        standalone.chromium_presets,
+        "generate_chromium_preset",
+        lambda **_kw: copy.deepcopy(empty_ios_fp),
+    )
+    prep_args, _ = chromium.prepare_launch(
+        tmp_path / "ios_empty_ua",
+        "standard",
+        True,
+        chromium_version="",
+        chromium_platform="ios:17.6:arm64",
+        chromium_user_agent="",
+    )
+    st_args = standalone.build_kernel_args(
+        os_family="ios",
+        seed=42799,
+        local_fonts="standard",
+        geolocation="blocked",
+        webrtc_policy="standard",
+        headless=True,
+        kernel_version="159.0.8154.113",
+    )["args"]
+    expected_ua = (
+        "--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) CriOS/159.0.0.0 Mobile/15E148 Safari/604.1"
+    )
+    assert expected_ua in prep_args
+    assert expected_ua in st_args
+    assert expected_ua in out["iosEmptyUaArgs"]

@@ -447,21 +447,12 @@ def _launch_impl(
         )
         workbench_button_url = chromium.workbench_url(session_id)
         eff_dock_badge, eff_toolbar_label, eff_badge_color = derive_profile_badges(profile, window_seq)
-        effective_chromium_ua = profile["chromium_user_agent"]
-        if not profile["chromium_version"] and effective_chromium_ua:
-            try:
-                _, resolved_ver, _ = chromium.resolve_build("")
-                effective_chromium_ua = chromium.sync_auto_kernel_user_agent(
-                    effective_chromium_ua, resolved_ver
-                )
-            except Exception:  # noqa: BLE001 - defer resolution error to prepare_launch
-                pass
         command, browser_version = chromium.prepare_launch(
             profile_dir,
             profile["local_fonts"],
             headless,
             chromium_version=profile["chromium_version"],
-            chromium_user_agent=effective_chromium_ua,
+            chromium_user_agent=profile["chromium_user_agent"],
             proxy_server=proxy_server,
             open_dashboard=config.OPEN_MANAGER and profile["startup_page"] == "dashboard",
             workbench_session=session_id if open_workbench else None,
