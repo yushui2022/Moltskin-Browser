@@ -14,6 +14,7 @@ single 16GB/32GB machine by:
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 import ctypes
 from datetime import datetime
@@ -886,14 +887,25 @@ def ensure_capacity_for_launch(
         return None
 
 
-def reclaim_all_idle(*, min_idle_sec: float = 0.0) -> dict[str, Any]:
-    """One-click hibernate all running windows that are not pinned or actively operated."""
+def reclaim_all_idle(
+    *,
+    min_idle_sec: float = 0.0,
+    exclude_profile_ids: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """One-click hibernate all running windows that are not pinned or actively operated.
+
+    ``exclude_profile_ids`` lets callers (e.g. external AI protection locks) omit specific
+    profiles entirely; excluded IDs are never hibernated or echoed back in ``skipped``.
+    """
+    excluded = {str(pid or "").strip() for pid in (exclude_profile_ids or ()) if str(pid or "").strip()}
     with db.session() as conn:
         active_rows = conn.execute(
             "SELECT s.profile_id, s.pid, s.started_at, p.* FROM sessions s "
             "JOIN profiles p ON p.id = s.profile_id "
             "WHERE s.state = 'running' ORDER BY s.started_at ASC"
         ).fetchall()
+    if excluded:
+        active_rows = [row for row in active_rows if str(row["profile_id"]) not in excluded]
 
     reclaimed: list[str] = []
     skipped: list[dict[str, str]] = []
@@ -929,8 +941,13 @@ def reclaim_all_idle(*, min_idle_sec: float = 0.0) -> dict[str, Any]:
     }
 
 
-def pool_status() -> dict[str, Any]:
-    """Return full telemetry for the Global Memory Pool & Time-Slice Governor UI."""
+def pool_status(*, exclude_profile_ids: Iterable[str] | None = None) -> dict[str, Any]:
+    """Return full telemetry for the Global Memory Pool & Time-Slice Governor UI.
+
+    ``exclude_profile_ids`` keeps protected/blocked profiles and their metadata out of
+    the external AI response (local/master callers pass nothing and see everything).
+    """
+    excluded = {str(pid or "").strip() for pid in (exclude_profile_ids or ()) if str(pid or "").strip()}
     with db.session() as conn:
         settings = db.get_settings({
             "max_concurrent": 10, "memory_governor_enabled": True, "idle_hibernate_minutes": 20,
@@ -957,8 +974,13 @@ def pool_status() -> dict[str, Any]:
             "SELECT COUNT(*) AS n FROM ops_calendar_tasks WHERE status IN ('scheduled','running')"
         ).fetchone()["n"]
 
+    if excluded:
+        running_rows = [r for r in running_rows if str(r["profile_id"]) not in excluded]
+        hibernated_rows = [r for r in hibernated_rows if str(r["id"]) not in excluded]
     mem_map = measure_running_memory_mb([dict(r) for r in running_rows])
     leases = active_leases_snapshot()
+    if excluded:
+        leases = {pid: lease for pid, lease in leases.items() if str(pid) not in excluded}
     has_pids = any(int(r["pid"] or 0) > 0 for r in running_rows)
     front_pid = _frontmost_os_pid() if has_pids else None
 
@@ -1010,6 +1032,9 @@ def pool_status() -> dict[str, Any]:
 
     with _lock:
         stats_copy = dict(_stats)
+    events = recent_events_snapshot()
+    if excluded:
+        events = [ev for ev in events if str(ev.get("profile_id") or "") not in excluded]
 
     return {
         "config": {
@@ -1028,7 +1053,7 @@ def pool_status() -> dict[str, Any]:
         "resident_windows": resident_items,
         "hibernated_windows": hibernated_items,
         "stats": stats_copy,
-        "recent_events": recent_events_snapshot(),
+        "recent_events": events,
     }
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -47,21 +48,35 @@ def _resolve_running_dir_if_alive(profile_id: str) -> Path | None:
         return None
 
 
-def _collect_running_targets(requested_ids: list[str] | None = None) -> list[tuple[str, Path]]:
+def _collect_running_targets(
+    requested_ids: list[str] | None = None,
+    *,
+    exclude_ids: Iterable[str] | None = None,
+) -> list[tuple[str, Path]]:
+    """Resolve running targets. ``None`` means all running windows; an explicit list (even empty) never widens."""
     launcher.reap_stale()
-    with db.session() as conn:
-        if requested_ids:
-            placeholders = ",".join("?" for _ in requested_ids)
+    excluded = {str(pid or "").strip() for pid in (exclude_ids or ()) if str(pid or "").strip()}
+    if requested_ids is not None:
+        eligible_ids = requested_ids
+        if eligible_ids and excluded:
+            eligible_ids = security.filter_ai_blocked_profile_ids(eligible_ids, excluded)
+        if not eligible_ids:
+            return []
+        with db.session() as conn:
+            placeholders = ",".join("?" for _ in eligible_ids)
             rows = conn.execute(
                 f"SELECT id, user_data_dir, headless FROM profiles WHERE id IN ({placeholders}) AND status='running'",
-                requested_ids,
+                eligible_ids,
             ).fetchall()
             by_id = {r["id"]: r for r in rows}
-            ordered = [by_id[pid] for pid in requested_ids if pid in by_id]
-        else:
+            ordered = [by_id[pid] for pid in eligible_ids if pid in by_id]
+    else:
+        with db.session() as conn:
             ordered = conn.execute(
                 "SELECT id, user_data_dir, headless FROM profiles WHERE status='running' AND headless=0 ORDER BY last_opened_at ASC"
             ).fetchall()
+        if excluded:
+            ordered = [r for r in ordered if str(r["id"]) not in excluded]
     targets: list[tuple[str, Path]] = []
     for r in ordered:
         try:
@@ -468,10 +483,21 @@ def paste_human_profile(profile_id: str, payload: dict[str, Any]):
 
 
 @router.post("/api/v1/windows/arrange")
-def arrange_windows_endpoint(payload: dict[str, Any] | None = None):
+def arrange_windows_endpoint(request: Request, payload: dict[str, Any] | None = None):
     body = payload or {}
+    blocked = security.blocked_ai_profile_ids_for_request(request)
     raw_ids = body.get("profile_ids")
-    targets = _collect_running_targets(list(raw_ids) if isinstance(raw_ids, list) and raw_ids else None)
+    explicit_ids = isinstance(raw_ids, list) and len(raw_ids) > 0
+    requested_ids = (
+        [str(x).strip() for x in raw_ids if str(x).strip()]
+        if explicit_ids
+        else []
+    )
+    security.raise_if_ai_profile_blocked(requested_ids, blocked)
+    targets = _collect_running_targets(
+        requested_ids if explicit_ids else None,
+        exclude_ids=blocked or None,
+    )
     if not targets:
         raise HTTPException(409, detail={"code": "NO_RUNNING_WINDOWS", "message": "当前没有正在运行的桌面浏览器窗口可排列"})
     arranged = window_manager.arrange_browser_windows(
@@ -495,9 +521,11 @@ def synchronizer_status():
 
 
 @router.post("/api/v1/synchronizer/start")
-def synchronizer_start(payload: dict[str, Any]):
+def synchronizer_start(request: Request, payload: dict[str, Any]):
+    blocked = security.blocked_ai_profile_ids_for_request(request)
     master_id = str(payload.get("master_profile_id") or "")
     follower_ids = [str(x) for x in (payload.get("follower_profile_ids") or []) if x]
+    security.raise_if_ai_profile_blocked([master_id, *follower_ids], blocked)
     if _resolve_running_dir_if_alive(master_id) is None:
         raise HTTPException(409, detail={"code": "MASTER_NOT_RUNNING", "message": "主控窗口尚未运行，请先打开主控窗口"})
     valid_followers = [fid for fid in follower_ids if _resolve_running_dir_if_alive(fid) is not None]
@@ -518,7 +546,7 @@ def synchronizer_start(payload: dict[str, Any]):
 
     arrange_layout = str(payload.get("arrange_layout") or "")
     if arrange_layout in ("grid", "horizontal", "cascade"):
-        targets = _collect_running_targets([master_id, *valid_followers])
+        targets = _collect_running_targets([master_id, *valid_followers], exclude_ids=blocked or None)
         window_manager.arrange_browser_windows(targets, layout=arrange_layout)
     db.log("synchronizer.start", master_id, {"followers": len(valid_followers)})
     return {"data": state_obj}
@@ -532,9 +560,20 @@ def synchronizer_stop():
 
 
 @router.post("/api/v1/synchronizer/broadcast")
-def synchronizer_broadcast(payload: dict[str, Any]):
-    ids = [str(x) for x in (payload.get("profile_ids") or []) if x]
-    targets = _collect_running_targets(ids or None)
+def synchronizer_broadcast(request: Request, payload: dict[str, Any]):
+    blocked = security.blocked_ai_profile_ids_for_request(request)
+    raw_ids = payload.get("profile_ids")
+    explicit_ids = isinstance(raw_ids, list) and len(raw_ids) > 0
+    ids = (
+        [str(x).strip() for x in raw_ids if str(x).strip()]
+        if explicit_ids
+        else []
+    )
+    security.raise_if_ai_profile_blocked(ids, blocked)
+    targets = _collect_running_targets(
+        ids if explicit_ids else None,
+        exclude_ids=blocked or None,
+    )
     if not targets:
         raise HTTPException(409, detail={"code": "NO_RUNNING_WINDOWS", "message": "没有正在运行的目标窗口"})
     action = str(payload.get("action") or "navigate")

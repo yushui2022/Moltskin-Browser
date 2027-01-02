@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import shutil
 import sqlite3
@@ -481,17 +482,31 @@ def purge(profile_id: str, *, allow_record_only: bool = False) -> dict[str, bool
     return {"record_only": skip_files}
 
 
-def purge_many(profile_ids: list[str] | None = None, *, allow_record_only: bool = False) -> dict:
-    """Permanently purge either the requested trashed profile IDs or the entire recycle bin."""
+def purge_many(
+    profile_ids: list[str] | None = None,
+    *,
+    allow_record_only: bool = False,
+    exclude_profile_ids: Iterable[str] | None = None,
+) -> dict:
+    """Permanently purge either the requested trashed profile IDs or the entire recycle bin.
+
+    ``exclude_profile_ids`` (e.g. external AI protection locks) are silently skipped and
+    left in the recycle bin untouched.
+    """
+    excluded = {str(pid or "").strip() for pid in (exclude_profile_ids or ()) if str(pid or "").strip()}
     if profile_ids is None:
         with db.session() as conn:
-            target_ids = [r["id"] for r in conn.execute("SELECT id FROM trashed_profiles ORDER BY trashed_at DESC, id").fetchall()]
+            target_ids = [
+                r["id"]
+                for r in conn.execute("SELECT id FROM trashed_profiles ORDER BY trashed_at DESC, id").fetchall()
+                if str(r["id"]) not in excluded
+            ]
     else:
         seen: set[str] = set()
         target_ids = []
         for raw in profile_ids:
             pid = str(raw or "").strip()
-            if pid and pid not in seen:
+            if pid and pid not in seen and pid not in excluded:
                 seen.add(pid)
                 target_ids.append(pid)
     purged: list[str] = []

@@ -508,6 +508,59 @@ def is_external_ai_caller(auth_ctx: AuthContext | None, agent_header: str) -> bo
     return False
 
 
+def is_external_ai_request(request: Any) -> bool:
+    """Return True when a FastAPI request originates from an external AI Agent caller."""
+    auth_ctx = getattr(getattr(request, "state", None), "auth", None)
+    headers = getattr(request, "headers", None)
+    agent_header = headers.get("x-moltskin-agent", "") if headers is not None else ""
+    return is_external_ai_caller(auth_ctx, str(agent_header or ""))
+
+
+def blocked_ai_profile_ids_for_request(request: Any) -> frozenset[str]:
+    """Return AI-protection-locked profile IDs for this request (empty for local/master callers)."""
+    if not is_external_ai_request(request):
+        return frozenset()
+    return blocked_ai_profile_ids()
+
+
+def filter_ai_blocked_profile_ids(
+    profile_ids: Iterable[str],
+    blocked_ids: Iterable[str],
+) -> list[str]:
+    """Copy ``profile_ids`` without AI-protection-locked IDs, preserving input order."""
+    blocked = {str(pid or "").strip() for pid in blocked_ids if str(pid or "").strip()}
+    out: list[str] = []
+    for raw_pid in profile_ids:
+        pid = str(raw_pid or "").strip()
+        if pid and pid not in blocked:
+            out.append(pid)
+    return out
+
+
+def ai_profile_protected_detail(profile_id: str) -> dict[str, str]:
+    """Return the standard error detail for a blocked-profile access attempt."""
+    return {
+        "code": "AI_PROFILE_PROTECTED",
+        "message": f"窗口 {profile_id} 已开启「禁止外部 AI 操控」保护锁，已拦截外部 AI 访问",
+    }
+
+
+def raise_if_ai_profile_blocked(
+    profile_ids: Iterable[str],
+    blocked_ids: Iterable[str],
+) -> None:
+    """Raise 403 AI_PROFILE_PROTECTED if any explicit target profile is AI-locked."""
+    blocked = {str(pid or "").strip() for pid in blocked_ids if str(pid or "").strip()}
+    if not blocked:
+        return
+    for raw_pid in profile_ids:
+        pid = str(raw_pid or "").strip()
+        if pid and pid in blocked:
+            from fastapi import HTTPException
+
+            raise HTTPException(403, detail=ai_profile_protected_detail(pid))
+
+
 def check_external_ai_guard(
     auth_ctx: AuthContext | None,
     agent_header: str,
@@ -562,11 +615,8 @@ def check_external_ai_guard(
                     target_pids.append(def_pid)
         for pid in target_pids:
             if pid in blocked:
-                return (
-                    False,
-                    "AI_PROFILE_PROTECTED",
-                    f"窗口 {pid} 已开启「禁止外部 AI 操控」保护锁，已拦截外部 AI 访问",
-                )
+                detail = ai_profile_protected_detail(pid)
+                return False, detail["code"], detail["message"]
 
     return True, "", ""
 

@@ -69,18 +69,22 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     if not status_only and (not identity_only or status or sort == "status"):
         launcher.reap_stale()
     auth_ctx = getattr(request.state, "auth", None)
+    blocked_ai = security.blocked_ai_profile_ids_for_request(request)
     where, params = [], []
     if not include_personal:
         where.append("p.id != ?")
         params.append(default_browser.DEFAULT_BROWSER_ID)
     else:
         ok_def, _, _ = security.check_profile_acl(auth_ctx, [default_browser.DEFAULT_BROWSER_ID])
-        if ok_def:
+        if ok_def and default_browser.DEFAULT_BROWSER_ID not in blocked_ai:
             default_browser.ensure_default_browser(create_if_missing=True)
 
     if auth_ctx is not None and not auth_ctx.is_master and "admin" not in auth_ctx.scopes and auth_ctx.profile_ids:
         where.append("p.id IN (SELECT value FROM json_each(?))")
         params.append(json.dumps(sorted(auth_ctx.profile_ids)))
+    if blocked_ai:
+        where.append("p.id NOT IN (SELECT value FROM json_each(?))")
+        params.append(json.dumps(sorted(blocked_ai)))
 
     if q:
         like = f"%{q}%"
