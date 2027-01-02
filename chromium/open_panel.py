@@ -36,6 +36,7 @@ else:
     import native
 
 from moltskin._platforms import locks as file_locks
+from moltskin.services.core.json_atomic import update_chromium_preferences_atomic
 ACTIVATE_MANAGER = """
 ObjC.import('AppKit')
 ObjC.import('CoreGraphics')
@@ -217,18 +218,7 @@ def _read_panel_ui_mode(data: Path) -> str:
 
 def _ensure_panel_preferences(profile: Path, data: Path | None = None) -> None:
     """Disable Chromium's built-in password manager & sync panel color scheme."""
-    try:
-        default_dir = profile / "Default"
-        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        prefs_path = default_dir / "Preferences"
-        prefs: dict = {}
-        if prefs_path.is_file():
-            try:
-                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    prefs = loaded
-            except (OSError, ValueError):
-                prefs = {}
+    def _mutate(prefs: dict) -> bool:
         prefs["credentials_enable_service"] = False
         prof_section = prefs.setdefault("profile", {})
         if isinstance(prof_section, dict):
@@ -244,9 +234,12 @@ def _ensure_panel_preferences(profile: Path, data: Path | None = None) -> None:
                 theme_section = browser_section.setdefault("theme", {})
                 if isinstance(theme_section, dict):
                     theme_section["color_scheme2"] = 2 if mode == "dark" else 1
-        tmp_path = default_dir / "Preferences.tmp"
-        tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
-        tmp_path.replace(prefs_path)
+        return True
+
+    try:
+        default_dir = profile / "Default"
+        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        update_chromium_preferences_atomic(profile, _mutate, reset_invalid=True)
     except OSError:
         pass
 

@@ -2,27 +2,31 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import subprocess
 import time
 
 from .. import db, social_accounts
+from ..json_atomic import update_json_object_atomic
 from ..secret_store import decrypt
 
 
 def _clear_crash_exit_type(profile_dir: Path) -> None:
     """Prevent Chromium from reopening a duplicate crash-restore window when not restoring session."""
-    prefs_path = profile_dir / "Default" / "Preferences"
+    prefs_path = Path(profile_dir) / "Default" / "Preferences"
     if not prefs_path.is_file():
         return
-    try:
-        data = json.loads(prefs_path.read_text(encoding="utf-8"))
+
+    def _mutate(data: dict) -> bool:
         prof_cfg = data.get("profile")
         if isinstance(prof_cfg, dict) and prof_cfg.get("exit_type") == "Crashed":
             prof_cfg["exit_type"] = "Normal"
-            prefs_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    except Exception:
+            return True
+        return False
+
+    try:
+        update_json_object_atomic(prefs_path, _mutate, create_missing=False)
+    except Exception:  # noqa: BLE001
         pass
 
 

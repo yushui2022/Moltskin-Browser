@@ -57,6 +57,7 @@ if str(ROOT) not in sys.path:
 
 from chromium import native as chromium_native  # noqa: E402
 from moltskin.services.core import cdp, chromium as chromium_core  # noqa: E402
+from moltskin.services.core.json_atomic import update_chromium_preferences_atomic  # noqa: E402
 
 PROBE_HTML = r"""<!doctype html>
 <html lang="en">
@@ -450,34 +451,29 @@ def _probe_profile(
     origin = url.rsplit("/", 1)[0]
     prefs_dir = profile_dir / "Default"
     prefs_dir.mkdir(parents=True, exist_ok=True)
-    prefs_file = prefs_dir / "Preferences"
-    prefs: dict[str, Any] = {}
-    if prefs_file.is_file():
-        try:
-            loaded = json.loads(prefs_file.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                prefs = loaded
-        except (OSError, ValueError):
-            prefs = {}
-    profile_section = prefs.setdefault("profile", {})
-    if not isinstance(profile_section, dict):
-        profile_section = {}
-        prefs["profile"] = profile_section
-    cs_section = profile_section.setdefault("content_settings", {})
-    if not isinstance(cs_section, dict):
-        cs_section = {}
-        profile_section["content_settings"] = cs_section
-    exc_section = cs_section.setdefault("exceptions", {})
-    if not isinstance(exc_section, dict):
-        exc_section = {}
-        cs_section["exceptions"] = exc_section
-    geo_exc = exc_section.setdefault("geolocation", {})
-    if isinstance(geo_exc, dict):
-        geo_exc[f"{origin},*"] = {"setting": 1}
-    geo_opt_exc = exc_section.setdefault("geolocation_with_options", {})
-    if isinstance(geo_opt_exc, dict):
-        geo_opt_exc[f"{origin},*"] = {"setting": {"approximate": 1, "precise": 1}}
-    prefs_file.write_text(json.dumps(prefs), encoding="utf-8")
+
+    def _allow_geolocation(prefs: dict[str, Any]) -> bool:
+        profile_section = prefs.setdefault("profile", {})
+        if not isinstance(profile_section, dict):
+            profile_section = {}
+            prefs["profile"] = profile_section
+        cs_section = profile_section.setdefault("content_settings", {})
+        if not isinstance(cs_section, dict):
+            cs_section = {}
+            profile_section["content_settings"] = cs_section
+        exc_section = cs_section.setdefault("exceptions", {})
+        if not isinstance(exc_section, dict):
+            exc_section = {}
+            cs_section["exceptions"] = exc_section
+        geo_exc = exc_section.setdefault("geolocation", {})
+        if isinstance(geo_exc, dict):
+            geo_exc[f"{origin},*"] = {"setting": 1}
+        geo_opt_exc = exc_section.setdefault("geolocation_with_options", {})
+        if isinstance(geo_opt_exc, dict):
+            geo_opt_exc[f"{origin},*"] = {"setting": {"approximate": 1, "precise": 1}}
+        return True
+
+    update_chromium_preferences_atomic(profile_dir, _allow_geolocation, reset_invalid=True)
 
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

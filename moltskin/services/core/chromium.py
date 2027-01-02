@@ -30,6 +30,7 @@ from moltskin._chromium.native import (
 from moltskin._chromium import macos_bundle
 
 from . import config, widevine
+from .json_atomic import update_chromium_preferences_atomic
 from .security import workbench_signature
 
 
@@ -379,18 +380,7 @@ def ensure_bookmark_bar_preference(
     When ``overwrite_existing=False``, leaves an already-present explicit user value untouched
     (so manually pressing Cmd/Ctrl+Shift+B to hide the bar is preserved across relaunches).
     """
-    try:
-        default_dir = Path(profile_dir) / "Default"
-        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        prefs_path = default_dir / "Preferences"
-        prefs: dict[str, object] = {}
-        if prefs_path.is_file():
-            try:
-                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    prefs = loaded
-            except (OSError, ValueError):
-                return False
+    def _mutate(prefs: dict) -> bool:
         bm_bar = prefs.get("bookmark_bar")
         if not isinstance(bm_bar, dict):
             bm_bar = {}
@@ -400,11 +390,13 @@ def ensure_bookmark_bar_preference(
         if bm_bar.get("show_on_all_tabs") is bool(enabled):
             return False
         bm_bar["show_on_all_tabs"] = bool(enabled)
-        tmp_path = default_dir / f".Preferences.bm.{os.getpid()}.tmp"
-        tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
-        tmp_path.replace(prefs_path)
         return True
-    except OSError:
+
+    try:
+        default_dir = Path(profile_dir) / "Default"
+        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return update_chromium_preferences_atomic(profile_dir, _mutate)
+    except (OSError, ValueError):
         return False
 
 
@@ -420,19 +412,9 @@ def ensure_native_translate_preferences(
     `translate_blocked_languages`; NEVER alters `intl.accept_languages`,
     `navigator.language`, or HTTP `Accept-Language`.
     """
-    try:
-        default_dir = profile_dir / "Default"
-        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        prefs_path = default_dir / "Preferences"
-        prefs: dict[str, object] = {}
-        if prefs_path.is_file():
-            try:
-                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    prefs = loaded
-            except (OSError, ValueError):
-                return False
+    clean_target = str(target_lang or "zh-CN").strip() or "zh-CN"
 
+    def _mutate(prefs: dict) -> bool:
         changed = False
         tr_section = prefs.get("translate")
         if not isinstance(tr_section, dict):
@@ -442,7 +424,6 @@ def ensure_native_translate_preferences(
             tr_section["enabled"] = bool(enabled)
             changed = True
 
-        clean_target = str(target_lang or "zh-CN").strip() or "zh-CN"
         if enabled:
             if prefs.get("translate_recent_target") != clean_target:
                 prefs["translate_recent_target"] = clean_target
@@ -456,14 +437,13 @@ def ensure_native_translate_preferences(
                     blocked.append("zh")
                 prefs["translate_blocked_languages"] = blocked
                 changed = True
+        return changed
 
-        if not changed:
-            return False
-        tmp_path = default_dir / f".Preferences.tr.{os.getpid()}.tmp"
-        tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
-        tmp_path.replace(prefs_path)
-        return True
-    except OSError:
+    try:
+        default_dir = Path(profile_dir) / "Default"
+        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return update_chromium_preferences_atomic(profile_dir, _mutate)
+    except (OSError, ValueError):
         return False
 
 
@@ -481,26 +461,18 @@ def ensure_do_not_track_preference(
     if mode == "default":
         return False
     desired = mode == "on"
-    try:
-        default_dir = Path(profile_dir) / "Default"
-        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        prefs_path = default_dir / "Preferences"
-        prefs: dict[str, object] = {}
-        if prefs_path.is_file():
-            try:
-                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    prefs = loaded
-            except (OSError, ValueError):
-                return False
+
+    def _mutate(prefs: dict) -> bool:
         if prefs.get("enable_do_not_track") is desired:
             return False
         prefs["enable_do_not_track"] = desired
-        tmp_path = default_dir / f".Preferences.dnt.{os.getpid()}.tmp"
-        tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
-        tmp_path.replace(prefs_path)
         return True
-    except OSError:
+
+    try:
+        default_dir = Path(profile_dir) / "Default"
+        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return update_chromium_preferences_atomic(profile_dir, _mutate)
+    except (OSError, ValueError):
         return False
 
 

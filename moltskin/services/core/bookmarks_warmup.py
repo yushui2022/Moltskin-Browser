@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import uuid
 
 from . import cdp, db
+from .json_atomic import update_chromium_preferences_atomic
 
 WARMUP_PRESETS: dict[str, list[str]] = {
     "social_global": [
@@ -398,18 +399,18 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
 
     # Show the bookmark bar automatically when managed bookmarks are present
     if bookmarks:
-        prefs_path = default_dir / "Preferences"
-        prefs: dict[str, Any] = {}
-        if prefs_path.is_file():
-            try:
-                prefs = json.loads(prefs_path.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001
-                prefs = {}
-        if isinstance(prefs, dict):
+        def _enable_bookmark_bar(prefs: dict[str, Any]) -> bool:
             bm_bar_pref = prefs.setdefault("bookmark_bar", {})
             if isinstance(bm_bar_pref, dict):
                 bm_bar_pref["show_on_all_tabs"] = True
-            _write_json_atomic(prefs_path, prefs)
+            return True
+
+        update_chromium_preferences_atomic(
+            profile_dir,
+            _enable_bookmark_bar,
+            reset_invalid=True,
+            reset_non_dict=False,
+        )
 
     return len(bookmarks)
 
