@@ -237,7 +237,11 @@ def test_issue87_blocks_dns_ssrf_and_unsafe_redirects(tmp_path: Path, data_dir: 
     ):
         visited: list[str] = []
 
-        def _redirect_handler(req: httpx.Request, target: str = redirect_target) -> httpx.Response:
+        def _redirect_handler(
+            req: httpx.Request,
+            target: str = redirect_target,
+            visited: list[str] = visited,
+        ) -> httpx.Response:
             visited.append(str(req.url))
             return httpx.Response(302, headers={"Location": target})
 

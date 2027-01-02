@@ -475,3 +475,101 @@ process.stdout.write(JSON.stringify(out));
     expected = [case[-1] for case in cases]
     assert py_results == expected
     assert js_results == py_results
+
+
+def test_preexisting_profiles_freeze_legacy_laptop_chassis_until_explicitly_regenerated(
+    data_dir: Path, monkeypatch
+):
+    """Existing logged-in 1080p desktop-GPU profiles must not mutate enumerateDevices() on upgrade."""
+    from moltskin.services.core import config, db
+
+    caps = frozenset({
+        chromium_native.HARDWARE_PROFILE_CAPABILITY,
+        chromium_native.MEDIA_DEVICES_CAPABILITY,
+        chromium_native.PLATFORM_CAPABILITY,
+        chromium_native.SCREEN_METRICS_CAPABILITY,
+        chromium_native.WEBGL_INFO_CAPABILITY,
+    })
+    _mock_prepare_launch(data_dir, monkeypatch, caps=caps)
+
+    # 1. Disk-state freeze: an existing profile dir with Default/Preferences and no pin keeps virtual:laptop.
+    legacy_dir = data_dir / "pf_preexisting_disk"
+    (legacy_dir / "Default").mkdir(parents=True)
+    (legacy_dir / "Default" / "Preferences").write_text("{}", encoding="utf-8")
+
+    args_legacy, _ = chromium.prepare_launch(
+        legacy_dir,
+        "standard",
+        True,
+        chromium_platform="windows:15.0.0:x86_64",
+        chromium_screen="1920x1080x24@1",
+        chromium_webgl=RTX_3060,
+        hardware_seed=12345,
+    )
+    assert "--moltskin-media-devices=virtual:laptop" in args_legacy
+
+    # Pinning the legacy launch preserves virtual:laptop on repeat launches, while an explicit GPU edit re-evaluates.
+    chromium.persist_profile_media_chassis_pin(
+        legacy_dir,
+        target_family="windows",
+        chromium_screen="1920x1080x24@1",
+        chromium_webgl=RTX_3060,
+        resolved_mode="virtual:laptop",
+    )
+    args_repeat, _ = chromium.prepare_launch(
+        legacy_dir,
+        "standard",
+        True,
+        chromium_platform="windows:15.0.0:x86_64",
+        chromium_screen="1920x1080x24@1",
+        chromium_webgl=RTX_3060,
+        hardware_seed=12345,
+    )
+    assert "--moltskin-media-devices=virtual:laptop" in args_repeat
+
+    args_after_gpu_edit, _ = chromium.prepare_launch(
+        legacy_dir,
+        "standard",
+        True,
+        chromium_platform="windows:15.0.0:x86_64",
+        chromium_screen="1920x1080x24@1",
+        chromium_webgl=RTX_4060,
+        hardware_seed=12345,
+    )
+    assert "--moltskin-media-devices=virtual:desktop" in args_after_gpu_edit
+
+    # 2. DB init_db() migration freeze: pre-upgrade profile with open_count > 0 pins virtual:laptop even before Preferences check.
+    db.init_db()
+    now = db.now()
+    db_legacy_dir = str(config.profile_directory("pf_db_legacy"))
+    with db.session() as conn:
+        conn.execute("DELETE FROM settings WHERE key = '_migrated_media_chassis_v1'")
+        conn.execute(
+            "INSERT INTO profiles(id, name, status, engine, user_data_dir, chromium_platform, chromium_screen, "
+            "chromium_webgl, open_count, last_opened_at, created_at, updated_at) "
+            "VALUES (?, ?, 'ready', 'chromium', ?, ?, ?, ?, 3, ?, ?, ?)",
+            (
+                "pf_db_legacy",
+                "已登录TikTok老窗",
+                db_legacy_dir,
+                "windows:15.0.0:x86_64",
+                "1920x1080x24@1",
+                RTX_3060,
+                now,
+                now,
+                now,
+            ),
+        )
+    db.init_db()
+    migrated_dir = config.stored_profile_directory("pf_db_legacy", db_legacy_dir)
+    assert (migrated_dir / chromium.MEDIA_CHASSIS_PIN_FILENAME).is_file()
+    args_db_migrated, _ = chromium.prepare_launch(
+        migrated_dir,
+        "standard",
+        True,
+        chromium_platform="windows:15.0.0:x86_64",
+        chromium_screen="1920x1080x24@1",
+        chromium_webgl=RTX_3060,
+        hardware_seed=12345,
+    )
+    assert "--moltskin-media-devices=virtual:laptop" in args_db_migrated

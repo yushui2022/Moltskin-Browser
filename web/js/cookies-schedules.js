@@ -313,6 +313,7 @@ function renderSchedules() {
       ? ` · 失败重试 ${cfg.retry_max_attempts}次/${cfg.retry_delay_minutes || 5}m`
       : "";
 
+    const awaitingCnt = Number(s.last_result?.awaiting_approval || 0);
     const resSummary = s.last_result?.summary ? ` · ${s.last_result.summary.slice(0, 26)}` : "";
     const retryPendingNote = s.enabled && s.retry_state && s.retry_state.next_at
       ? `等待重试 (${s.retry_state.attempts}/${s.retry_state.max_attempts})`
@@ -320,7 +321,7 @@ function renderSchedules() {
     const result = s.running ? "执行中" : (retryPendingNote
       ? `${retryPendingNote}${resSummary}`
       : (s.last_result
-        ? `成功 ${s.last_result.ok ?? 0}${s.last_result.failed ? ` · 失败 ${s.last_result.failed}` : ""}${resSummary}`
+        ? `成功 ${s.last_result.ok ?? 0}${s.last_result.failed ? ` · 失败 ${s.last_result.failed}` : ""}${awaitingCnt ? ` · 待审批 ${awaitingCnt}` : ""}${resSummary}`
         : "尚未执行"));
 
     const actMap = {
@@ -809,7 +810,8 @@ $("scheduleRows").addEventListener("click", async (e) => {
     run.textContent = "执行中…";
     try {
       const result = await api(`/schedules/${run.dataset.schRun}/run?version=${run.dataset.version}`, { method: "POST" });
-      toast(result.reason === "profile_busy" ? result.summary : `成功 ${result.ok}${result.failed ? `，失败 ${result.failed}` : ""}${result.skipped ? `，跳过 ${result.skipped}` : ""}`, result.failed > 0);
+      const awaiting = Number(result.awaiting_approval || 0);
+      toast(result.reason === "profile_busy" ? result.summary : `成功 ${result.ok}${result.failed ? `，失败 ${result.failed}` : ""}${awaiting ? `，待审批 ${awaiting}` : ""}${result.skipped ? `，跳过 ${result.skipped}` : ""}`, result.failed > 0);
     } catch (err) {
       toast(err.message, true);
     }

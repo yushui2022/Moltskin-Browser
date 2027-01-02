@@ -522,6 +522,14 @@ and locks each target window for the duration of its action. If every window
 is busy the run reports `reason=profile_busy` and keeps its original due time.
 Partial runs report skipped windows and do not automatically repeat successful actions.
 
+An `ai_agent` run that pauses for manual approval reports `awaiting_approval`
+(count) and `awaiting_approval_profiles` (`{id, name}`), with the paused state
+called out in `summary` and webhook payloads. Paused windows count as neither
+`ok` nor `failed` and do not trigger failure retries. If another window fails in
+the same wave, only the failed windows are retried, and retry waves prepend an
+explicit retry-attempt hint to the agent prompt so it checks whether the prior
+attempt already completed the action before writing, submitting, or posting.
+
 For schedules and calendar entries, send the displayed `version` in the PATCH
 body or as a query parameter on DELETE and POST `/run`. An out-of-date request
 or a conflicting edit or deletion during execution returns HTTP 409.

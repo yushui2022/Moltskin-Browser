@@ -1270,8 +1270,13 @@ class _AgentExecutorMixin:
                 else:
                     done_q: queue.Queue[dict[str, Any]] = queue.Queue()
 
-                    def _worker(w_idx: int, m: dict[str, Any]) -> None:
-                        done_q.put(_exec_member(w_idx, m))
+                    def _worker(
+                        w_idx: int,
+                        m: dict[str, Any],
+                        done_q: queue.Queue[dict[str, Any]] = done_q,
+                        exec_member: Any = _exec_member,
+                    ) -> None:
+                        done_q.put(exec_member(w_idx, m))
 
                     with ThreadPoolExecutor(max_workers=min(6, len(wave_meta))) as pool:
                         for w_idx, m in enumerate(wave_meta):

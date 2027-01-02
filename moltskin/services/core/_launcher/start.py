@@ -641,6 +641,16 @@ def _launch_impl(
         )
         try:
             profile_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for _arg in command:
+                if _arg.startswith("--moltskin-media-devices="):
+                    chromium.persist_profile_media_chassis_pin(
+                        profile_dir,
+                        target_family=chromium._platform_family(current["chromium_platform"]),
+                        chromium_screen=current["chromium_screen"],
+                        chromium_webgl=current["chromium_webgl"],
+                        resolved_mode=_arg.split("=", 1)[1],
+                    )
+                    break
             (profile_dir / "DevToolsActivePort").unlink(missing_ok=True)
             if current["startup_page"] != "restore":
                 _clear_crash_exit_type(profile_dir)
