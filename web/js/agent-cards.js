@@ -782,49 +782,329 @@ function renderStructuredCard(card) {
   return el;
 }
 
+// Pre-computed 3D surging biometric fingerprint dot field (~460 particles, zero wireframe rings)
+const _TAKEOVER_BIO_POINTS = (() => {
+  const pts = [];
+  for (let ring = 1; ring <= 12; ring++) {
+    const count = 14 + ring * 5;
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2;
+      const r = ring * 0.086;
+      const warp = Math.sin(a * 2 + ring * 0.42) * 0.088 + Math.cos(a * 3 - ring * 0.28) * 0.042;
+      const rx = (r + warp) * 1.48;
+      const ry = (r + warp) * 0.82;
+      const nx = Math.cos(a) * rx;
+      const ny = Math.sin(a) * ry;
+      pts.push({ nx, ny, dist: Math.hypot(nx, ny), ring, a });
+    }
+  }
+  return pts;
+})();
+
+const _CF_BRAND_SVG = `<svg class="tk-brand-cf" viewBox="0 0 24 14" aria-hidden="true"><path fill="#F48120" d="M16.6 11.4h-11c-1.8 0-3.2-1.3-3.2-3 0-1.5 1.1-2.8 2.6-3 .6-2.4 2.8-4.2 5.4-4.2 2.8 0 5.1 2 5.5 4.7.3-.1.6-.1.9-.1 1.6 0 2.9 1.3 2.9 2.8 0 1.6-1.4 2.8-3.1 2.8Z"/><path fill="#FAAE40" d="M19.8 7.5c-.2 0-.4 0-.6.1.3.5.5 1.1.5 1.8 0 1-.4 1.8-1 2.4h2c1.2 0 2.1-.9 2.1-2.1 0-1.2-1-2.2-3-2.2Z"/></svg>`;
+
+function _classifyTakeoverContext(title, reason, instructions, proxyRaw) {
+  const combined = `${title || ""} ${reason || ""} ${instructions || ""}`;
+  const hostMatch = combined.match(/\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z]{2,})+)\b/i);
+  const host = hostMatch ? hostMatch[1].toLowerCase() : "";
+  const proxyShort = String(proxyRaw || "").replace(/（跟随本机\s*IP）/g, "本机 IP").trim();
+  const proxyTag = proxyShort ? ` · ${proxyShort}` : "";
+
+  if (/cloudflare|turnstile|正在进行安全验证/i.test(combined)) {
+    return {
+      isCloudflare: true,
+      hudIconHtml: _CF_BRAND_SVG,
+      hudLabel: "需要过 Cloudflare",
+      capText: `${host ? `${host} 需要过 Cloudflare` : "需要过 Cloudflare 人机验证"}${proxyTag}`,
+      step1Title: "在大屏中通过 Cloudflare 人机验证",
+      step1Sub: reason || "自动等待未通过，请在大屏手动勾选或完成滑块验证",
+      step2Title: "验证通过后交还 AI 继续",
+      step2Sub: "我将立即复核页面状态并继续后续任务",
+    };
+  }
+  if (/扫码|二维码|\bqr\b/i.test(combined)) {
+    return {
+      isCloudflare: false,
+      hudIconHtml: `<svg class="i" aria-hidden="true"><use href="#i-shield"></use></svg>`,
+      hudLabel: "需要扫码登录",
+      capText: `${host ? `${host} 需要扫码登录` : "请在大屏完成扫码登录"}${proxyTag}`,
+      step1Title: "在接管大屏中完成扫码登录",
+      step1Sub: reason || instructions || "扫描页面二维码并确认登录状态",
+      step2Title: "登录完成后交还 AI 继续",
+      step2Sub: "我将自动确认登录态并继续执行任务",
+    };
+  }
+  if (/2fa|二次验证|短信|验证码|人机|滑块|captcha|recaptcha|hcaptcha|totp|otp|风控/i.test(combined)) {
+    const is2fa = /2fa|二次验证|短信|totp|otp/i.test(combined);
+    return {
+      isCloudflare: false,
+      hudIconHtml: `<svg class="i" aria-hidden="true"><use href="#i-shield"></use></svg>`,
+      hudLabel: is2fa ? "需要二次安全验证" : "需要过人机验证",
+      capText: `${host ? `${host} ` : ""}${is2fa ? "需要二次安全验证" : "需要过人机安全验证"}${proxyTag}`,
+      step1Title: is2fa ? "在大屏中完成二次安全验证" : "在大屏中完成人机安全验证",
+      step1Sub: reason || instructions || "请在大屏手动完成当前安全校验",
+      step2Title: "验证通过后交还 AI 继续",
+      step2Sub: "我将立即复核页面状态并继续后续任务",
+    };
+  }
+  return {
+    isCloudflare: false,
+    hudIconHtml: `<svg class="i" aria-hidden="true"><use href="#i-window"></use></svg>`,
+    hudLabel: host ? `${host} · 等待接管` : "等待人工接管",
+    capText: `${title || "等待人工接管处理"}${proxyTag}`,
+    step1Title: "在接管大屏中完成当前操作",
+    step1Sub: reason || instructions || "AI 已暂停执行，请在大屏完成所需操作",
+    step2Title: "完成后交还 AI 继续",
+    step2Sub: "我将立即复核页面状态并继续后续任务",
+  };
+}
+
+function _mountTakeoverBioCanvas(stageEl, canvasEl, cardEl, getState) {
+  if (!stageEl || !canvasEl) return () => {};
+  const ctx = canvasEl.getContext("2d");
+  if (!ctx) return () => {};
+
+  const tilt = { tx: 0, ty: 0, cx: 0, cy: 0 };
+  const onMove = (e) => {
+    const r = stageEl.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const nx = (e.clientX - r.left) / r.width;
+    const ny = (e.clientY - r.top) / r.height;
+    stageEl.style.setProperty("--mx", `${(nx * 100).toFixed(1)}%`);
+    stageEl.style.setProperty("--my", `${(ny * 100).toFixed(1)}%`);
+    tilt.tx = (nx - 0.5) * 2;
+    tilt.ty = (ny - 0.5) * 2;
+  };
+  const onLeave = () => { tilt.tx = 0; tilt.ty = 0; };
+  stageEl.addEventListener("pointermove", onMove);
+  stageEl.addEventListener("pointerleave", onLeave);
+
+  let rafId = 0;
+  let stopped = false;
+  const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const drawFrame = (t) => {
+    const r = canvasEl.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const tw = Math.round(r.width * dpr);
+    const th = Math.round(r.height * dpr);
+    if (canvasEl.width !== tw || canvasEl.height !== th) {
+      canvasEl.width = tw;
+      canvasEl.height = th;
+    }
+    const w = r.width;
+    const h = r.height;
+    const st = getState();
+    const opened = Boolean(st.opened);
+    const resolved = Boolean(st.resolved);
+    const hasLiveBg = Boolean(st.hasLiveBg);
+    const op = resolved ? 0.35 : (hasLiveBg ? 0.72 : 1.0);
+
+    tilt.cx += (tilt.tx - tilt.cx) * 0.09;
+    tilt.cy += (tilt.ty - tilt.cy) * 0.09;
+
+    const cx = w * 0.5 + tilt.cx * 7;
+    const cy = h * 0.53 + tilt.cy * 4.5;
+    const scale = Math.min(w * 0.42, h * 0.67);
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+
+    const cMain = opened ? "16,185,129" : "99,102,241";
+    const cSec = "56,189,248";
+    const bg1 = ctx.createRadialGradient(cx, cy, 4, cx, cy, scale * 1.65);
+    bg1.addColorStop(0, `rgba(${cMain}, ${(0.30 * op).toFixed(3)})`);
+    bg1.addColorStop(0.55, `rgba(${cSec}, ${(0.12 * op).toFixed(3)})`);
+    bg1.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = bg1;
+    ctx.fillRect(0, 0, w, h);
+
+    const wavePos = (t * 0.44) % 1.45;
+    const waveFade = Math.max(0, 1 - wavePos / 1.45);
+    const sweepX = ((t * 0.26) % 1.45 - 0.22) * w;
+    const sGrad = ctx.createLinearGradient(sweepX - 64, 0, sweepX + 64, 0);
+    sGrad.addColorStop(0, "rgba(129,140,248,0)");
+    sGrad.addColorStop(0.5, `rgba(${opened ? "52,211,153" : "129,140,248"}, ${(0.11 * op).toFixed(3)})`);
+    sGrad.addColorStop(1, "rgba(129,140,248,0)");
+    ctx.fillStyle = sGrad;
+    ctx.fillRect(sweepX - 64, 0, 128, h);
+
+    for (let i = 0; i < _TAKEOVER_BIO_POINTS.length; i++) {
+      const pt = _TAKEOVER_BIO_POINTS[i];
+      const zWave =
+        Math.sin(pt.dist * 7.5 - t * 2.1 + pt.a * 0.8) * 0.82 +
+        Math.cos(pt.nx * 3.2 - t * 1.15) * 0.18;
+      const tiltY = pt.ny * 0.92 - zWave * 0.062;
+      const persp = 1 + zWave * 0.055;
+      const px = cx + (pt.nx * persp + tilt.cx * (zWave + 1) * 0.05) * scale;
+      const py = cy + (tiltY * persp + tilt.cy * (zWave + 1) * 0.035) * scale;
+
+      const distToWave = Math.abs(pt.dist - wavePos * 1.25);
+      const waveSpark = Math.max(0, 1 - distToWave * 3.8) * (0.35 + 0.65 * waveFade);
+      const beamSpark = Math.max(0, 1 - Math.abs(px - sweepX) / 48);
+      const energy = Math.min(1, waveSpark * 0.88 + beamSpark * 0.72);
+
+      const depth = (zWave + 1) * 0.5;
+      const rad = 0.85 + depth * 0.98 + energy * 1.22;
+      const alpha = (0.18 + depth * 0.27 + energy * 0.56) * op;
+
+      if (energy > 0.28) {
+        ctx.beginPath();
+        ctx.arc(px, py, rad * 2.55, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${opened ? "110,231,183" : "165,180,252"}, ${(energy * 0.24 * op).toFixed(3)})`;
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
+      const col = energy > 0.44
+        ? (opened ? "209,250,229" : "238,242,255")
+        : (opened ? "94,234,212" : (pt.ring % 2 === 0 ? "165,180,252" : "125,211,252"));
+      ctx.fillStyle = `rgba(${col}, ${Math.min(0.98, alpha).toFixed(3)})`;
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const loop = (now) => {
+    if (stopped) return;
+    if (!cardEl.isConnected || cardEl.dataset.resolved === "1" || cardEl.dataset.superseded === "1") {
+      if (cardEl.isConnected) drawFrame(1.4);
+      stop();
+      return;
+    }
+    if (!document.hidden) drawFrame(now * 0.001);
+    rafId = requestAnimationFrame(loop);
+  };
+
+  const stop = () => {
+    stopped = true;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    stageEl.removeEventListener("pointermove", onMove);
+    stageEl.removeEventListener("pointerleave", onLeave);
+  };
+
+  if (reduced) {
+    requestAnimationFrame(() => drawFrame(1.6));
+  } else {
+    rafId = requestAnimationFrame(loop);
+  }
+  return stop;
+}
+
 function buildInteractiveConfirmCard(ev, botContainer) {
   const card = document.createElement("div");
   const kind = ev.confirm_kind || "account";
   card.className = ("agent-confirm-card " + (kind === "takeover" ? "takeover" : kind === "publish" ? "publish" : kind === "picker" ? "picker" : "")).trim();
 
-  // Card Type 0: Human Takeover Card (AI paused for CAPTCHA / QR login / 2FA or user clicked Takeover)
+  // Card Type 0: Human Takeover Card (3D Surging Biometric Lightfield × 01→02 Porcelain Dual-Step Rail)
   if (kind === "takeover") {
     const prof = ev.profile || (Array.isArray(ev.profiles) ? ev.profiles[0] : null);
     const targetPid = String(prof?.id || "");
     const title = ev.title || "等待人工接管处理";
-    const reason = ev.reason || "AI 已暂停执行，请在窗口中完成当前操作后交还 AI 继续";
+    const reason = String(ev.reason || "").trim();
     const instructions = String(ev.instructions || "").trim();
-    const profHtml = prof ? `
-      <div class="agent-takeover-win">
-        <div class="agent-takeover-win-ico" aria-hidden="true">${agentAvatar(prof, false)}</div>
-        ${agentProfileMain(prof)}
-        ${targetPid
-          ? `<button type="button" class="agent-takeover-launch" data-takeover-open="${esc(targetPid)}"><svg class="i" aria-hidden="true"><use href="#i-expand"></use></svg><span>打开接管大屏</span></button>`
-          : agentProfileState(prof)}
-      </div>` : "";
+    const winLabel = prof ? `#${prof.seq ?? "?"} ${prof.name || prof.id || "目标窗口"}` : "目标浏览器窗口";
+    const ctxInfo = _classifyTakeoverContext(title, reason, instructions, prof?.proxy || "");
+
+    // Optional live frame backdrop if monitor already holds a crisp frame for this exact window
+    const monImg = typeof $ === "function" ? $("agentMonitorImg") : null;
+    const liveSrc = (targetPid && monImg && monImg.src && monImg.src.startsWith("data:image/") && agentState.monitorPid === targetPid)
+      ? monImg.src
+      : "";
+
     card.innerHTML = `
-      <div class="agent-takeover-head">
-        <span class="agent-takeover-ico" aria-hidden="true"><svg class="i"><use href="#i-shield"></use></svg></span>
-        <div class="agent-takeover-title-wrap">
-          <div class="agent-takeover-title-row">
-            <strong>${esc(title)}</strong>
-            <span class="agent-pill takeover-pill">已暂停 · 等待接管</span>
-          </div>
-          ${reason ? `<p class="agent-takeover-reason">${esc(reason)}</p>` : ""}
+      <div class="tk-bio-stage${targetPid ? " is-clickable" : ""}" data-tk-stage="1">
+        ${liveSrc ? `<img class="tk-bio-liveimg" src="${liveSrc}" alt="" aria-hidden="true">` : ""}
+        <canvas class="tk-bio-canvas" aria-hidden="true"></canvas>
+        <div class="tk-hud-top">
+          <span class="tk-hud-chip tk-hud-win">
+            ${prof ? `<span class="tk-hud-ico" aria-hidden="true">${agentAvatar(prof, true)}</span>` : ""}
+            <span>${esc(winLabel)}</span>
+          </span>
+          <span class="tk-hud-chip tk-hud-ctx${ctxInfo.isCloudflare ? " is-cf" : ""}">
+            ${ctxInfo.hudIconHtml}
+            <span>${esc(ctxInfo.hudLabel)}</span>
+          </span>
+        </div>
+        <div class="tk-stage-center">
+          ${targetPid
+            ? `<button type="button" class="tk-launch-pill" data-takeover-open="${esc(targetPid)}"><svg class="i" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg><span>进入接管大屏</span></button>`
+            : `<span class="tk-launch-pill is-static">${ctxInfo.hudIconHtml}<span>${esc(ctxInfo.hudLabel)}</span></span>`}
+          <span class="tk-stage-cap">${esc(ctxInfo.capText)}</span>
         </div>
       </div>
-      <div class="agent-card-body agent-takeover-body">
-        ${profHtml}
-        ${instructions ? `<div class="agent-takeover-instructions">${esc(instructions)}</div>` : ""}
-        <input type="text" class="agent-takeover-note" data-takeover-note placeholder="可选：给 AI 留一句备注（如：已过验证码 / 已扫码登录）" autocomplete="off">
-      </div>
-      <div class="agent-card-foot agent-confirm-btns agent-takeover-foot">
-        <button type="button" class="btn small agent-takeover-abort" data-cfm="no">中止任务</button>
-        <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes"><svg class="i" aria-hidden="true"><use href="#i-play-o"></use></svg><span>交还 AI 继续</span></button>
+      <div class="agent-card-body tk-body">
+        <div class="tk-steps">
+          <div class="tk-step is-active" data-tk-step="1">
+            <span class="tk-step-num" data-tk-num="1">01</span>
+            <div class="tk-step-txt">
+              <strong>${esc(ctxInfo.step1Title)}</strong>
+              <small>${esc(ctxInfo.step1Sub)}</small>
+            </div>
+            <span class="tk-step-state" data-tk-state="1">${targetPid ? "待打开" : "待处理"}</span>
+          </div>
+          <div class="tk-step" data-tk-step="2">
+            <span class="tk-step-num" data-tk-num="2">02</span>
+            <div class="tk-step-txt">
+              <strong>${esc(ctxInfo.step2Title)}</strong>
+              <small>${esc(ctxInfo.step2Sub)}</small>
+            </div>
+          </div>
+        </div>
+        <div class="tk-note-wrap" data-tk-note-wrap>
+          <input type="text" class="agent-takeover-note" data-takeover-note placeholder="可选备注（如：已过 Cloudflare / 已扫码），回车直接继续" autocomplete="off">
+        </div>
+        <div class="agent-card-foot agent-confirm-btns tk-foot">
+          <button type="button" class="btn small agent-takeover-abort" data-cfm="no">中止任务</button>
+          <button type="button" class="btn small tk-note-toggle" data-tk-note-toggle><svg class="i" aria-hidden="true"><use href="#i-edit"></use></svg><span>附言</span></button>
+          <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes"><svg class="i" aria-hidden="true"><use href="#i-play"></use></svg><span>交还 AI 继续</span></button>
+        </div>
       </div>`;
 
     let takeoverResolved = false;
     let takeoverInFlight = false;
+    let viewportOpened = false;
+
+    const stageEl = card.querySelector("[data-tk-stage]");
+    const canvasEl = card.querySelector(".tk-bio-canvas");
+    const stopBioCanvas = _mountTakeoverBioCanvas(stageEl, canvasEl, card, () => ({
+      opened: viewportOpened,
+      resolved: takeoverResolved,
+      hasLiveBg: Boolean(liveSrc),
+    }));
+
+    const markViewportOpened = () => {
+      if (takeoverResolved) return;
+      viewportOpened = true;
+      card.dataset.opened = "1";
+      const launchBtn = card.querySelector("[data-takeover-open]");
+      if (launchBtn) {
+        launchBtn.classList.add("is-opened");
+        const span = launchBtn.querySelector("span");
+        if (span) span.textContent = "大屏已打开 · 重新聚焦";
+      }
+      const s1 = card.querySelector('[data-tk-step="1"]');
+      const s2 = card.querySelector('[data-tk-step="2"]');
+      const n1 = card.querySelector('[data-tk-num="1"]');
+      const st1 = card.querySelector('[data-tk-state="1"]');
+      if (s1) { s1.classList.remove("is-active"); s1.classList.add("is-done"); }
+      if (s2) s2.classList.add("is-active");
+      if (n1) n1.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>`;
+      if (st1) st1.textContent = "已打开";
+    };
+
+    const openTargetViewport = () => {
+      if (!targetPid || takeoverResolved) return;
+      markViewportOpened();
+      if (typeof openLiveViewport === "function") {
+        openLiveViewport(targetPid);
+      }
+    };
+
     const resolveTakeover = async (approved, noteOverride) => {
       if (takeoverResolved || takeoverInFlight || agentState.streaming || card.dataset.superseded === "1") return;
       takeoverInFlight = true;
@@ -841,8 +1121,19 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         if (takeoverResolved) return;
         takeoverResolved = true;
         card.dataset.resolved = "1";
-        const pill = card.querySelector(".takeover-pill");
-        if (pill) pill.textContent = okFlag ? "已恢复执行" : "已中止";
+        stopBioCanvas();
+        const s1 = card.querySelector('[data-tk-step="1"]');
+        const s2 = card.querySelector('[data-tk-step="2"]');
+        const n1 = card.querySelector('[data-tk-num="1"]');
+        const n2 = card.querySelector('[data-tk-num="2"]');
+        const st1 = card.querySelector('[data-tk-state="1"]');
+        if (okFlag) {
+          if (s1) { s1.classList.remove("is-active"); s1.classList.add("is-done"); }
+          if (s2) { s2.classList.remove("is-active"); s2.classList.add("is-done"); }
+          if (n1) n1.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>`;
+          if (n2) n2.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>`;
+          if (st1) st1.textContent = "已完成";
+        }
         if (agentState.pendingTakeover?.confirm_id === ev.confirm_id) {
           agentState.pendingTakeover = null;
         }
@@ -904,9 +1195,19 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       window._syncLiveStageAiAura(targetPid, 0);
     }
 
-    card.querySelector("[data-takeover-open]")?.addEventListener("click", () => {
-      if (targetPid && typeof openLiveViewport === "function") {
-        openLiveViewport(targetPid);
+    card.querySelector("[data-takeover-open]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openTargetViewport();
+    });
+    if (targetPid && stageEl) {
+      stageEl.addEventListener("click", openTargetViewport);
+    }
+    card.querySelector("[data-tk-note-toggle]")?.addEventListener("click", () => {
+      const wrap = card.querySelector("[data-tk-note-wrap]");
+      if (!wrap) return;
+      wrap.classList.toggle("is-open");
+      if (wrap.classList.contains("is-open")) {
+        card.querySelector("[data-takeover-note]")?.focus();
       }
     });
     card.querySelector("[data-takeover-note]")?.addEventListener("keydown", (e) => {

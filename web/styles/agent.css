@@ -967,95 +967,162 @@
 .agent-confirm-card.publish .agent-card-foot, .agent-confirm-card.gate-card .agent-card-foot { background: #f8fafc; border-top-color: #e6e9f0; padding: 8px 12px; flex-wrap: nowrap; }
 .agent-pill.publish-pill { background: #fff7ed; color: #c2410c; border-color: #fed7aa; font-weight: 600; }
 .agent-pill.publish-pill .i { width: 11px; height: 11px; stroke-width: 2; }
-/* Human Takeover Checkpoint Card — architectural luxury (zero Bootstrap yellow box stacking) */
+/* Human Takeover Card — Flagship 3D Surging Biometric Lightfield × 01→02 Porcelain Dual-Step Rail */
+@property --tk-rim {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes tkRimSpin { to { --tk-rim: 360deg; } }
+
 .agent-confirm-card.takeover {
   position: relative;
-  border-color: #dce3ee; border-radius: 13px; background: #ffffff;
-  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, .12), 0 2px 6px -1px rgba(15, 23, 42, .04);
+  border-color: #dfe5ef; border-radius: 16px; background: #ffffff;
+  box-shadow: 0 18px 40px -18px rgba(15, 23, 42, .16), 0 2px 6px rgba(15, 23, 42, .04);
 }
-.agent-confirm-card.takeover::before {
-  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 1;
-  background: linear-gradient(90deg, rgba(217, 119, 6, 0.62) 0%, rgba(245, 158, 11, 0.22) 52%, transparent 100%);
+.tk-bio-stage {
+  position: relative; overflow: hidden;
+  height: 148px; padding: 11px 12px 12px;
+  background: radial-gradient(ellipse 90% 95% at 50% 42%, #131929 0%, #080b14 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; flex-direction: column; justify-content: space-between;
+  --mx: 50%; --my: 50%;
+}
+.tk-bio-stage.is-clickable { cursor: pointer; }
+.tk-bio-stage::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  background: radial-gradient(210px circle at var(--mx) var(--my), rgba(226, 232, 240, 0.12), transparent 70%);
+  opacity: 0; transition: opacity .26s ease;
+}
+.tk-bio-stage:hover::after { opacity: 1; }
+.agent-confirm-card.takeover[data-resolved="1"] .tk-bio-stage {
+  height: 108px; cursor: default;
+}
+.tk-bio-liveimg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center top; z-index: 0; pointer-events: none;
+  opacity: .24; filter: blur(1.4px) saturate(.82) brightness(.72);
+}
+.tk-bio-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  pointer-events: none; z-index: 1;
+}
+.tk-hud-top {
+  position: relative; z-index: 3;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+}
+.tk-hud-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8.5px;
+  border-radius: 999px; max-width: 58%;
+  background: rgba(8, 11, 20, 0.60); backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  font-size: 10.5px; font-weight: 560; color: #eef2f8; white-space: nowrap;
+}
+.tk-hud-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-hud-chip .i { width: 12px; height: 12px; flex: none; color: #cbd5e1; }
+.tk-hud-ico {
+  width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none;
+  filter: brightness(0) invert(1); opacity: .94;
+}
+.tk-hud-ico .mem-row-ico { width: 13px; height: 13px; }
+.tk-hud-ctx { max-width: 50%; flex: none; color: #e2e8f0; }
+.tk-hud-ctx.is-cf {
+  border-color: rgba(244, 129, 32, 0.36);
+  background: rgba(16, 14, 16, 0.68);
+  color: #fff7ed;
+}
+.tk-brand-cf { width: 16px; height: 10px; flex: none; display: block; }
+
+.tk-stage-center {
+  position: relative; z-index: 3; align-self: center; margin: auto 0;
+  display: flex; flex-direction: column; align-items: center; gap: 7px; max-width: 100%;
+}
+.tk-launch-pill {
+  position: relative; height: 35px; padding: 0 16px; border-radius: 999px; border: 0;
+  background: rgba(255, 255, 255, 0.93);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  color: #0b1120; font: inherit; font-size: 12px; font-weight: 630; letter-spacing: -.005em;
+  display: inline-flex; align-items: center; gap: 6.5px; cursor: pointer;
+  box-shadow:
+    0 12px 28px -6px rgba(0, 0, 0, .62),
+    0 2px 5px rgba(0, 0, 0, .28),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), background-color .18s ease, color .18s ease;
+}
+.tk-launch-pill::before {
+  content: ""; position: absolute; inset: -1px; border-radius: 999px; padding: 1px;
+  background: conic-gradient(from var(--tk-rim), rgba(255,255,255,.92), rgba(148,163,184,.45), rgba(165,180,252,.72), rgba(255,255,255,.92));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: tkRimSpin 6.5s linear infinite;
   pointer-events: none;
 }
-.agent-confirm-card.takeover[data-resolved="1"]::before { opacity: .28; }
-.agent-takeover-head {
-  display: flex; align-items: flex-start; gap: 11px;
-  padding: 13px 14px 12px;
-  background:
-    radial-gradient(ellipse 75% 130% at 8% -15%, rgba(217, 119, 6, 0.085), transparent 64%),
-    #ffffff;
-  border-bottom: 1px solid #edf1f7;
+.tk-launch-pill .i { width: 13px; height: 13px; flex: none; }
+.tk-launch-pill:hover:not(:disabled):not(.is-static) {
+  transform: translateY(-1px) scale(1.025); background: #ffffff;
 }
-.agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-head { background: #fafbfd; }
-.agent-takeover-ico {
-  width: 30px; height: 30px; border-radius: 8.5px; flex: none; margin-top: 1px;
+.tk-launch-pill.is-opened {
+  background: rgba(13, 18, 30, 0.76); color: #e2e8f0;
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+.tk-launch-pill.is-opened::before {
+  background: conic-gradient(from var(--tk-rim), rgba(226,232,240,.55), rgba(148,163,184,.2), rgba(110,231,183,.65), rgba(226,232,240,.55));
+}
+.tk-launch-pill.is-static,
+.agent-confirm-card.takeover[data-resolved="1"] .tk-launch-pill {
+  cursor: default; opacity: .78; transform: none;
+}
+.agent-confirm-card.takeover[data-resolved="1"] .tk-launch-pill::before { animation: none; opacity: .35; }
+.tk-stage-cap {
+  font-size: 10.5px; color: rgba(238, 242, 248, 0.88); letter-spacing: .01em;
+  padding: 2px 9.5px; border-radius: 999px; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: rgba(8, 11, 20, 0.56); backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* Porcelain 01→02 Dual-Step Rail Body (zero progress bar, zero demo badges) */
+.tk-body { padding: 13px 15px 12px; gap: 0; }
+.tk-steps { display: flex; flex-direction: column; gap: 2px; }
+.tk-step {
+  position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 6px 0;
+}
+.tk-step:first-child::after {
+  content: ""; position: absolute; left: 10px; top: 30px; bottom: -4px; width: 1px;
+  background: #e2e8f0;
+}
+.tk-step-num {
+  width: 21px; height: 21px; border-radius: 999px; flex: none; margin-top: 1px;
   display: grid; place-items: center;
-  background: linear-gradient(155deg, rgba(217, 119, 6, 0.12), rgba(217, 119, 6, 0.03));
-  border: 1px solid rgba(217, 119, 6, 0.24);
-  color: #b45309;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 1px 2px rgba(217, 119, 6, .08);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 10px; font-weight: 640;
+  background: #f6f8fc; border: 1px solid #dfe5ef; color: #94a3b8;
+  transition: background-color .22s ease, border-color .22s ease, color .22s ease;
 }
-.agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-ico {
-  background: #f1f5f9; border-color: #e2e8f0; color: #64748b; box-shadow: none;
+.tk-step-num .i { width: 11px; height: 11px; stroke-width: 2.5; }
+.tk-step.is-active .tk-step-num { background: #0f172a; border-color: #0f172a; color: #ffffff; }
+.tk-step.is-done .tk-step-num { background: #f6f8fc; border-color: #0f172a; color: #0f172a; }
+.tk-step-txt { flex: 1; min-width: 0; }
+.tk-step-txt strong { display: block; font-size: 12.5px; font-weight: 610; color: #0f172a; line-height: 1.32; }
+.tk-step-txt small {
+  display: block; font-size: 11px; color: #64748b; margin-top: 2px; line-height: 1.45;
+  word-break: break-word;
 }
-.agent-takeover-ico .i { width: 15px; height: 15px; }
-.agent-takeover-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.agent-takeover-title-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+.tk-step-state {
+  font-size: 10.5px; font-weight: 540; color: #94a3b8; white-space: nowrap; flex: none; margin-top: 2px;
 }
-.agent-takeover-title-row strong {
-  font-size: 13.5px; font-weight: 640; letter-spacing: -.015em; color: #0f172a; line-height: 1.25;
+.tk-step.is-done .tk-step-state { color: #334155; font-weight: 580; }
+
+.tk-note-wrap {
+  overflow: hidden; max-height: 0; opacity: 0; margin-top: 0;
+  transition: max-height .22s ease, opacity .2s ease, margin-top .2s ease;
 }
-.agent-takeover-reason {
-  margin: 0; font-size: 12px; color: #525f72; line-height: 1.5; word-break: break-word;
-}
-.agent-pill.takeover-pill {
-  flex: none; height: 20px; padding: 0 7px; border-radius: 6px;
-  background: rgba(217, 119, 6, 0.075); color: #9a5b13;
-  border: 1px solid rgba(217, 119, 6, 0.22);
-  font-size: 10.5px; font-weight: 580; line-height: 1;
-}
-.agent-confirm-card.takeover[data-resolved="1"] .agent-pill.takeover-pill {
-  background: #f1f5f9; color: #64748b; border-color: #e2e8f0;
-}
-.agent-takeover-body { padding: 12px 14px 13px; gap: 11px; }
-.agent-takeover-win {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8.5px 9px 8.5px 10px; border-radius: 9.5px;
-  background: #f6f8fb; border: 1px solid #e6ecf4; min-width: 0;
-}
-.agent-takeover-win-ico {
-  width: 28px; height: 28px; border-radius: 7.5px; flex: none;
-  display: grid; place-items: center;
-  background: #ffffff; border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
-}
-.agent-takeover-win-ico .mem-row-ico { width: 17px; height: 17px; }
-.agent-takeover-launch {
-  height: 28px; padding: 0 10px; border-radius: 7.5px; flex: none;
-  display: inline-flex; align-items: center; gap: 5px;
-  border: 1px solid #d5dde9; background: #ffffff; color: #0f172a;
-  font: inherit; font-size: 11.5px; font-weight: 580; cursor: pointer; white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .05);
-  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
-}
-.agent-takeover-launch .i { width: 12.5px; height: 12.5px; color: #475569; }
-.agent-takeover-launch:hover:not(:disabled) {
-  background: #f8fafc; border-color: #94a3b8;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, .08);
-}
-.agent-takeover-launch:hover:not(:disabled) .i { color: #0f172a; }
-.agent-takeover-launch:disabled { opacity: .5; cursor: not-allowed; }
-.agent-takeover-instructions {
-  margin: 0; padding: 1px 2px 1px 11px; border-radius: 0;
-  background: transparent; border: 0; border-left: 2px solid rgba(217, 119, 6, 0.42);
-  color: #334155; font-size: 12px; line-height: 1.56; white-space: pre-wrap;
-}
+.tk-note-wrap.is-open { max-height: 44px; opacity: 1; margin-top: 9px; }
 .agent-takeover-note {
-  width: 100%; height: 34px; padding: 0 11px; border-radius: 8.5px;
-  border: 1px solid #e2e8f0; background: #f8fafc; color: #0f172a;
-  font: inherit; font-size: 12px; outline: none;
+  width: 100%; height: 33px; padding: 0 11px; border-radius: 8.5px;
+  border: 1px solid #e2e8f0; background: #f6f8fc; color: #0f172a;
+  font: inherit; font-size: 11.5px; outline: none;
   transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
 .agent-takeover-note::placeholder { color: #94a3b8; }
@@ -1063,27 +1130,37 @@
   background: #ffffff; border-color: #94a3b8;
   box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.06);
 }
-.agent-card-foot.agent-takeover-foot {
-  padding: 9px 14px; background: #f9fafc; border-top-color: #edf1f7;
-  justify-content: space-between;
+
+.agent-card-foot.tk-foot {
+  margin-top: 10px; padding: 10px 0 0;
+  background: transparent; border-top: 1px solid #edf1f7;
+  justify-content: flex-start; gap: 6px;
 }
-.agent-dock .btn.small.agent-takeover-abort {
-  margin-inline-end: auto;
+.agent-dock .btn.small.agent-takeover-abort,
+.agent-dock .btn.small.tk-note-toggle {
   background: transparent; border-color: transparent; color: #64748b;
-  padding: 0 8px; font-weight: 520;
+  padding: 0 8px; font-weight: 530; height: 29px; border-radius: 7.5px;
 }
 .agent-dock .btn.small.agent-takeover-abort:hover:not(:disabled) {
-  background: rgba(220, 38, 38, 0.07); border-color: transparent; color: #dc2626;
+  background: rgba(220, 38, 38, 0.075); border-color: transparent; color: #dc2626;
 }
+.agent-dock .btn.small.tk-note-toggle:hover:not(:disabled) {
+  background: #f4f6fa; border-color: transparent; color: #0f172a;
+}
+.agent-dock .btn.small.tk-note-toggle .i { width: 12px; height: 12px; }
 .agent-dock .btn.small.primary.agent-takeover-resume {
-  height: 30px; padding: 0 13px; border-radius: 8px; font-weight: 580;
+  margin-inline-start: auto;
+  height: 31px; padding: 0 14px; border-radius: 8.5px; font-weight: 600;
   background: #0f172a; border-color: #0f172a; color: #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, .16);
+  box-shadow: 0 3px 10px -4px rgba(15, 23, 42, .28);
 }
 .agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
   background: #1e293b; border-color: #1e293b;
 }
-.agent-dock .btn.small.primary.agent-takeover-resume .i { width: 13px; height: 13px; }
+.agent-dock .btn.small.primary.agent-takeover-resume .i { width: 11px; height: 11px; }
+@media (prefers-reduced-motion: reduce) {
+  .tk-launch-pill::before { animation: none; }
+}
 .agent-gate-list {
   display: flex; flex-direction: column; border: 1px solid #e4e7ec; border-radius: 8px;
   background: #ffffff; overflow: hidden;
@@ -2298,51 +2375,23 @@
   background: #222e42; color: #cbd5e1;
 }
 :root[data-mode="dark"] .agent-confirm-card.takeover {
-  background: #151e2c; border-color: #273549;
-  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, .58), 0 2px 6px rgba(0, 0, 0, .28);
+  background: #121826; border-color: #232f44;
+  box-shadow: 0 22px 48px -16px rgba(0, 0, 0, .70);
 }
-:root[data-mode="dark"] .agent-confirm-card.takeover::before {
-  background: linear-gradient(90deg, rgba(251, 191, 36, 0.72) 0%, rgba(251, 191, 36, 0.22) 52%, transparent 100%);
+:root[data-mode="dark"] .tk-step:first-child::after { background: #233044; }
+:root[data-mode="dark"] .tk-step-num {
+  background: #161f30; border-color: #27344a; color: #64748b;
 }
-:root[data-mode="dark"] .agent-takeover-head {
-  background:
-    radial-gradient(ellipse 75% 130% at 8% -15%, rgba(251, 191, 36, 0.105), transparent 64%),
-    #172131;
-  border-bottom-color: rgba(255, 255, 255, 0.065);
+:root[data-mode="dark"] .tk-step.is-active .tk-step-num {
+  background: #f1f5f9; border-color: #f1f5f9; color: #0f172a;
 }
-:root[data-mode="dark"] .agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-head { background: #141c29; }
-:root[data-mode="dark"] .agent-takeover-ico {
-  background: linear-gradient(155deg, rgba(251, 191, 36, 0.16), rgba(251, 191, 36, 0.04));
-  border-color: rgba(251, 191, 36, 0.30); color: #fcd34d; box-shadow: none;
+:root[data-mode="dark"] .tk-step.is-done .tk-step-num {
+  background: #161f30; border-color: #e2e8f0; color: #f1f5f9;
 }
-:root[data-mode="dark"] .agent-confirm-card.takeover[data-resolved="1"] .agent-takeover-ico {
-  background: #1d2738; border-color: #2c3b52; color: #8fa0b8;
-}
-:root[data-mode="dark"] .agent-takeover-title-row strong { color: #f8fafc; }
-:root[data-mode="dark"] .agent-takeover-reason { color: #94a3b8; }
-:root[data-mode="dark"] .agent-pill.takeover-pill {
-  background: rgba(251, 191, 36, 0.11); color: #fcd34d; border-color: rgba(251, 191, 36, 0.26);
-}
-:root[data-mode="dark"] .agent-confirm-card.takeover[data-resolved="1"] .agent-pill.takeover-pill {
-  background: #1d2738; color: #8fa0b8; border-color: #2b3950;
-}
-:root[data-mode="dark"] .agent-takeover-win {
-  background: #101723; border-color: #233044;
-}
-:root[data-mode="dark"] .agent-takeover-win-ico {
-  background: #182233; border-color: #2a3950; box-shadow: none;
-}
-:root[data-mode="dark"] .agent-takeover-launch {
-  background: #1b2536; border-color: #32425b; color: #f1f5f9; box-shadow: none;
-}
-:root[data-mode="dark"] .agent-takeover-launch .i { color: #94a3b8; }
-:root[data-mode="dark"] .agent-takeover-launch:hover:not(:disabled) {
-  background: #233047; border-color: #4b6182; color: #ffffff;
-}
-:root[data-mode="dark"] .agent-takeover-launch:hover:not(:disabled) .i { color: #f8fafc; }
-:root[data-mode="dark"] .agent-takeover-instructions {
-  background: transparent; border-left-color: rgba(251, 191, 36, 0.46); color: #cbd5e1;
-}
+:root[data-mode="dark"] .tk-step-txt strong { color: #f1f5f9; }
+:root[data-mode="dark"] .tk-step-txt small { color: #8fa0b8; }
+:root[data-mode="dark"] .tk-step-state { color: #64748b; }
+:root[data-mode="dark"] .tk-step.is-done .tk-step-state { color: #cbd5e1; }
 :root[data-mode="dark"] .agent-takeover-note {
   background: #0e1521; border-color: #243247; color: #e8eef7;
 }
@@ -2350,18 +2399,22 @@
 :root[data-mode="dark"] .agent-takeover-note:focus {
   background: #111927; border-color: #4c6282; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.12);
 }
-:root[data-mode="dark"] .agent-card-foot.agent-takeover-foot {
-  background: #111824; border-top-color: rgba(255, 255, 255, 0.06);
+:root[data-mode="dark"] .agent-card-foot.tk-foot {
+  background: transparent; border-top-color: rgba(255, 255, 255, 0.07);
 }
-:root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary) {
+:root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary),
+:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary) {
   background: transparent; border-color: transparent; color: #8fa0b8;
 }
 :root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary):hover:not(:disabled) {
   background: rgba(248, 113, 113, 0.12); border-color: transparent; color: #fca5a5;
 }
+:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06); border-color: transparent; color: #f1f5f9;
+}
 :root[data-mode="dark"] .agent-dock .btn.small.primary.agent-takeover-resume {
-  background: #e2e8f0; border-color: #e2e8f0; color: #0f172a;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+  background: #f1f5f9; border-color: #f1f5f9; color: #0f172a;
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, .42);
 }
 :root[data-mode="dark"] .agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
   background: #ffffff; border-color: #ffffff; color: #0f172a;
