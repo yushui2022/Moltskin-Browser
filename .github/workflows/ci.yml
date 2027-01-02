@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Lint (Python)
-        run: ruff check --select E9,F chromium moltskin tests scripts
+        run: ruff check --select E9,F,B023 chromium moltskin tests scripts
       - name: Syntax check (Frontend JS)
         run: |
           for f in web/i18n.js web/js/*.js; do
