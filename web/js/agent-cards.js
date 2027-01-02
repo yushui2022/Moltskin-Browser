@@ -1058,10 +1058,12 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         <div class="tk-note-wrap" data-tk-note-wrap>
           <input type="text" class="agent-takeover-note" data-takeover-note placeholder="可选备注（如：已过 Cloudflare / 已扫码），回车直接继续" autocomplete="off">
         </div>
-        <div class="agent-card-foot agent-confirm-btns tk-foot">
-          <button type="button" class="btn small agent-takeover-abort" data-cfm="no">中止任务</button>
-          <button type="button" class="btn small tk-note-toggle" data-tk-note-toggle><svg class="i" aria-hidden="true"><use href="#i-edit"></use></svg><span>附言</span></button>
-          <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes"><svg class="i" aria-hidden="true"><use href="#i-play"></use></svg><span>交还 AI 继续</span></button>
+      </div>
+      <div class="agent-card-foot agent-confirm-btns tk-foot">
+        <button type="button" class="btn small agent-takeover-abort" data-cfm="no"><svg class="i" aria-hidden="true"><use href="#i-x"></use></svg><span>中止任务</span></button>
+        <div class="tk-foot-right">
+          <button type="button" class="btn small tk-note-toggle" data-tk-note-toggle aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-edit"></use></svg><span>附言</span></button>
+          <button type="button" class="btn small primary agent-takeover-resume" data-cfm="yes"><span>交还 AI 继续</span><svg class="i" aria-hidden="true"><use href="#i-right"></use></svg></button>
         </div>
       </div>`;
 
@@ -1202,11 +1204,16 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     if (targetPid && stageEl) {
       stageEl.addEventListener("click", openTargetViewport);
     }
-    card.querySelector("[data-tk-note-toggle]")?.addEventListener("click", () => {
+    card.querySelector("[data-tk-note-toggle]")?.addEventListener("click", (e) => {
       const wrap = card.querySelector("[data-tk-note-wrap]");
+      const btn = e.currentTarget;
       if (!wrap) return;
-      wrap.classList.toggle("is-open");
-      if (wrap.classList.contains("is-open")) {
+      const open = wrap.classList.toggle("is-open");
+      if (btn) {
+        btn.classList.toggle("is-active", open);
+        btn.setAttribute("aria-expanded", String(open));
+      }
+      if (open) {
         card.querySelector("[data-takeover-note]")?.focus();
       }
     });

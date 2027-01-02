@@ -1132,32 +1132,58 @@
 }
 
 .agent-card-foot.tk-foot {
-  margin-top: 10px; padding: 10px 0 0;
-  background: transparent; border-top: 1px solid #edf1f7;
-  justify-content: flex-start; gap: 6px;
+  margin: 0; padding: 9.5px 15px 10px;
+  background: #fafbfd; border-top: 1px solid #edf1f7;
+  justify-content: space-between; align-items: center; gap: 8px;
 }
-.agent-dock .btn.small.agent-takeover-abort,
-.agent-dock .btn.small.tk-note-toggle {
+.tk-foot-right {
+  display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; flex: none;
+}
+.agent-dock .btn.small.agent-takeover-abort {
+  margin-inline-start: -7px;
+  height: 29px; padding: 0 8px; border-radius: 999px; gap: 4.5px;
   background: transparent; border-color: transparent; color: #64748b;
-  padding: 0 8px; font-weight: 530; height: 29px; border-radius: 7.5px;
+  font-size: 11.5px; font-weight: 530;
+  transition: background-color .15s ease, color .15s ease;
 }
+.agent-dock .btn.small.agent-takeover-abort .i { width: 12px; height: 12px; opacity: .78; }
 .agent-dock .btn.small.agent-takeover-abort:hover:not(:disabled) {
-  background: rgba(220, 38, 38, 0.075); border-color: transparent; color: #dc2626;
+  background: rgba(220, 38, 38, 0.08); border-color: transparent; color: #dc2626;
 }
+.agent-dock .btn.small.agent-takeover-abort:hover:not(:disabled) .i { opacity: 1; }
+.agent-dock .btn.small.tk-note-toggle {
+  height: 30px; padding: 0 11px; border-radius: 999px; gap: 5px;
+  background: #ffffff; border: 1px solid #dde3ee; color: #475569;
+  font-size: 11.5px; font-weight: 550;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.agent-dock .btn.small.tk-note-toggle .i { width: 11.5px; height: 11.5px; color: #64748b; }
 .agent-dock .btn.small.tk-note-toggle:hover:not(:disabled) {
-  background: #f4f6fa; border-color: transparent; color: #0f172a;
+  background: #f8fafc; border-color: #cbd5e1; color: #0f172a;
 }
-.agent-dock .btn.small.tk-note-toggle .i { width: 12px; height: 12px; }
+.agent-dock .btn.small.tk-note-toggle:hover:not(:disabled) .i { color: #0f172a; }
+.agent-dock .btn.small.tk-note-toggle.is-active {
+  background: #f1f5f9; border-color: #94a3b8; color: #0f172a;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, .06);
+}
+.agent-dock .btn.small.tk-note-toggle.is-active .i { color: #0f172a; }
 .agent-dock .btn.small.primary.agent-takeover-resume {
-  margin-inline-start: auto;
-  height: 31px; padding: 0 14px; border-radius: 8.5px; font-weight: 600;
-  background: #0f172a; border-color: #0f172a; color: #ffffff;
-  box-shadow: 0 3px 10px -4px rgba(15, 23, 42, .28);
+  height: 30px; padding: 0 13px 0 15px; border-radius: 999px; gap: 5px;
+  font-size: 12px; font-weight: 590; letter-spacing: -.005em;
+  background: linear-gradient(180deg, #1e293b 0%, #0b1120 100%);
+  border: 1px solid #0b1120; color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 4px 12px -4px rgba(15, 23, 42, .38), 0 1px 2px rgba(15, 23, 42, .18);
+  transition: transform .15s ease, box-shadow .16s ease, filter .15s ease;
+}
+.agent-dock .btn.small.primary.agent-takeover-resume .i {
+  width: 12.5px; height: 12.5px; opacity: .88; transition: transform .16s ease;
 }
 .agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
-  background: #1e293b; border-color: #1e293b;
+  filter: brightness(1.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 6px 16px -4px rgba(15, 23, 42, .45);
 }
-.agent-dock .btn.small.primary.agent-takeover-resume .i { width: 11px; height: 11px; }
+.agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) .i { transform: translateX(1.5px); }
 @media (prefers-reduced-motion: reduce) {
   .tk-launch-pill::before { animation: none; }
 }
@@ -2400,24 +2426,32 @@
   background: #111927; border-color: #4c6282; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.12);
 }
 :root[data-mode="dark"] .agent-card-foot.tk-foot {
-  background: transparent; border-top-color: rgba(255, 255, 255, 0.07);
+  background: #0f1522; border-top-color: rgba(255, 255, 255, 0.068);
 }
-:root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary),
-:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary) {
+:root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary) {
   background: transparent; border-color: transparent; color: #8fa0b8;
 }
 :root[data-mode="dark"] .agent-dock .btn.small.agent-takeover-abort:not(.primary):hover:not(:disabled) {
   background: rgba(248, 113, 113, 0.12); border-color: transparent; color: #fca5a5;
 }
+:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary) {
+  background: #182132; border-color: #29364d; color: #cbd5e1; box-shadow: none;
+}
+:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary) .i { color: #8fa0b8; }
 :root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary):hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.06); border-color: transparent; color: #f1f5f9;
+  background: #1e2a40; border-color: #3a4c6b; color: #f8fafc;
+}
+:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle:not(.primary):hover:not(:disabled) .i { color: #f8fafc; }
+:root[data-mode="dark"] .agent-dock .btn.small.tk-note-toggle.is-active:not(.primary) {
+  background: #223047; border-color: #4f6488; color: #ffffff;
 }
 :root[data-mode="dark"] .agent-dock .btn.small.primary.agent-takeover-resume {
-  background: #f1f5f9; border-color: #f1f5f9; color: #0f172a;
-  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, .42);
+  background: linear-gradient(180deg, #ffffff 0%, #e5ebf4 100%);
+  border-color: #f1f5f9; color: #0b1120;
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 14px -4px rgba(0, 0, 0, .55);
 }
 :root[data-mode="dark"] .agent-dock .btn.small.primary.agent-takeover-resume:hover:not(:disabled) {
-  background: #ffffff; border-color: #ffffff; color: #0f172a;
+  background: #ffffff; border-color: #ffffff; color: #0b1120;
 }
 :root[data-mode="dark"] .agent-step.err .agent-step-detail-pre {
   background: rgba(239, 68, 68, 0.12); border-color: rgba(248, 113, 113, 0.28); color: #fca5a5;
