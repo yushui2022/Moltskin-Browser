@@ -77,7 +77,9 @@
     "KV 缓存命中": "Trúng bộ đệm KV",
     "已自动折叠历史网页快照": "Đã tự động thu gọn ảnh chụp trang cũ",
     "发送消息后将展示网页与对话上下文构成": "Chi tiết ngữ cảnh web và hội thoại hiện sau khi gửi tin",
-    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Tùy chọn: giữ dữ liệu trang hoặc trạng thái cửa sổ (vd. #1 Grok)"
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Tùy chọn: giữ dữ liệu trang hoặc trạng thái cửa sổ (vd. #1 Grok)",
+    "复制 QQ 群号 1107954733": "Sao chép mã nhóm QQ 1107954733",
+    "已复制 QQ 群号 1107954733": "Đã sao chép mã nhóm QQ 1107954733"
   },
   "static": {
     "! 固定 IP 锁": "! Khóa IP tĩnh",

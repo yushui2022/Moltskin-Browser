@@ -77,7 +77,9 @@
     "KV 缓存命中": "KV cache hit",
     "已自动折叠历史网页快照": "Older page snapshots auto-folded",
     "发送消息后将展示网页与对话上下文构成": "Web & chat context breakdown appears once you send a message",
-    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Optional: keep specific page data or window state (e.g., #1 Grok)"
+    "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Optional: keep specific page data or window state (e.g., #1 Grok)",
+    "复制 QQ 群号 1107954733": "Copy QQ group ID 1107954733",
+    "已复制 QQ 群号 1107954733": "Copied QQ group ID 1107954733"
   },
   "static": {
     "! 固定 IP 锁": "! Static IP Lock",
