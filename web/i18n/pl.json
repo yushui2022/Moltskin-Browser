@@ -79,7 +79,9 @@
     "发送消息后将展示网页与对话上下文构成": "Podział kontekstu web i czatu pojawi się po wysłaniu wiadomości",
     "可选：优先保留网页数据或窗口状态（如 #1 Grok）": "Opcjonalnie: zachowaj dane strony lub stan okna (np. #1 Grok)",
     "复制 QQ 群号 1107954733": "Kopiuj ID grupy QQ 1107954733",
-    "已复制 QQ 群号 1107954733": "Skopiowano ID grupy QQ 1107954733"
+    "已复制 QQ 群号 1107954733": "Skopiowano ID grupy QQ 1107954733",
+    "微信四群": "Grupa WeChat 4",
+    "社区四群": "Grupa 4"
   },
   "static": {
     "! 固定 IP 锁": "! Blokada stałego IP",

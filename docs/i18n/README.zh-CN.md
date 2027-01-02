@@ -159,12 +159,12 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 欢迎通过 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues)、[Discussions](https://github.com/yushui2022/Moltskin-Browser/discussions) 与 Pull Request 反馈问题、提出建议或参与代码共建；提交 PR 前请先阅读 [贡献指南](CONTRIBUTING.zh-CN.md)（[English](../../CONTRIBUTING.md)）。本项目未来将**一直保持开源 + 无内购服务**，与社区共同建设维护。
 
 - **Discord 社区**：欢迎加入官方 Discord 服务器 **[discord.gg/KaRR3RXVB](https://discord.gg/KaRR3RXVB)**，实时交流防关联实践、Agent/MCP 接入与版本动态。
-- **QQ / 微信交流群**：欢迎扫码加入 **Moltskin 开源技术交流群** —— 推荐左侧 **QQ 群（群号 `1107954733`，永久有效不过期）** 或右侧 **微信社区三群**（微信一群、二群均已满；如微信二维码过期，可直接加 QQ 群或在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群码）：
+- **QQ / 微信交流群**：欢迎扫码加入 **Moltskin 开源技术交流群** —— 推荐左侧 **QQ 群（群号 `1107954733`，永久有效不过期）** 或右侧 **微信社区四群**（微信一群、二群、三群均已满；如微信二维码过期，可直接加 QQ 群或在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群码）：
 
 <p align="center">
   <img src="../qq-group-qr.png" width="210" alt="Moltskin QQ 交流群二维码（群号 1107954733）">
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="../wechat-group-3-qr.png" width="210" alt="Moltskin 微信社区三群二维码">
+  <img src="../wechat-group-4-qr.png" width="210" alt="Moltskin 微信社区四群二维码">
 </p>
 
 > **群规提示**：交流群仅限开源技术讨论（内核补丁、指纹隔离、Agent/MCP 接入与 Bug 反馈）。严禁推销代理/VPN、买卖账号、兜售第三方付费打包版或讨论违规用途。

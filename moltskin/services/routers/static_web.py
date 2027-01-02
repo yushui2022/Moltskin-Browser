@@ -372,25 +372,34 @@ def qq_group_qr_png():
 
 @router.get("/assets/wechat-group-qr.png")
 def wechat_group_qr_png():
-    # Group 1 is full; fall back to Group 3 for older cached views.
+    # Group 1 is full; fall back to Group 4 for older cached views.
     try:
         return _serve_wechat_qr("wechat-group-qr.png")
     except HTTPException:
-        return _serve_wechat_qr("wechat-group-3-qr.png")
+        return _serve_wechat_qr("wechat-group-4-qr.png")
 
 
 @router.get("/assets/wechat-group-2-qr.png")
 def wechat_group_2_qr_png():
-    # Group 2 is full; fall back to Group 3 for older cached views.
+    # Group 2 is full; fall back to Group 4 for older cached views.
     try:
         return _serve_wechat_qr("wechat-group-2-qr.png")
     except HTTPException:
-        return _serve_wechat_qr("wechat-group-3-qr.png")
+        return _serve_wechat_qr("wechat-group-4-qr.png")
 
 
 @router.get("/assets/wechat-group-3-qr.png")
 def wechat_group_3_qr_png():
-    return _serve_wechat_qr("wechat-group-3-qr.png")
+    # Group 3 is full; fall back to Group 4 for older cached views.
+    try:
+        return _serve_wechat_qr("wechat-group-3-qr.png")
+    except HTTPException:
+        return _serve_wechat_qr("wechat-group-4-qr.png")
+
+
+@router.get("/assets/wechat-group-4-qr.png")
+def wechat_group_4_qr_png():
+    return _serve_wechat_qr("wechat-group-4-qr.png")
 
 
 _SAFE_FONT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
