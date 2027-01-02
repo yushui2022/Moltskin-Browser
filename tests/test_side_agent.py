@@ -1167,6 +1167,291 @@ def test_window_sop_playbook_distillation_and_cooldown(data_dir):
         assert "手动校准版" in side_agent.get_window_memory(pid)["sop_playbook"]
 
 
+def test_window_sop_distill_extracts_run_browser_steps_traces(data_dir):
+    with TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"}) as client:
+        pid = (
+            client.post(
+                "/api/v1/profiles",
+                json={"name": "小红书主力号", "social_platform": "xiaohongshu", "account_username": "xhs_creator"},
+            )
+            .raise_for_status()
+            .json()["data"]["id"]
+        )
+
+        distill_calls: list[dict[str, Any]] = []
+
+        def fake_distill(*, profile, user_goal, step_lines, existing_sop, api_key):
+            distill_calls.append(
+                {
+                    "pid": profile["id"],
+                    "goal": user_goal,
+                    "steps": list(step_lines),
+                    "existing": existing_sop,
+                }
+            )
+            return (
+                "常用入口：https://creator.xiaohongshu.com/publish/publish\n"
+                "标准步骤：1. 打开创作者发布页 -> 2. 填写标题并选择分区 -> 3. 点击发布提交\n"
+                "元素与注意：提交按钮 `#publish-btn` 需等待可见后再点击"
+            )
+
+        secret_caption = "SECRET_CAPTION_TOKEN_7788"
+        secret_option = "SECRET_OPTION_VALUE_4455"
+        secret_prompt = "SECRET_DIALOG_PROMPT_1122"
+
+        # 1) Single navigation padded with sleep/use_tab must not inflate step count to trigger SOP distillation
+        padded_msgs = [
+            {"role": "user", "content": "打开发布页等一下"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "b_pad",
+                        "type": "function",
+                        "function": {
+                            "name": "run_browser_steps",
+                            "arguments": json.dumps(
+                                {
+                                    "profile_id": pid,
+                                    "steps": [
+                                        {"action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com"},
+                                        {"action": "use_tab", "target_id": "tab-1"},
+                                        {"action": "sleep", "seconds": 0.5},
+                                        {"action": "sleep", "seconds": 0.5},
+                                    ],
+                                }
+                            ),
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "b_pad",
+                "content": json.dumps(
+                    {
+                        "ok": True,
+                        "steps_executed": 4,
+                        "results": [
+                            {"step": 1, "action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com", "reused": False},
+                            {"step": 2, "action": "use_tab", "ok": True, "target_id": "tab-1"},
+                            {"step": 3, "action": "sleep", "seconds": 0.5},
+                            {"step": 4, "action": "sleep", "seconds": 0.5},
+                        ],
+                    }
+                ),
+            },
+        ]
+        assert side_agent.maybe_schedule_post_turn_sop_distill(padded_msgs, distill_fn=fake_distill, run_async=False) == []
+
+        # 2) Unrecovered mid-batch failure (even after 3 executed steps + error-inspection snapshot) must NOT distill a broken SOP
+        unrecovered_msgs = [
+            {"role": "user", "content": "发布图文笔记"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "b_fail",
+                        "type": "function",
+                        "function": {
+                            "name": "run_browser_steps",
+                            "arguments": json.dumps(
+                                {
+                                    "profile_id": pid,
+                                    "steps": [
+                                        {"action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com/publish/publish"},
+                                        {"action": "click", "target": "#graphic-tab"},
+                                        {"action": "fill", "target": "#title-input", "value": secret_caption},
+                                        {"action": "click", "target": "#broken-publish-btn", "purpose": "publish_or_submit"},
+                                    ],
+                                }
+                            ),
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "b_fail",
+                "content": json.dumps(
+                    {
+                        "ok": False,
+                        "failed_step": 4,
+                        "failed_action": "click",
+                        "steps_executed": 3,
+                        "results": [
+                            {"step": 1, "action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com/publish/publish"},
+                            {"step": 2, "action": "click", "target": "#graphic-tab", "ok": True, "selector": "#graphic-tab"},
+                            {"step": 3, "action": "fill", "target": "#title-input", "chars": len(secret_caption), "ok": True},
+                        ],
+                        "error": "ELEMENT_NOT_FOUND: #broken-publish-btn",
+                    }
+                ),
+            },
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "b_snap_check",
+                        "type": "function",
+                        "function": {
+                            "name": "snapshot_page",
+                            "arguments": json.dumps({"profile_id": pid}),
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "b_snap_check",
+                "content": json.dumps({"url": "https://creator.xiaohongshu.com/publish/publish", "title": "发布笔记"}),
+            },
+        ]
+        assert side_agent.maybe_schedule_post_turn_sop_distill(unrecovered_msgs, distill_fn=fake_distill, run_async=False) == []
+        assert len(distill_calls) == 0
+
+        # 3) Successful batched run_browser_steps turn distills SOP with sanitized trace & resolved @N selector
+        batch_ok_msgs = [
+            {"role": "user", "content": "去小红书创作者中心填写标题分区并提交图文"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "b_ok",
+                        "type": "function",
+                        "function": {
+                            "name": "run_browser_steps",
+                            "arguments": json.dumps(
+                                {
+                                    "profile_id": pid,
+                                    "steps": [
+                                        {"action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com/publish/publish"},
+                                        {"action": "snapshot_text", "scope": "viewport"},
+                                        {"action": "fill", "target": "#title-input", "value": secret_caption},
+                                        {"action": "select_option", "selector": "#topic-select", "value": secret_option},
+                                        {"action": "handle_dialog", "accept": True, "prompt_text": secret_prompt},
+                                        {"action": "click", "target": "@2", "purpose": "publish_or_submit"},
+                                        {"action": "wait_for", "url_contains": "/publish/success"},
+                                        {"action": "press", "key": "Escape"},
+                                    ],
+                                }
+                            ),
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "b_ok",
+                "content": json.dumps(
+                    {
+                        "ok": True,
+                        "steps_executed": 8,
+                        "results": [
+                            {"step": 1, "action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com/publish/publish", "reused": True},
+                            {"step": 2, "action": "snapshot_text", "chars": 640},
+                            {"step": 3, "action": "fill", "target": "#title-input", "chars": len(secret_caption), "ok": True},
+                            {"step": 4, "action": "select_option", "target": "#topic-select", "value": secret_option, "ok": True},
+                            {"step": 5, "action": "handle_dialog", "ok": True},
+                            {"step": 6, "action": "click", "target": "@2", "ok": True, "selector": "#publish-btn"},
+                            {"step": 7, "action": "wait_for", "ok": True},
+                            {"step": 8, "action": "press", "key": "Escape", "ok": True},
+                        ],
+                    }
+                ),
+            },
+        ]
+        scheduled = side_agent.maybe_schedule_post_turn_sop_distill(batch_ok_msgs, distill_fn=fake_distill, run_async=False)
+        assert scheduled == [pid]
+        assert len(distill_calls) == 1
+        recorded_steps = distill_calls[0]["steps"]
+        assert any("https://creator.xiaohongshu.com/publish/publish" in s for s in recorded_steps)
+        assert any("#title-input" in s for s in recorded_steps)
+        assert any("#topic-select" in s for s in recorded_steps)
+        assert any("#publish-btn" in s and "publish_or_submit" in s for s in recorded_steps)
+        assert any("/publish/success" in s for s in recorded_steps)
+        assert any("Escape" in s for s in recorded_steps)
+        for secret in (secret_caption, secret_option, secret_prompt):
+            assert all(secret not in s for s in recorded_steps)
+
+        # 4) Mid-batch failure followed by recovery in next round keeps executed prefix & omits failed step
+        side_agent.clear_window_memory(pid)
+        recovered_msgs = [
+            {"role": "user", "content": "打开后台填标题并点击新版发布按钮"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "b_part",
+                        "type": "function",
+                        "function": {
+                            "name": "run_browser_steps",
+                            "arguments": json.dumps(
+                                {
+                                    "profile_id": pid,
+                                    "steps": [
+                                        {"action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com/publish/publish"},
+                                        {"action": "fill", "target": "#title-input", "value": secret_caption},
+                                        {"action": "click", "target": "#stale-old-btn"},
+                                        {"action": "wait_for", "selector": "#never-reached"},
+                                    ],
+                                }
+                            ),
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "b_part",
+                "content": json.dumps(
+                    {
+                        "ok": False,
+                        "failed_step": 3,
+                        "failed_action": "click",
+                        "steps_executed": 2,
+                        "results": [
+                            {"step": 1, "action": "open_or_reuse_tab", "url": "https://creator.xiaohongshu.com/publish/publish"},
+                            {"step": 2, "action": "fill", "target": "#title-input", "chars": len(secret_caption), "ok": True},
+                        ],
+                        "error": "ELEMENT_NOT_FOUND: #stale-old-btn",
+                    }
+                ),
+            },
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "r_click",
+                        "type": "function",
+                        "function": {
+                            "name": "click_element",
+                            "arguments": json.dumps(
+                                {"profile_id": pid, "selector": "#publish-v2-btn", "purpose": "publish_or_submit"}
+                            ),
+                        },
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "r_click", "content": json.dumps({"clicked": True})},
+        ]
+        scheduled2 = side_agent.maybe_schedule_post_turn_sop_distill(recovered_msgs, distill_fn=fake_distill, run_async=False)
+        assert scheduled2 == [pid]
+        assert len(distill_calls) == 2
+        recovered_steps = distill_calls[1]["steps"]
+        assert len(recovered_steps) == 3
+        assert "https://creator.xiaohongshu.com/publish/publish" in recovered_steps[0]
+        assert "#title-input" in recovered_steps[1] and secret_caption not in recovered_steps[1]
+        assert "#publish-v2-btn" in recovered_steps[2]
+        assert all("#stale-old-btn" not in s and "#never-reached" not in s for s in recovered_steps)
+
+
 def test_multi_provider_vault_isolation_openai_and_anthropic_streaming(data_dir):
     captured_reqs: list[dict[str, Any]] = []
 

@@ -30,6 +30,43 @@ SOP_COOLDOWN_RUNS = 5            # or 5 completed multi-step RPA turns since las
 
 _SOP_DISTILL_LOCK = threading.Lock()
 _ACTIVE_SOP_DISTILL_PIDS: set[str] = set()
+_OBSERVE_ONLY_TRACE_KINDS = frozenset({"snapshot", "scroll", "wait"})
+
+
+def _is_truthy_flag(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        return val.strip().lower() in ("true", "1", "yes", "on", "y")
+    return False
+
+
+def _batch_step_target_label(
+    step: dict[str, Any],
+    res_item: dict[str, Any],
+    *,
+    target_keys: tuple[str, ...] = ("target", "selector"),
+    xy_keys: tuple[str, str] = ("x", "y"),
+) -> str:
+    raw_sel = ""
+    for key in target_keys:
+        val = str(step.get(key) or "").strip()
+        if val:
+            raw_sel = val
+            break
+    res_sel = str(res_item.get("selector") or "").strip()
+    if res_sel and not res_sel.startswith(("snap-ref:", "frame-ref:")) and (not raw_sel or raw_sel.startswith("@")):
+        sel = res_sel
+    else:
+        sel = raw_sel
+    if not sel and res_sel and not res_sel.startswith(("snap-ref:", "frame-ref:")):
+        sel = res_sel
+    xk, yk = xy_keys
+    if not sel and step.get(xk) is not None and step.get(yk) is not None:
+        sel = f"({step.get(xk)}, {step.get(yk)})"
+    return sel
 
 SOP_DISTILL_SYSTEM_PROMPT = """你是浏览器自动化标准作业流程（SOP）提炼器。
 请根据该指纹浏览器窗口刚刚成功执行的操作轨迹（以及已有旧 SOP，若有），提炼一份供后续 AI 复用的精简「标准操作流程 SOP」。
@@ -69,11 +106,14 @@ def extract_turn_rpa_traces(messages: list[dict[str, Any]]) -> tuple[str, dict[s
                 tool_outputs[str(msg["tool_call_id"])] = parsed
 
     traces: dict[str, list[tuple[str, str]]] = {}
+    pending_batch_failure: set[str] = set()
 
-    def _add(pid: str, kind: str, desc: str) -> None:
+    def _add(pid: str, kind: str, desc: str, *, clear_pending_failure: bool = True) -> None:
         p = pid.strip()
         if p and desc:
             traces.setdefault(p, []).append((kind, desc[:180]))
+            if clear_pending_failure and kind not in _OBSERVE_ONLY_TRACE_KINDS:
+                pending_batch_failure.discard(p)
 
     for msg in turn_slice:
         if msg.get("role") != "assistant":
@@ -81,10 +121,12 @@ def extract_turn_rpa_traces(messages: list[dict[str, Any]]) -> tuple[str, dict[s
         for tc in msg.get("tool_calls") or []:
             cid = str(tc.get("id") or "")
             out = tool_outputs.get(cid)
-            if out is None or out.get("cancelled") or out.get("error"):
+            if out is None or out.get("cancelled"):
                 continue
             fn = tc.get("function") or {}
             t_name = str(fn.get("name") or "")
+            if out.get("error") and t_name != "run_browser_steps":
+                continue
             try:
                 args = json.loads(fn.get("arguments") or "{}")
             except Exception:  # noqa: BLE001
@@ -121,6 +163,117 @@ def extract_turn_rpa_traces(messages: list[dict[str, Any]]) -> tuple[str, dict[s
             elif t_name == "wait_for_page" and pid:
                 cond = str(args.get("selector") or args.get("text") or "页面加载").strip()
                 _add(pid, "wait", f"等待条件 `{cond}`")
+            elif t_name == "run_browser_steps" and pid:
+                raw_steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+                res_list = out.get("results") if isinstance(out.get("results"), list) else []
+                batch_failed = bool(out.get("error")) or out.get("ok") is False
+                raw_exec_cnt = out.get("steps_executed")
+                if isinstance(raw_exec_cnt, int) and not isinstance(raw_exec_cnt, bool):
+                    exec_cnt = max(0, min(len(raw_steps), raw_exec_cnt))
+                elif batch_failed:
+                    exec_cnt = min(len(raw_steps), len(res_list))
+                else:
+                    exec_cnt = len(raw_steps)
+
+                clear_fail = not batch_failed
+                for idx, step in enumerate(raw_steps[:exec_cnt]):
+                    if not isinstance(step, dict):
+                        continue
+                    res_item = res_list[idx] if idx < len(res_list) and isinstance(res_list[idx], dict) else {}
+                    act = str(step.get("action") or res_item.get("action") or "").strip().lower()
+                    if act in ("open_or_reuse_tab", "navigate"):
+                        url = str(res_item.get("url") or step.get("url") or "").strip()
+                        if url:
+                            _add(pid, "navigate", f"打开页面 {url}", clear_pending_failure=clear_fail)
+                    elif act == "go_back":
+                        url = str(res_item.get("url") or "").strip()
+                        _add(pid, "navigate", f"页面后退 {url}".strip(), clear_pending_failure=clear_fail)
+                    elif act == "go_forward":
+                        url = str(res_item.get("url") or "").strip()
+                        _add(pid, "navigate", f"页面前进 {url}".strip(), clear_pending_failure=clear_fail)
+                    elif act == "reload":
+                        url = str(res_item.get("url") or "").strip()
+                        _add(pid, "navigate", f"刷新页面 {url}".strip(), clear_pending_failure=clear_fail)
+                    elif act == "snapshot_text":
+                        label = str(res_item.get("title") or res_item.get("url") or "").strip()[:40]
+                        _add(pid, "snapshot", f"读取页面结构 {label}".strip(), clear_pending_failure=False)
+                    elif act == "click":
+                        sel = _batch_step_target_label(step, res_item) or "页面元素"
+                        purp = str(step.get("purpose") or "").strip()
+                        tag = f" ({purp})" if purp and purp != "normal" else ""
+                        _add(pid, "click", f"点击元素 `{sel}`{tag}", clear_pending_failure=clear_fail)
+                    elif act == "fill":
+                        sel = _batch_step_target_label(step, res_item) or "当前焦点输入框"
+                        raw_val = step.get("value") if step.get("value") is not None else step.get("text")
+                        raw_chars = res_item.get("chars")
+                        t_len = (
+                            raw_chars
+                            if isinstance(raw_chars, int) and not isinstance(raw_chars, bool)
+                            else len(str(raw_val or ""))
+                        )
+                        submit_note = "并回车提交" if _is_truthy_flag(step.get("submit")) else ""
+                        _add(
+                            pid,
+                            "type",
+                            f"在 `{sel}` 拟人逐字输入内容（约 {t_len} 字）{submit_note}",
+                            clear_pending_failure=clear_fail,
+                        )
+                    elif act == "select_option":
+                        sel = _batch_step_target_label(step, res_item) or "下拉框"
+                        _add(pid, "type", f"在 `{sel}` 选择下拉选项", clear_pending_failure=clear_fail)
+                    elif act == "hover":
+                        sel = _batch_step_target_label(step, res_item)
+                        if sel:
+                            _add(pid, "hover", f"悬停元素 `{sel}`", clear_pending_failure=clear_fail)
+                    elif act == "drag":
+                        src = _batch_step_target_label(
+                            step,
+                            {},
+                            target_keys=("source", "source_selector"),
+                            xy_keys=("source_x", "source_y"),
+                        )
+                        tgt = _batch_step_target_label(
+                            step,
+                            res_item,
+                            target_keys=("target", "target_selector"),
+                            xy_keys=("target_x", "target_y"),
+                        )
+                        _add(
+                            pid,
+                            "drag",
+                            f"拖拽 `{src or '起点'}` 至 `{tgt or '目标'}`",
+                            clear_pending_failure=clear_fail,
+                        )
+                    elif act == "press":
+                        key = str(res_item.get("key") or step.get("key") or "Enter").strip()
+                        _add(pid, "key", f"按下按键 `{key}`", clear_pending_failure=clear_fail)
+                    elif act == "scroll":
+                        raw_dy = res_item.get("delta_y") if res_item.get("delta_y") is not None else step.get("delta_y")
+                        try:
+                            dy = int(float(raw_dy if raw_dy is not None else 600))
+                        except (TypeError, ValueError):
+                            dy = 600
+                        _add(pid, "scroll", f"滚动页面 {dy}px", clear_pending_failure=False)
+                    elif act == "wait_for":
+                        cond = str(
+                            step.get("selector")
+                            or step.get("target")
+                            or step.get("text")
+                            or step.get("url_contains")
+                            or "页面加载"
+                        ).strip()
+                        _add(pid, "wait", f"等待条件 `{cond}`", clear_pending_failure=False)
+                    elif act == "handle_dialog":
+                        accept = _is_truthy_flag(step.get("accept"))
+                        _add(
+                            pid,
+                            "dialog",
+                            "确认页面弹窗" if accept else "取消页面弹窗",
+                            clear_pending_failure=clear_fail,
+                        )
+
+                if batch_failed:
+                    pending_batch_failure.add(pid)
             elif t_name == "batch_dispatch_windows":
                 res_list = out.get("results") if isinstance(out.get("results"), list) else []
                 ok_pids = {str(r.get("profile_id")) for r in res_list if isinstance(r, dict) and r.get("ok")}
@@ -142,6 +295,9 @@ def extract_turn_rpa_traces(messages: list[dict[str, Any]]) -> tuple[str, dict[s
                         _add(spid, "type", f"在 `{sel}` 拟人逐字输入文案")
                     if sub.get("key"):
                         _add(spid, "key", f"按下按键 `{sub['key']}`")
+
+    for failed_pid in pending_batch_failure:
+        traces.pop(failed_pid, None)
 
     return (user_goal, traces)
 
@@ -284,7 +440,7 @@ def maybe_schedule_post_turn_sop_distill(
         for pid, raw_steps in traces.items():
             # Require >= 3 successful browser RPA steps and >= 2 distinct action kinds (skip pure scroll/snapshot)
             kinds = {k for k, _ in raw_steps}
-            meaningful_kinds = kinds - {"snapshot", "scroll", "wait"}
+            meaningful_kinds = kinds - _OBSERVE_ONLY_TRACE_KINDS
             if len(raw_steps) < SOP_MIN_RPA_STEPS or len(kinds) < 2 or not meaningful_kinds:
                 continue
 
