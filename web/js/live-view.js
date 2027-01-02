@@ -906,7 +906,7 @@ function openLiveViewport(profileId) {
       const seq = it.profile_id ? profileSeq(it.profile_id) : "";
       const winTitleTip = it.profile_name ? `${seq ? `#${seq} ` : ""}${it.profile_name}` : "";
       const winHtml = it.profile_name
-        ? `<button type="button" class="vault-win-pill" data-v-jump-win="${esc(it.profile_id)}" title="点击查看绑定窗口：${esc(winTitleTip)}"><span class="vault-win-dot ${it.profile_status === "running" ? "running" : ""}"></span><span>${esc(it.profile_name)}</span></button>`
+        ? `<button type="button" class="vault-win-pill" data-v-jump-win="${esc(it.profile_id)}" title="点击查看绑定窗口：${esc(winTitleTip)}"><svg class="i vault-win-ico ${it.profile_status === "running" ? "running" : ""}" aria-hidden="true"><use href="#i-window"/></svg><span>${esc(it.profile_name)}</span></button>`
         : `<span class="dim" style="font-size:12px">未绑定</span>`;
 
       const isRunning = it.profile_id && it.profile_status === "running";

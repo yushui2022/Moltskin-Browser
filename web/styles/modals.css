@@ -339,10 +339,7 @@
 .proxy-summary dt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; font-weight: 520; }
 .proxy-summary dd { margin: 7px 0 0; color: var(--text); font-size: 20px; font-weight: 650;
   line-height: 1.08; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
-.proxy-indicator { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #cbd5e1; flex: none; }
-.proxy-indicator.available { background: #16a34a; }
-.proxy-indicator.failed { background: #cbd5e1; }
-.proxy-indicator.failed.has-err { background: #dc2626; }
+.proxy-indicator { display: none; }
 .proxy-total { background: transparent; }
 .proxy-total dd { color: var(--text); }
 .proxy-direct-bar {
@@ -407,7 +404,7 @@
 }
 .proxy-net-node .net-node-head .btn.ghost:hover { background: var(--panel-2); color: var(--text); border-color: transparent; }
 :root[data-mode="dark"] .proxy-net-node .net-node-head .btn:not(.ghost) { box-shadow: none; }
-/* crisp architectural eyebrow label with clean 6px status dot (no blurry halo) */
+/* crisp architectural eyebrow label (anchored by the 28x28 machined icon tile, no status dot) */
 .proxy-net-chain .proxy-net-node .direct-pill,
 .proxy-net-chain .proxy-preproxy-bar .direct-pill.is-preproxy,
 .proxy-net-chain .proxy-preproxy-bar .direct-pill.is-off,
@@ -416,11 +413,9 @@
   background: none; border: 0; border-radius: 0; box-shadow: none;
   color: var(--text); font-size: 12.5px; font-weight: 600; letter-spacing: -.01em;
 }
-.proxy-net-chain .proxy-net-node .direct-pill::after {
-  content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; background: #10b981;
-}
-.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-warn::after { background: #d97706; }
-.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-off::after { background: #94a3b8; }
+.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-off { color: var(--muted); }
+.proxy-net-chain .proxy-preproxy-bar .direct-pill.is-warn { color: #b45309; }
+:root[data-mode="dark"] .proxy-net-chain .proxy-preproxy-bar .direct-pill.is-warn { color: #fbbf24; }
 .proxy-net-node .direct-main { display: block; min-width: 0; padding-inline-start: 37px; }
 .proxy-net-node .direct-copy { display: grid; justify-items: start; gap: 6px; min-width: 0; }
 .proxy-net-node .direct-copy > * { max-width: 100%; }
@@ -673,16 +668,19 @@
 .proxy-detail { color: var(--muted); font-size: 11px; letter-spacing: -.01em; }
 .proxy-state-inline { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .proxy-status {
-  display: inline-flex; gap: 5.5px; align-items: center; height: 21px; padding: 0 7.5px; border-radius: 6px;
+  display: inline-flex; gap: 4px; align-items: center; height: 21px; padding: 0 7px; border-radius: 5.5px;
   font-size: 11px; font-weight: 540; background: var(--panel); border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
 }
-.proxy-status::before { content: ""; width: 5.5px; height: 5.5px; border-radius: 50%; background: #94a3b8; flex: none; }
+.proxy-status .i { width: 10.5px; height: 10.5px; flex: none; opacity: .82; }
 .proxy-status.ok { color: var(--text); }
-.proxy-status.ok::before { background: #10b981; }
-.proxy-status.slow { color: var(--text); }
-.proxy-status.slow::before { background: #d97706; }
-.proxy-status.failed { color: var(--err); border-color: color-mix(in srgb, var(--err) 30%, var(--border)); }
-.proxy-status.failed::before { background: #dc2626; }
+.proxy-status.slow { color: #9a5b13; border-color: color-mix(in srgb, #d97706 30%, var(--border)); }
+.proxy-status.failed {
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 4%, var(--panel));
+  border-color: color-mix(in srgb, var(--err) 30%, var(--border));
+}
+:root[data-mode="dark"] .proxy-status.slow { color: #fbbf24; }
+:root[data-mode="dark"] .proxy-status.failed { background: color-mix(in srgb, var(--err) 10%, var(--panel-2)); }
 .proxy-use-pill {
   display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 5px;
   background: #f4f5f7; border: 1px solid #e5e7eb; color: #334155; font-size: 11.5px; font-weight: 550; white-space: nowrap;
@@ -761,10 +759,9 @@
 .agent-avatar.neutral .i { width: 13px; height: 13px; stroke-width: 1.75; }
 .agent-avatar.sm.neutral .i { width: 11px; height: 11px; }
 .group-run-pill {
-  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6.5px; border-radius: 999px; flex: none;
-  background: #f0fdf4; border: 1px solid #bbf7d0; color: #15803d; font-size: 11px; font-weight: 540; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6.5px; border-radius: 5.5px; flex: none;
+  background: var(--panel); border: 1px solid var(--border); color: var(--text); font-size: 11px; font-weight: 540; white-space: nowrap;
 }
-.group-run-pill::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .proxy-empty-clean {
   padding: 42px 24px 44px; display: flex; flex-direction: column; align-items: center; text-align: center;
 }

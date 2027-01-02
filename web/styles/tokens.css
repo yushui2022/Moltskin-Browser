@@ -1427,13 +1427,7 @@ tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { display: in
   font-size: 10px; font-weight: 700; letter-spacing: .02em; color: var(--muted);
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
 }
-.proxy-flag-dot {
-  position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px;
-  border-radius: 999px; border: 2px solid var(--panel); background: #94a3b8;
-}
-.proxy-flag-dot.ok { background: #16a34a; }
-.proxy-flag-dot.slow { background: #d97706; }
-.proxy-flag-dot.failed { background: #dc2626; }
+.proxy-flag-dot { display: none; }
 
 .sch-preset-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -1558,8 +1552,8 @@ tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { display: in
 }
 .vault-win-pill:hover { border-color: var(--border); background: var(--raised); }
 .vault-win-pill span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vault-win-dot { width: 6px; height: 6px; border-radius: 999px; background: #94a3b8; flex: none; }
-.vault-win-dot.running { background: #16a34a; }
+.vault-win-ico { width: 11.5px; height: 11.5px; flex: none; color: var(--dim); }
+.vault-win-ico.running { color: var(--text); }
 
 .proxy-conflict-banner {
   margin-top: 8px; padding: 8px 11px; border-radius: 8px;

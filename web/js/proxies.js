@@ -204,7 +204,7 @@ function renderProxies() {
     const countryTxt = p.country ? `${flagOf(p.country)} ${countryNameZh(p.country)}` : "";
     const flagChar = p.country ? flagOf(p.country) : "";
     const protoBadge = (p.protocol || "HTTP").toUpperCase().slice(0, 4);
-    const badgeHtml = `<span class="proxy-flag-badge${flagChar ? "" : " is-code"}" title="${esc(countryTxt || protoBadge)}">${flagChar || esc(protoBadge)}<span class="proxy-flag-dot ${esc(p.status || "unchecked")}"></span></span>`;
+    const badgeHtml = `<span class="proxy-flag-badge${flagChar ? "" : " is-code"}" title="${esc(countryTxt || protoBadge)}">${flagChar || esc(protoBadge)}</span>`;
     const grpName = String(p.group_name || "").trim();
     const grpBadge = grpName
       ? `<button type="button" class="px-group-tag" data-proxy-grp-jump="${esc(grpName)}" title="点击筛选分组「${esc(grpName)}」">${icon("folder")}${esc(grpName)}</button>`
@@ -220,7 +220,7 @@ function renderProxies() {
     <td class="proxy-exit-cell" data-label="出口 IP / 地区"><div class="proxy-lines"><span class="mono">${esc(p.exit_ip || "—")}</span>
       ${countryTxt ? `<span class="proxy-detail">${esc(countryTxt)}</span>` : ""}</div></td>
     <td class="proxy-purity-cell" data-label="IP 类型 / 纯净度">${renderIpPurityBadgeHtml(p)}</td>
-    <td class="proxy-state-cell"><div class="proxy-lines"><div class="proxy-state-inline"><span class="proxy-status ${esc(p.status)}">${esc(PROXY_STATUS[p.status] || p.status)}</span></div>
+    <td class="proxy-state-cell"><div class="proxy-lines"><div class="proxy-state-inline"><span class="proxy-status ${esc(p.status)}">${p.status === "ok" ? icon("check") : (p.status === "slow" ? icon("clock") : (p.status === "failed" ? icon("x") : ""))}${esc(PROXY_STATUS[p.status] || p.status)}</span></div>
       ${p.latency_ms != null ? `<span class="mono proxy-detail">${esc(p.latency_ms)} ms</span>` : ""}</div></td>
     <td class="proxy-use-cell" data-label="绑定环境"><span class="proxy-use-pill ${usedCnt ? "" : "zero"}">${usedCnt ? `${usedCnt} 窗口` : "0"}</span>${riskBadge}</td>
     <td class="proxy-time-cell mono" data-label="最近检测">${esc(fmtTime(p.last_checked_at))}</td>
