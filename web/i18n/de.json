@@ -39,7 +39,17 @@
     "默认推理强度": "Standard-Denktiefe",
     "思考深度（自动跟随模型默认，点击或滑动调节）": "Denktiefe (folgt dem Modellstandard; klicken oder ziehen)",
     "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Steuert die Denktiefe für Reasoning-Modelle (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3 usw.); auch rechts im Chat anpassbar.",
-    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Standardmäßig unbegrenzt (Kontextkomprimierung verhindert OOM; wiederholte Fehler oder Schleifen stoppen automatisch). 0 oder Limit 5–500 eingeben."
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Standardmäßig unbegrenzt (Kontextkomprimierung verhindert OOM; wiederholte Fehler oder Schleifen stoppen automatisch). 0 oder Limit 5–500 eingeben.",
+    "浏览器操控与执行权限": "Browser-Steuerung & Ausführungsrechte",
+    "生物": "Bio",
+    "全程拟人轨迹 · 更抗风控": "Menschliche Bahnen · Anti-Erkennung",
+    "高风控拟人 · 常规页极速": "Menschlich bei Risiko · sonst schnell",
+    "毫秒级 DOM 直达操作": "Direkte DOM-Aktionen in Millisekunden",
+    "账号与发布前均人工确认": "Konto- & Veröffentlichungsbestätigung",
+    "自动填稿 · 仅发布前确认": "Auto-Entwurf · vor Veröffentlichung prüfen",
+    "全程自主多窗并发执行": "Autonome parallele Ausführung",
+    "恢复为默认（智能操控 · 审批模式）": "Standard wiederherstellen (Auto · Freigabe)",
+    "左右拖动或滚动滚轮切换操控方式": "Ziehen oder scrollen zum Wechseln"
   },
   "static": {
     "! 固定 IP 锁": "! Statische IP-Sperre",

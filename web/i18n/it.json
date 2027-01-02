@@ -39,7 +39,17 @@
     "默认推理强度": "Livello di ragionamento predefinito",
     "思考深度（自动跟随模型默认，点击或滑动调节）": "Profondità di pensiero (predefinito del modello; clicca o trascina)",
     "控制思考型模型（GPT-5/o4、Claude、Gemini、DeepSeek、Qwen3 等）的推理深度；也可在右侧对话栏滑条随时调节": "Controlla la profondità di ragionamento dei modelli (GPT-5/o4, Claude, Gemini, DeepSeek, Qwen3 ecc.); regolabile anche nella chat laterale.",
-    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Illimitato per impostazione predefinita (compattazione automatica anti-OOM; errori ripetuti o loop si arrestano). Inserisci 0 o un limite 5–500."
+    "默认无限轮（上下文自动滚动压缩防 OOM，连续失败或死循环仍自动熔断）；填 0 为无限轮，或设 5–500 轮上限": "Illimitato per impostazione predefinita (compattazione automatica anti-OOM; errori ripetuti o loop si arrestano). Inserisci 0 o un limite 5–500.",
+    "浏览器操控与执行权限": "Controllo browser e permessi di esecuzione",
+    "生物": "Bio",
+    "全程拟人轨迹 · 更抗风控": "Traiettorie umane · anti-rilevamento",
+    "高风控拟人 · 常规页极速": "Umano su alto rischio · rapido altrove",
+    "毫秒级 DOM 直达操作": "Azioni DOM dirette in millisecondi",
+    "账号与发布前均人工确认": "Conferma account e pubblicazione",
+    "自动填稿 · 仅发布前确认": "Bozza auto · conferma prima di pubblicare",
+    "全程自主多窗并发执行": "Esecuzione autonoma in parallelo",
+    "恢复为默认（智能操控 · 审批模式）": "Ripristina predefiniti (Auto · Approvazione)",
+    "左右拖动或滚动滚轮切换操控方式": "Trascina o scorri per cambiare modalità"
   },
   "static": {
     "! 固定 IP 锁": "! Blocco IP statico",
