@@ -25,7 +25,7 @@
   const FONTSIZES = new Set(["sm", "md", "lg"]);
 
   let currentMode = "light";
-  let currentAccent = "pine";
+  let currentAccent = "slate";
   let currentFont = "sans";
   let currentFontSize = "md";
   try {
@@ -122,7 +122,7 @@
     } else {
       document.documentElement.removeAttribute("data-mode");
     }
-    if (currentAccent === "pine") {
+    if (currentAccent === "slate") {
       document.documentElement.removeAttribute("data-accent");
     } else {
       document.documentElement.setAttribute("data-accent", currentAccent);

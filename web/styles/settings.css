@@ -212,21 +212,10 @@
 #page-settings .btn:active:not(:disabled) { transform: translateY(.5px); }
 #page-settings .btn.small { height: 28px; padding: 0 11px; font-size: 12px; }
 #page-settings .btn.primary {
-  color: #fff; background: var(--switch-on); border-color: transparent;
-  padding: 0 14px; font-weight: 560;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 2px rgb(15 23 42 / 14%);
+  color: var(--primary-fg); background: var(--primary-bg); border-color: transparent;
+  padding: 0 14px; font-weight: 560; box-shadow: var(--primary-shadow);
 }
-#page-settings .btn.primary:hover { background: var(--switch-on-hover); color: #fff; }
-:root[data-mode="dark"] #page-settings .btn.primary {
-  color: var(--switch-thumb-on); background: var(--switch-on);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%), 0 1px 2px rgb(0 0 0 / 30%);
-}
-:root[data-mode="dark"] #page-settings .btn.primary:hover { background: var(--switch-on-hover); color: var(--switch-thumb-on); }
-:root[data-accent] #page-settings .btn.primary {
-  color: #fff; background: var(--accent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 1px 2px rgb(15 23 42 / 16%);
-}
-:root[data-accent] #page-settings .btn.primary:hover { background: var(--accent-strong, var(--accent)); color: #fff; }
+#page-settings .btn.primary:hover { background: var(--primary-hover); color: var(--primary-fg); }
 #page-settings .btn.ghost { border-color: transparent; background: transparent; box-shadow: none; color: var(--muted); }
 #page-settings .btn.ghost:hover { background: var(--st-fill-hover); color: var(--text); border-color: transparent; }
 :root[data-mode="dark"] #page-settings .btn:not(.primary):not(.ghost) { background: var(--raised); border-color: var(--border); box-shadow: none; }
