@@ -19,6 +19,7 @@ import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 
@@ -75,6 +76,23 @@ BUNDLE_NAME = "Moltskin-{version}-Windows-x64"
 # "*.manifest" from the runtime directory also ships stale manifests left over
 # from earlier builds.
 SXS_MANIFEST = f"{DEFAULT_VERSION}.manifest"
+_EMBEDDED_SXS_RE = re.compile(
+    rb"<dependentAssembly>\s*<assemblyIdentity\b[^>]*?\bname=['\"](\d+\.\d+\.\d+\.\d+)['\"]",
+    re.DOTALL,
+)
+
+
+def resolve_sxs_manifest_name(runtime_dir: Path) -> str:
+    """Return chrome.exe's embedded SxS dependency manifest name when present, else SXS_MANIFEST."""
+    exe = Path(runtime_dir) / "chrome.exe"
+    try:
+        if exe.is_file() and exe.stat().st_size <= 32 * 1024 * 1024:
+            match = _EMBEDDED_SXS_RE.search(exe.read_bytes())
+            if match:
+                return f"{match.group(1).decode('ascii')}.manifest"
+    except OSError:
+        pass
+    return SXS_MANIFEST
 
 # Windows is case-insensitive: a runtime directory named "Chromium" would merge
 # with the Python package "chromium/" and break imports. The release bundle
@@ -102,28 +120,30 @@ class BundleReport:
 def missing_runtime(runtime_dir: Path) -> list[str]:
     runtime_dir = Path(runtime_dir)
     missing = [name for name in REQUIRED_RUNTIME if not (runtime_dir / name).is_file()]
-    # Without the pinned manifest Windows refuses to start chrome.exe
+    # Without chrome.exe's matching SxS manifest Windows refuses to start chrome.exe
     # ("side-by-side configuration is incorrect"), even if stale manifests
     # from older builds are present.
-    if not (runtime_dir / SXS_MANIFEST).is_file():
-        missing.append(SXS_MANIFEST)
+    sxs_manifest = resolve_sxs_manifest_name(runtime_dir)
+    if not (runtime_dir / sxs_manifest).is_file():
+        missing.append(sxs_manifest)
     return missing
 
 
 def runtime_files(runtime_dir: Path) -> list[Path]:
-    """Allowlisted runtime binaries, the pinned SxS manifest, and every locale pak."""
+    """Allowlisted runtime binaries, the matching SxS manifest, and every locale pak."""
     runtime_dir = Path(runtime_dir)
     missing = missing_runtime(runtime_dir)
     if missing:
         raise BundleError(
             f"{runtime_dir} is not a finished Chromium build (missing {', '.join(missing)})"
         )
+    sxs_manifest = resolve_sxs_manifest_name(runtime_dir)
     files = [
         runtime_dir / name
         for name in (*REQUIRED_RUNTIME, *OPTIONAL_RUNTIME)
         if (runtime_dir / name).is_file()
     ]
-    files.append(runtime_dir / SXS_MANIFEST)
+    files.append(runtime_dir / sxs_manifest)
     locales = runtime_dir / "locales"
     if locales.is_dir():
         files.extend(sorted(path for path in locales.glob("*.pak") if path.is_file()))
@@ -302,10 +322,11 @@ def build_bundle(
 def verify_bundle(destination: Path, *, launcher: bool = False) -> list[str]:
     """Return missing expected entries (empty list means the bundle is complete)."""
     destination = Path(destination)
+    sxs_manifest = resolve_sxs_manifest_name(destination / RUNTIME_DIR)
     expected = [
         f"{RUNTIME_DIR}/chrome.exe",
         f"{RUNTIME_DIR}/resources.pak",
-        f"{RUNTIME_DIR}/{SXS_MANIFEST}",
+        f"{RUNTIME_DIR}/{sxs_manifest}",
         "chromium/open_panel.py",
         "platforms/windows.py",
         "web/index.html",

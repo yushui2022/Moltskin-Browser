@@ -279,3 +279,28 @@ def test_build_windows_applies_new_patches_on_already_patched_tree():
     build_win_src = (Path(__file__).resolve().parent.parent / "chromium" / "build_windows.py").read_text(encoding="utf-8")
     assert "Moltskin patches verified and up to date" in build_win_src
     assert build_win_src.count("apply_series_committed(src, series)") == 2
+
+
+def test_embedded_chrome_exe_sxs_dependency_supports_alternate_kernel_versions(tmp_path):
+    """When bundling an N-1/N-2 Chromium build whose chrome.exe embeds its own SxS dependency,
+    windows_bundle copies and verifies that exact manifest instead of forcing DEFAULT_VERSION.
+    """
+    runtime = _fake_runtime(tmp_path)
+    (runtime / PINNED_MANIFEST).unlink()
+    (runtime / "chrome.exe").write_bytes(
+        b"MZ\x00\x00<dependency><dependentAssembly>"
+        b"<assemblyIdentity type='win32' name='158.0.8127.88' version='158.0.8127.88'/>"
+        b"</dependentAssembly></dependency>"
+    )
+    assert windows_bundle.resolve_sxs_manifest_name(runtime) == DECOY_MANIFEST
+    names = {path.name for path in windows_bundle.runtime_files(runtime)}
+    assert DECOY_MANIFEST in names
+    assert STALE_MANIFEST not in names
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _fake_control(root)
+    destination = tmp_path / "bundle_158"
+    windows_bundle.build_bundle(runtime, "1.0.23", destination, root=root)
+    assert windows_bundle.verify_bundle(destination) == []
+    assert sorted(p.name for p in (destination / "Browser").glob("*.manifest")) == [DECOY_MANIFEST]
